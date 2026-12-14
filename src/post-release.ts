@@ -22,6 +22,7 @@ import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { bunSpawn } from "./spawn";
 import { notifyDesktop, postReleaseFailToast } from "./desktop-notify";
+import { notifyPhone, releaseMessage } from "./phone-notify";
 import { holdRestart } from "./freshness";
 import { CHECK_SCRIPT, captureTail, type StepResult } from "./release-check";
 import type { PublishRecord } from "./publish-snapshot";
@@ -117,8 +118,10 @@ export async function runPostRelease(
   } finally { release(); }
 }
 
-const defaultNotify = (root: string, rec: PostReleaseRecord): Promise<unknown> =>
-  notifyDesktop(postReleaseFailToast(basename(root), rec.version, rec.steps.find(s => !s.ok)?.name || "?"));
+const defaultNotify = (root: string, rec: PostReleaseRecord): Promise<unknown> => {
+  const toast = postReleaseFailToast(basename(root), rec.version, rec.steps.find(s => !s.ok)?.name || "?");
+  return Promise.all([notifyDesktop(toast), notifyPhone("release", releaseMessage(toast.title, basename(root), false))]);
+};
 
 type PostReleaseOpts = {
   steps?: PostReleaseStep[]; runner?: (step: PostReleaseStep, root: string) => Promise<StepResult>; log?: (line: string) => void;

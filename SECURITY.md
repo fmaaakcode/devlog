@@ -48,8 +48,9 @@ attacks against a localhost service:
   | `go.dev`, `nodejs.org`, `api.github.com/repos/rust-lang/rust`, `registry.npmjs.org/typescript` | latest-toolchain lookup for the standards write gate | language name only | `DEVLOG_REGISTRY_CHECK_DISABLED=1` |
   | `api.osv.dev` | vulnerability check (sweep, `-(audit)`, advisor, install gate) | package name + version (for a GitHub-vendored library: its repo URL + release tag) | `DEVLOG_VULN_CHECK_DISABLED=1` |
   | `api.github.com/repos/fmaaakcode/{devlog,vuln}/releases/latest` | hourly update check | nothing (GET) | `DEVLOG_VERSION_CHECK_DISABLED=1` |
+  | `ntfy.sh` or the server you set — **opt-in, off by default** | phone notifications (dashboard → Phone alerts) | project name + vulnerability severity, or the release result; library names only if you enable "Include library names" | leave it off, or switch it off in the dashboard; `DEVLOG_NOTIFY=0` |
 
-  With all three set, DevLog makes **no** outbound request; the advisor then answers
+  With all three set (and phone notifications left off), DevLog makes **no** outbound request; the advisor then answers
   `registry-disabled`, the install gate passes silently, and toolchain checks fall
   back to a textual pointer.
 

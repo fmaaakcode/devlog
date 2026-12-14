@@ -22,6 +22,7 @@ import { holdRestart } from "./freshness";
 import { CHECK_SCRIPT, verifyStamp, type StepResult, type StampStatus } from "./release-check";
 import { runStepAsync } from "./post-release";
 import { notifyDesktop, releaseToast } from "./desktop-notify";
+import { notifyPhone, releaseMessage } from "./phone-notify";
 
 export const PENDING_REL = ".devlog/pending-release.json";
 /** Stamp states the daemon resolves by running the check; `failed` is not one. */
@@ -145,7 +146,14 @@ export async function runAutoCheck(
   } finally { release(); }
 }
 
-const defaultNotify = (rec: PendingRelease): Promise<unknown> => notifyDesktop(releaseToast(rec));
+// Desktop toast + phone (phone-notify.ts, off unless the user enabled it).
+const defaultNotify = (rec: PendingRelease): Promise<unknown> => {
+  const toast = releaseToast(rec);
+  return Promise.all([
+    notifyDesktop(toast),
+    toast ? notifyPhone("release", releaseMessage(toast.title, rec.project, rec.status === "released")) : false,
+  ]);
+};
 
 async function autoCheckRound(
   req: { root: string; project: string; tag: string; content: string; cwd: string; sessionId?: string },

@@ -142,6 +142,24 @@ Rules captured from your corrections, added with `-(rule:add)`, and pulled by la
 - **Studies** — `-(ask:study)` generates a deep study from the entire history; each study builds on the previous one.
 - **Arabic / English** — the 🌐 button flips the whole UI and remembers your choice.
 
+## Phone notifications (ntfy) — optional
+
+DevLog scans every project's libraries daily, even when no session is open. Phone notifications tell you what it finds without opening anything, through the free [ntfy](https://ntfy.sh) app. **Off by default**, one setting for the whole machine:
+
+1. Dashboard → **Phone alerts** → turn it on. DevLog creates a random channel name for you.
+2. Install the ntfy app on your phone, tap **+**, and paste the channel name.
+3. Press **Send test**. The message should reach your phone within seconds.
+
+What you can receive (each one switchable):
+
+- **New vulnerabilities** — once per vulnerability, as soon as a scan finds it. Ones already recorded before you turned this on are not sent.
+- **Release result** — when a background release finishes or fails.
+- **Weekly update digest** — how many libraries have updates, per project. Off by default.
+
+**The channel name is a password.** On the public ntfy.sh server, anyone who knows it can read your alerts, so DevLog never suggests a guessable one, and keeps it in its data folder on your machine, never inside a project (project files get pushed to GitHub). Messages say only the project and the severity. Library names are left out unless you turn on "Include library names", because the text passes through the ntfy server. Using a reserved ntfy.sh topic or your own ntfy server: open **Advanced** in the same window and enter the server, channel name and access token. Scripts can set `DEVLOG_NTFY_URL=https://server/channel` (+ `DEVLOG_NTFY_TOKEN`) instead, which takes priority over the dashboard.
+
+**Start DevLog with the computer (Windows).** Notifications only work while DevLog is running. It keeps running after you close Claude Code, but a restart stops it until your next Claude session. The switch in the same window registers a scheduled task (`DevLogGuard`) that checks every minute and starts DevLog if it stopped. On macOS and Linux DevLog starts with your first Claude session after a restart.
+
 ## Releases — one command
 
 Emit `-(release) <reason>` and DevLog does the rest: detects the bump type, computes the version, writes the changelog, generates the release page, and patches the version field in `package.json` / `Cargo.toml` in place (atomic, anchored regex — nothing else in the file is touched).
@@ -234,7 +252,7 @@ Nothing? Set `DEVLOG_DEBUG=1`, retry, and read `.devlog/parse-tags.debug.log` ne
 Removing the plugin does not stop the server or delete your data — those are deliberate (data outlives plugin updates), so removal is three explicit steps:
 
 1. **Plugin** — inside Claude Code: `/plugin uninstall devlog` (manual installs: delete the hook entries from `settings.json` and the protocol from `CLAUDE.md`).
-2. **Server** — it keeps running until stopped: `curl -X POST http://127.0.0.1:7777/api/server/stop` (or `-H "X-DevLog-Token: …"` if you enabled `DEVLOG_REQUIRE_TOKEN`), or just kill the `bun src/server.ts` process. If you registered the optional Windows supervisor task: `schtasks /delete /tn DevLogGuard /f`.
+2. **Server** — it keeps running until stopped: `curl -X POST http://127.0.0.1:7777/api/server/stop` (or `-H "X-DevLog-Token: …"` if you enabled `DEVLOG_REQUIRE_TOKEN`), or just kill the `bun src/server.ts` process. If you turned on "Start DevLog with the computer" (or registered the supervisor task by hand), turn it off in the dashboard first, or run `schtasks /delete /tn DevLogGuard /f`.
 3. **Data** — the whole record lives in **`~/.devlog/`** (plugin mode) or `<repo>/.devlog-data/` (manual clone). Delete that directory and it is gone — nothing is stored anywhere else on your machine, and nothing was ever sent off it. Per project, DevLog may also have written a `<project>/.devlog/` folder (generated docs, release pages, `DEVLOG_STATUS.md`); delete it if you don't want to keep them.
 
 Environment variables you set yourself (`DEVLOG_LANG`, `DEVLOG_DATA_DIR`, `DEVLOG_PORT`, the `*_DISABLED` switches) are yours to unset; DevLog never writes to your shell profile or the registry.
@@ -249,7 +267,7 @@ Full rules: the [`devlog-protocol` skill](./skills/devlog-protocol/SKILL.md).
 
 ## Privacy
 
-All data stays local — the server listens on loopback only (`127.0.0.1` / `::1`), and **no telemetry** is ever sent. The only outbound requests are **opt-out** lookups of package names + versions (npm / crates.io / PyPI / Go / Packagist and OSV.dev — the dependency sweep, the `-(ask:lib)` advisor, the install gate, and the standards gate's toolchain check) and an hourly update check against GitHub Releases — metadata only, never your code or history. Secrets inside captured commands (API keys, passwords, tokens, PEM blocks) are replaced with `[redacted]` before storage. Switch off with `DEVLOG_VULN_CHECK_DISABLED=1`, `DEVLOG_REGISTRY_CHECK_DISABLED=1`, `DEVLOG_VERSION_CHECK_DISABLED=1` — with all three set, nothing leaves your machine. Host-by-host table and full threat model: [SECURITY.md](./SECURITY.md). Removing everything: [Uninstall](#uninstall).
+All data stays local — the server listens on loopback only (`127.0.0.1` / `::1`), and **no telemetry** is ever sent. The only outbound requests are **opt-out** lookups of package names + versions (npm / crates.io / PyPI / Go / Packagist and OSV.dev — the dependency sweep, the `-(ask:lib)` advisor, the install gate, and the standards gate's toolchain check) and an hourly update check against GitHub Releases — metadata only, never your code or history. Secrets inside captured commands (API keys, passwords, tokens, PEM blocks) are replaced with `[redacted]` before storage. Switch off with `DEVLOG_VULN_CHECK_DISABLED=1`, `DEVLOG_REGISTRY_CHECK_DISABLED=1`, `DEVLOG_VERSION_CHECK_DISABLED=1` — with all three set, nothing leaves your machine. [Phone notifications](#phone-notifications-ntfy--optional) are the one exception you choose yourself: off by default, and when on they send only the project name and severity (or the release result) to ntfy. Host-by-host table and full threat model: [SECURITY.md](./SECURITY.md). Removing everything: [Uninstall](#uninstall).
 
 ## Development
 

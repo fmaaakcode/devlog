@@ -18,6 +18,7 @@ import { getCachedUpdates, checkAllToolUpdates } from "./version-check";
 import { matureToolchain } from "./toolchain-latest";
 import { machineCompilersNow } from "./cxx-toolchain";
 import { softFail } from "./soft-fail";
+import { makeNotifyRoutes } from "./routes-notify";
 import { join } from "node:path";
 
 type ApiReq = Bun.BunRequest;
@@ -25,6 +26,7 @@ type ApiReq = Bun.BunRequest;
 /** Build the misc/utility route group. Spread into server.ts's routeDefs. */
 export function makeMiscRoutes(): Record<string, unknown> {
   return {
+    ...makeNotifyRoutes(),
     // cleanupMissingProjects mutates + may saveData, so run it under the lock
     // rather than on the bare shared cache from a GET handler (R3 P3 #2).
     "/api/data": { async GET() { const data = await withData(async (d) => { await cleanupMissingProjects(d); return d; }); return Response.json(data); } },

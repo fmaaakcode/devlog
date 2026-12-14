@@ -130,5 +130,10 @@
 - `/api/data/clear` — wipe all data (DELETE, X-Confirm)
 - `/api/export/:project` — export one project's DEVLOG_STATUS.md (POST)
 - `/api/export-all` — export every project's status (POST)
+
+## Phone notifications (`routes-notify.ts`, spread into the misc group)
+- `/api/notify` — ntfy settings for this machine (GET: settings with the topic, token redacted to `hasToken`; POST: patch `enabled` / `events` / `detailed` / `server` / `topic` / `token` / `regenerate` — turning it on with no topic mints a random one)
+- `/api/notify/autostart` — "start DevLog with the computer": GET reports `{ supported, registered, current, scriptPath? }` for the `DevLogGuard` scheduled task (Windows only; `current: false` = registered from another DevLog copy); POST `{ enable: boolean }` registers or removes it
+- `/api/notify/test` — send one test message to the configured channel, even while the feature is off (POST; 502 when the server refuses)
 - `/api/project-export/:project` — portable bundle of ONE project's full history (profile + tags + plans + events + worklog + monthly archive) as a JSON download; how a log follows its code to another machine (GET)
 - `/api/project-import` — merge a bundle from another machine: unknown project registers as-is; an existing one merges with id-dedup (idempotent re-import), `#N` renumbered past the local high-water mark, `relatedTo` remapped, profile fill-empty, pre-import `.bak` backups (POST)

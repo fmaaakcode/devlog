@@ -23,6 +23,7 @@ import dashboardPanelsJs from "../assets/dashboard-panels.js" with { type: "text
 import dashboardTreeWsJs from "../assets/dashboard-tree-ws.js" with { type: "text" };
 import dashboardDocsCardJs from "../assets/dashboard-docs-card.js" with { type: "text" };
 import dashboardTrendsJs from "../assets/dashboard-trends.js" with { type: "text" };
+import dashboardNotifyJs from "../assets/dashboard-notify.js" with { type: "text" };
 // Stateless HTML-safety primitives (audit C2) — the single esc()/safeHref()
 // copy every page imports.
 import domSafeJs from "../assets/dom-safe.js" with { type: "text" };
@@ -61,6 +62,7 @@ export const STATIC_ASSETS: Record<string, Asset> = {
   "dashboard-tree-ws.js": { text: dashboardTreeWsJs, mime: "application/javascript; charset=utf-8" },
   "dashboard-docs-card.js": { text: dashboardDocsCardJs, mime: "application/javascript; charset=utf-8" },
   "dashboard-trends.js": { text: dashboardTrendsJs, mime: "application/javascript; charset=utf-8" },
+  "dashboard-notify.js": { text: dashboardNotifyJs, mime: "application/javascript; charset=utf-8" },
   "dom-safe.js": { text: domSafeJs, mime: "application/javascript; charset=utf-8" },
   "theme.js": { text: themeJs, mime: "application/javascript; charset=utf-8" },
   "stack-map.js": { text: stackMapJs, mime: "application/javascript; charset=utf-8" },

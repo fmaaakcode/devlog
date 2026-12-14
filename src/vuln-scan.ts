@@ -25,6 +25,7 @@ import { currentLang } from "./i18n";
 import { ecoMap } from "./eco-map";
 import type { TagEntry } from "./types";
 import { REGISTRY_CHECK_DISABLED, VULN_CHECK_DISABLED } from "./check-flags";
+import { loadSettings, maybeSendDigest, notifyPhone, securityMessage, type NewVuln } from "./phone-notify";
 
 const L = <T>(en: T, ar: T): T => (currentLang() === "ar" ? ar : en);
 
@@ -208,8 +209,13 @@ export async function runVulnScan(name: string) {
     // biome-ignore lint/suspicious/noExplicitAny: merged direct+transitive scan results flow loosely through the tag-reconciliation pipeline below; every field is sanitized at storage (sStr/sUrl) and re-validated at each render sink.
     const libResults: { results: any[] } = { results: [...directResults, ...transitiveResults] };
 
+    // Security claims this scan OPENS — sent to the phone after the lock drops
+    // (never a network call while holding withData). A reworded or adopted open
+    // claim is not new, so each vulnerability is announced exactly once.
+    const newVulns: NewVuln[] = [];
+
     // Phase 2 (with lock): apply mutations on a fresh snapshot.
-    return await withData(async (data) => {
+    const result = await withData(async (data) => {
       const project = data.projects[name];
       if (!project) return; // project deleted between phases — drop results
 
@@ -347,7 +353,9 @@ export async function runVulnScan(name: string) {
               if (openKeyed) {
                 if (normalizeTagContent(openKeyed.content) !== norm) { openKeyed.content = text; openSecTexts.add(norm); }
               } else if (!openSecTexts.has(norm)) {
-                data.tags.push({ id: crypto.randomUUID(), project: name, tag: "security", content: text, timestamp: now, num: assignNum(data, name), secKey: key });
+                const num = assignNum(data, name);
+                data.tags.push({ id: crypto.randomUUID(), project: name, tag: "security", content: text, timestamp: now, num, secKey: key });
+                newVulns.push({ pkg: pkg.name, version: pkg.vulnVersion || pkg.version, severity: pkg.severity || "none", num });
                 openSecTexts.add(norm);
               } else {
                 // A legacy tag with this exact wording is the open claim — adopt it
@@ -406,6 +414,17 @@ export async function runVulnScan(name: string) {
       broadcast("vuln", { project: name });
       return { libraries: libResults };
     });
+    notifyPhone("security", securityMessage(name, newVulns, loadSettings().detailed)).catch(e => softFail("notifyPhone.security", e));
+    maybeSendDigest(countOutdatedByProject).catch(e => softFail("notifyPhone.digest", e));
+    return result;
   } catch (e) { softFail("runVulnScan", e); }
   finally { releaseScanSlot(); }
+}
+
+/** Open `outdated` rows per project, for the weekly phone digest. */
+async function countOutdatedByProject(): Promise<{ project: string; outdated: number }[]> {
+  const data = await loadData();
+  const counts = new Map<string, number>();
+  for (const t of data.tags) if (t.tag === "outdated" && data.projects[t.project]) counts.set(t.project, (counts.get(t.project) ?? 0) + 1);
+  return [...counts].map(([project, outdated]) => ({ project, outdated }));
 }

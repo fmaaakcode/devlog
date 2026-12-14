@@ -10,6 +10,7 @@ import { setLogFilter, clearInjectionOverride, toggleInjection, showInjectionCon
 // i18n (#700): UI strings come from the shared dictionary. Imported as
 // `tr` because `t` is the conventional loop/param name for tags here.
 import { t as tr, toggleLang, applyI18n, locale } from "./dashboard-i18n.js";
+import { NOTIFY_ACTIONS } from "./dashboard-notify.js";
 // Token resolution for the spots var() can't reach (audit C1).
 import { cssVar } from "./theme.js";
 // esc()/safeHref() live in dom-safe.js since audit C2 — one barrier,
@@ -144,6 +145,7 @@ export const uiPrompt = (message, initial, opts = {}) => uiDialog(message, { tit
 // Every handler gets (el, e); unknown actions fall through silently,
 // exactly like the old chain's missing else.
 const ACTIONS = {
+    ...NOTIFY_ACTIONS,   // phone notifications panel (dashboard-notify.js)
     "select-project": (el) => selectProject(el.dataset.project),
     "delete-project": (el, e) => { e.stopPropagation(); deleteProject(el.dataset.project); },
     "rename-project": (el, e) => { e.stopPropagation(); renameProject(el.dataset.project); },

@@ -653,3 +653,54 @@ describe("wave 4 — two scan clocks (#1104 F-5.71 / #1139 F-6.45)", () => {
     expect(p.vulnScanDate).toBe(p.libScanDate as string);
   });
 });
+
+// Phone notifications (phone-notify.ts): a NEW security claim is announced once,
+// tersely; a rescan that finds the same claim says nothing.
+describe("runVulnScan — phone notification on a new vulnerability", () => {
+  const PREV_NOTIFY = process.env.DEVLOG_NOTIFY;
+  const sent: { topic: string; title: string; message: string }[] = [];
+  const settleSends = async () => { for (let i = 0; i < 20; i++) await Bun.sleep(10); };
+
+  beforeEach(() => {
+    sent.length = 0;
+    process.env.DEVLOG_NOTIFY = "1";
+    writeFileSync(join(DATA_DIR, "notify.json"), JSON.stringify({ enabled: true, topic: "devlog-testtopic", events: { security: true } }));
+    const inner = globalThis.fetch;
+    globalThis.fetch = (async (input: unknown, init?: { body?: string }) => {
+      if (String(input) === "https://ntfy.sh/") { sent.push(JSON.parse(init?.body || "{}")); return new Response("{}", { status: 200 }); }
+      return inner(input as string, init as RequestInit);
+    }) as unknown as typeof fetch;
+  });
+  afterAll(() => {
+    rmSync(join(DATA_DIR, "notify.json"), { force: true });
+    if (PREV_NOTIFY === undefined) delete process.env.DEVLOG_NOTIFY; else process.env.DEVLOG_NOTIFY = PREV_NOTIFY;
+  });
+
+  test("first scan sends one terse message; the second sends nothing", async () => {
+    cfg.registry = { phna: { latest: "1.0.0" } };
+    cfg.osvVulns = { phna: [advisory("phna", "1.0.1")] };
+    await seed(makeProject({ name: "p-phone", libraries: [{ name: "phna", version: "1.0.0" }] }));
+
+    await runVulnScan("p-phone");
+    await settleSends();
+    expect(sent).toHaveLength(1);
+    expect(sent[0].topic).toBe("devlog-testtopic");
+    expect(sent[0].title).toContain("p-phone");
+    expect(`${sent[0].title}\n${sent[0].message}`).not.toContain("phna");   // no library name by default
+
+    await runVulnScan("p-phone");
+    await settleSends();
+    expect(sent).toHaveLength(1);
+  });
+
+  test("disabled settings send nothing", async () => {
+    writeFileSync(join(DATA_DIR, "notify.json"), JSON.stringify({ enabled: false, topic: "devlog-testtopic" }));
+    cfg.registry = { phnb: { latest: "1.0.0" } };
+    cfg.osvVulns = { phnb: [advisory("phnb", "1.0.1")] };
+    await seed(makeProject({ name: "p-phone-off", libraries: [{ name: "phnb", version: "1.0.0" }] }));
+    await runVulnScan("p-phone-off");
+    await settleSends();
+    expect(await tagsFor("p-phone-off", "security")).toHaveLength(1);
+    expect(sent).toHaveLength(0);
+  });
+});

@@ -20,6 +20,7 @@
                 <button type="button" class="vuln-btn" data-action="vuln-scan" data-i18n="vuln.scanBtn">Security scan</button>
                 <button type="button" class="inj-btn" data-action="open-injection-panel" data-i18n="inj.modalTitle">Injection</button>
                 <button type="button" class="inj-btn" data-action="open-standards-panel" data-i18n="topbar.standards">Standards</button>
+                <button type="button" class="inj-btn" data-action="open-notify-panel" data-i18n="ntf.btn" data-i18n-title="ntf.btnTitle">Phone alerts</button>
                 <button type="button" class="kill-srv-btn" data-action="kill-server" data-i18n="srv.stop" data-i18n-title="srv.stopTitle">Stop server</button>
             </div>
             <span id="updates-badge" style="display:none;font-size:0.7em;padding:3px 10px;border-radius:5px;background:#1a2a0d;color:#9bd45f;border:1px solid #2a4a15;cursor:pointer;font-weight:600" data-action="open-updates-popup" data-i18n-title="upd.badgeTitle"></span>
@@ -82,6 +83,16 @@
                 <button type="button" class="inj-close" data-action="close-standards-panel">&times;</button>
             </div>
             <div class="inj-body" id="stdBody"></div>
+        </div>
+    </div>
+
+    <div class="inj-modal-bg" id="notifyModal" data-action="close-notify-panel">
+        <div class="inj-modal" data-action="noop">
+            <div class="inj-header">
+                <span class="inj-title" data-i18n="ntf.title">Phone notifications (ntfy)</span>
+                <button type="button" class="inj-close" data-action="close-notify-panel">&times;</button>
+            </div>
+            <div class="inj-body" id="notifyBody"></div>
         </div>
     </div>
 
