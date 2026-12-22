@@ -18,6 +18,12 @@ import { currentLang, type Lang } from "./i18n";
 // DEVLOG_INJECT_PRIMER=0 (force off) or =1 (force on regardless). Language
 // follows DEVLOG_LANG (English by default).
 
+// What being a specialist asks of the session: part of its primer, and the answer
+// to `-(role)` — a session that has just become one must not wait for the next.
+const DUTY_EN = `This folder is a SPECIALIST: it does one job for other projects, described in its own files. Whatever you find that concerns another project — a defect, a failed check, a leaked path — SEND it with \`-(to:<project>)\`, one message per point, understandable on its own; writing it only in this log means that project never learns of it. Finished work the project should know about (a published version) goes as \`-(fyi:<project>)\`. A folder path works in place of the name, and \`[report: <doc name>]\` at the start points at a -(doc:report) you stored. Never fix another project's code from here unless the user asks.`;
+const DUTY_AR = `هذا المجلد مختص: يؤدي عملًا واحدًا لمشاريع أخرى، ووصف عمله في ملفاته. كل ما تجده ويخص مشروعًا آخر — خلل، فحص فاشل، مسار متسرّب — أرسله بـ\`-(to:<المشروع>)\`، رسالة لكل نقطة، مفهومة وحدها؛ كتابته في هذا السجل وحده تعني أن المشروع لن يعلم به. والعمل المنجز الذي يهم المشروع (نسخة نُشرت) أرسله بـ\`-(fyi:<المشروع>)\`. يصلح مسار المجلد بدل الاسم، و\`[تقرير: <اسم المستند>]\` في أول النص يشير إلى -(doc:report) خزّنته. لا تصلح كود مشروع آخر من هنا إلا إذا طلب المستخدم.`;
+export const specialistDuty = (ar: boolean): string => (ar ? DUTY_AR : DUTY_EN);
+
 const primerEn = (specialist: boolean): string => `<devlog-protocol>
 DevLog is active. At the end of every response, emit \`-(tag) content\` markers (one tag per line) for the Stop hook to capture — don't hand-write tracking files. Write the content in the user's language.
 Emit tags and commands as RAW lines at line start. Anything wrapped in backticks or a code fence — like the examples throughout this primer — is treated as an EXAMPLE and ignored.
@@ -45,7 +51,7 @@ ${specialist ? "" : `Releasing: ONLY when the user asks to ship. Then just emit 
 
 `}Between projects: \`-(to:<project>) text\` a report, \`-(fyi:<project>) text\` news. Incoming: \`-(ask:inbox)\`, only when the user asks; it explains \`-(accept)\`/\`-(reject)\`. \`-(role)\` only on the user's word.
 
-${specialist ? `This folder is a SPECIALIST: it does one job for other projects, described in its own files. Whatever you find that concerns another project — a defect, a failed check, a leaked path — SEND it with \`-(to:<project>)\`, one message per point, understandable on its own; writing it only in this log means that project never learns of it. Finished work the project should know about (a published version) goes as \`-(fyi:<project>)\`. A folder path works in place of the name, and \`[report: <doc name>]\` at the start points at a -(doc:report) you stored. Never fix another project's code from here unless the user asks.
+${specialist ? `${DUTY_EN}
 
 ` : ""}Exact syntax (plans doc:plan, doc tags, standards \`-(rule:add)\`/\`-(rule:ack)\`, the vuln audit \`-(audit)\`, every ask above): the \`devlog:devlog-protocol\` skill — a short index; open only the topic file you need.
 </devlog-protocol>`;
@@ -77,7 +83,7 @@ ${specialist ? "" : `الإصدار: فقط حين يطلب المستخدم ا�
 
 `}بين المشاريع: \`-(to:<مشروع>)\` بلاغ، \`-(fyi:<مشروع>)\` خبر، والوارد \`-(ask:inbox)\` بطلب المستخدم فقط ويشرح \`-(accept)\`/\`-(reject)\`، وكذلك \`-(role)\`.
 
-${specialist ? `هذا المجلد مختص: يؤدي عملًا واحدًا لمشاريع أخرى، ووصف عمله في ملفاته. كل ما تجده ويخص مشروعًا آخر — خلل، فحص فاشل، مسار متسرّب — أرسله بـ\`-(to:<المشروع>)\`، رسالة لكل نقطة، مفهومة وحدها؛ كتابته في هذا السجل وحده تعني أن المشروع لن يعلم به. والعمل المنجز الذي يهم المشروع (نسخة نُشرت) أرسله بـ\`-(fyi:<المشروع>)\`. يصلح مسار المجلد بدل الاسم، و\`[تقرير: <اسم المستند>]\` في أول النص يشير إلى -(doc:report) خزّنته. لا تصلح كود مشروع آخر من هنا إلا إذا طلب المستخدم.
+${specialist ? `${DUTY_AR}
 
 ` : ""}الصيغة الدقيقة (الخطط doc:plan، تاقات التوثيق، المعايير \`-(rule:add)\`/\`-(rule:ack)\`، فحص الثغرات \`-(audit)\`، وكل أوامر ask أعلاه): مهارة \`devlog:devlog-protocol\` — فهرس قصير، افتح منه ملف الموضوع الذي تحتاجه فقط.
 </devlog-protocol>`;

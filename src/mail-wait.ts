@@ -1,5 +1,6 @@
 // Waking an open, silent session when mail arrives. Claude Code runs mail-wait.sh
-// in the background after every reply (`asyncRewake` in hooks.json): exit code 2
+// in the background when a session starts and after every reply (`asyncRewake` in
+// hooks.json): exit code 2
 // starts a turn in which Claude reads the hook's stderr. The script holds one
 // request at a time here and exits when this module says so.
 //
@@ -12,7 +13,7 @@
 //     other talking. What is over the limit waits for the next prompt;
 //   • the text asks for one line to the user and nothing else until they answer.
 
-import { getEffectiveConfig, lastInjectionTime, trimInjectionsLog } from "./inject";
+import { getEffectiveConfig, sessionBaseline, trimInjectionsLog } from "./inject";
 import { currentLang } from "./i18n";
 import { type Arrival, arrivals } from "./inbox";
 import type { DevLogData, InjectionEntry } from "./types";
@@ -35,7 +36,7 @@ export function wakeText(data: DevLogData, project: string, sessionId: string, f
   if (getEffectiveConfig(data, project).mailAlert !== "now") return "";
   const past = wakes(data, project);
   if (past.filter(t => now - t < HOUR_MS).length >= WAKES_PER_HOUR) return "";
-  const since = Math.max(lastInjectionTime(data, project, sessionId) || floor, ...past);
+  const since = Math.max(sessionBaseline(data, project, sessionId) || floor, ...past);
   const mail = arrivals(data, project, since);
   return mail.length ? compose(mail) : "";
 }

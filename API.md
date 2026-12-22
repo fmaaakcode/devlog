@@ -56,7 +56,7 @@
 - `/api/project/:name/rename` — rename project + folder + memory (POST)
 - `/api/project/:name/role` — mark the folder a specialist or an ordinary project, body `{ kind: "specialist"|"project", desc? }` (POST; `routes-inbox.ts`)
 - `/api/inbox` — messages between projects: `incoming` (reports awaiting an answer, unread news) and `outgoing` (reports sent, each with its derived `outcome`), plus `mail`, the last 40 messages both ways for the page; `&seen=1` marks news read and answers known — sent by the Stop hook only (GET; `?project=` or `?cwd=`; `routes-inbox.ts`) — powers `-(ask:inbox)`
-- `/api/inbox/wait` — one hold of `mail-wait.sh` (`session_id`, `watch`, `again`; project from `X-DevLog-Project-Dir`): 200 = wake the session with this text, 202 = ask again, 204 = stop waiting (GET; `routes-inbox.ts`, rules in `mail-wait.ts`)
+- `/api/inbox/wait` — one hold of `mail-wait.sh` (`session_id`, `watch`, `again`; project from `X-DevLog-Project-Dir`): 200 = wake the session with this text, 202 = ask again, 204 = stop waiting; carries mail and the outcome of a release the session asked for (GET; `routes-inbox.ts`, rules in `mail-wait.ts` and `release-wake.ts`)
 - `/api/inbox/:project/:num` — answer a waiting report, body `{ action: "accept", as: "bug"|"todo"|"security" }` or `{ action: "reject", reason }`; 409 when already answered (POST; `routes-inbox.ts`)
 - `/api/cleanup-tombstones` — opt-in sweep of projects whose folder has been missing 30+ days (POST, audited, token-gated when enabled)
 - `/api/orphan-projects` — store names with no registry entry + their tag/event/plan counts (GET)

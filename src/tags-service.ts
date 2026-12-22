@@ -15,6 +15,7 @@ import {
   CLOSER_KINDS, CLOSER_FOR, OPENER_TO_CLOSER, NUMBERED_OPENABLE, singleHashNum, leadingNums, isStepClosed, inflightClosures,
   latestCloserTs, withData,
 } from "./data";
+import { followChain } from "./release-wake";
 import { discoverPostRelease, runPostRelease, describePostReleaseFailure, postReleaseDisabled } from "./post-release";import { applyTaskCompletion, applyTaskDrop, extractCheckboxes } from "./doc-store";
 import { writeReleaseHtml, parseVersion, parseVersionMarker, isRealVersion } from "./release-html";
 import { compareSemver, computeNextVersion, readManifestVersion, type VersionReject, type BumpType } from "./version-writer";
@@ -666,15 +667,14 @@ export async function applyRelease(tagEntry: TagEntry, data: DevLogData, project
   }
   // Post-release chain (post-release.ts): mirror + build, started here under
   // the same cwd guard as the bump and NOT awaited — a build can run for
-  // minutes and the release response must not wait for it. A failure is
-  // pushed as a rejection so it reaches the model on its next turn (the
-  // console-only path is the silence #1213 fixed), and doctor keeps raising it.
+  // minutes. The outcome wakes the session (release-wake.ts); a failure is also
+  // pushed as a rejection (console-only was the silence #1213 fixed) and stays in doctor.
   let postRelease: string[] = [];
   if (projPath && effectiveCwd && pathsEqual(projPath, effectiveCwd) && !postReleaseDisabled()) {
     const steps = discoverPostRelease(projPath);
     postRelease = steps.map(s => s.name);
     if (steps.length) {
-      runPostRelease(projPath, version, { steps, log: line => console.log(`[post-release ${project}] ${line}`) })
+      followChain(project, version, runPostRelease(projPath, version, { steps, log: line => console.log(`[post-release ${project}] ${line}`) }))
         .then(async rec => {
           if (rec.ok) return;
           const detail = describePostReleaseFailure(rec);          await withData(async d => { pushRejection(d, project, "post-release", `v${version}: ${detail}`); }, { touches: ["meta"] });

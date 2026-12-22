@@ -3,7 +3,8 @@
     "SessionStart": [
       {
         "hooks": [
-          { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/ensure-server.sh\" --plugin", "timeout": 20 }
+          { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/ensure-server.sh\" --plugin", "timeout": 20 },
+          { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/mail-wait.sh\"", "asyncRewake": true, "timeout": 86400 }
         ]
       }
     ],

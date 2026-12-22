@@ -75,6 +75,9 @@ export function serverEnv(dataDir: string, port: number, extraEnv: Record<string
     DEVLOG_VERSION_CHECK_DISABLED: "1", DEVLOG_VULN_CHECK_DISABLED: "1", DEVLOG_REGISTRY_CHECK_DISABLED: "1",
     // A spawned daemon must never start a real build/mirror from a temp project.
     DEVLOG_POST_RELEASE_DISABLED: "1",
+    // Nor show a desktop toast: a trial release of a temp project reached the user
+    // as "the release failed" (NODE_ENV=test covers `bun test` only, not a script).
+    DEVLOG_NOTIFY: "0",
     ...extraEnv,
   };
 }

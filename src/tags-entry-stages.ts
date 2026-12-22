@@ -28,7 +28,8 @@ import {
 } from "./tags-service";
 import { detectReleaseJump, releaseJumpWasRefused } from "./release-leap";
 import { verifyStamp, releaseCheckDisabled, type StampVerdict, type StampStatus } from "./release-check";
-import { readPending, autoCheckDisabled, autoCheckAllowed, runAutoCheck } from "./release-autocheck";
+import { followCheck, noteReleaser } from "./release-wake";
+import { readPending, autoCheckDisabled, autoCheckAllowed, markAnnounced, runAutoCheck, wasAnnounced } from "./release-autocheck";
 import { withData } from "./data";
 import { applyUpcoming, applyTodoPromotion, type UpcomingChange } from "./upcoming";
 import { judgeClaim } from "./claim-evidence";
@@ -41,7 +42,7 @@ import { parseRole, setRole } from "./project-role";
 import type { RollbackResult } from "./release-rollback";
 import { parseCloserTail, closerTail, type ParsedCloserTail } from "./failure-class";
 import { leadingNums, singleHashNum } from "./open-items";
-import type { DevLogData, TagEntry } from "./types";
+import type { DevLogData, ProjectRole, TagEntry } from "./types";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { currentLang } from "./i18n";
@@ -119,6 +120,8 @@ export interface EntryCtx {
   rollback: RollbackResult | null;
   /** Messages sent / answered by this batch (inbox.ts), confirmed by the hook. */
   inboxEvents?: InboxEvent[];
+  /** `-(role)` applied by this batch: confirmed with what it now asks of the session. */
+  roleSet?: ProjectRole | "project";
 
   // ── Per-entry cursor, re-initialized by runEntryBatch before each entry ──
   entry: TagInput;
@@ -247,7 +250,7 @@ export const ENTRY_STAGES: EntryStage[] = [
         pushRejection(ctx.data, ctx.project, "role-form", L(
           "`-(role)` not applied: write `-(role) specialist: <what it does>` or `-(role) project`.",
           "`-(role)` لم يُطبَّق: اكتب `-(role) specialist: <ماذا يعمل>` أو `-(role) project`."));
-      } else setRole(ctx.data, ctx.project, role);
+      } else if (setRole(ctx.data, ctx.project, role)) ctx.roleSet = role ?? "project";
       return "stop";
     },
   },
@@ -588,13 +591,14 @@ export const ENTRY_STAGES: EntryStage[] = [
               const attempt = pending && pending.content === reContent && pending.status !== "released" ? pending.attempt + 1 : 1;
               ctx.releaseChecking = { root, status: verdict.status, checks: verdict.checks, attempt };
               console.log(`[/api/tags release] auto-check started: stamp '${verdict.status}', attempt ${attempt} (project=${project})`);
-              runAutoCheck(
+              noteReleaser(project, ctx.sessionId);
+              followCheck(project, runAutoCheck(
                 { root, project, tag: reTag, content: reContent, cwd: ctx.effectiveCwd, sessionId: ctx.sessionId },
                 {
                   log: line => console.log(`[release auto-check ${project}] ${line}`),
                   onFail: async (reason, detail) => { await withData(async d => { pushRejection(d, project, reason, detail); }, { touches: ["meta"] }); },
                 },
-              ).catch(e => console.error(`[release auto-check ${project}] error:`, (e as Error)?.message));
+              ), { stale: () => wasAnnounced(root), delivered: () => markAnnounced(root) }).catch(e => console.error(`[release auto-check ${project}] error:`, (e as Error)?.message));
               return "stop";
             }
             ctx.releaseUnverified = { verdict, root };
@@ -734,6 +738,7 @@ export const ENTRY_STAGES: EntryStage[] = [
       ctx.storedEntries.push({ tag, content: tagEntry.content, id: tagEntry.id });
 
       if (tag === "release") {
+        noteReleaser(project, ctx.sessionId);
         ctx.releaseResult = await applyRelease(tagEntry, data, project, ctx.effectiveCwd);
       }
     },

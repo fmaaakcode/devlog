@@ -16,6 +16,8 @@
 // applies the once-per-session/once-per-file gating, and logs the injection.
 
 import type { DevLogData, InjectionConfig, ProjectProfile, TagEntry, InjectionEntry } from "./types";
+import { roleNews } from "./project-role";
+import { specialistDuty } from "./primer";
 import { takeReleaseAnnouncement } from "./release-autocheck";
 import {
   DEFAULT_INJECTION_CONFIG, CLOSURE_TAGS,
@@ -371,8 +373,32 @@ export function newSecurityAlerts(data: DevLogData, project: string, sessionId: 
  *  the alerts above — said once, and silent for a session with no baseline. */
 export function newMailLine(data: DevLogData, project: string, sessionId: string | undefined): string {
   if (getEffectiveConfig(data, project).mailAlert === "off") return "";
-  const own = lastInjectionTime(data, project, sessionId);
+  const own = sessionBaseline(data, project, sessionId);
   return own ? inboxLine(data, project, own) : "";
+}
+
+/** Since when a session can have missed something: its last injection, or — when
+ *  every summary is off and nothing was ever injected — its first event. Without
+ *  the second, such a session was never told of its mail at all. */
+export function sessionBaseline(data: DevLogData, project: string, sessionId: string | undefined): number {
+  if (!sessionId) return 0;
+  const first = () => data.events.find(e => e.project === project && e.session_id === sessionId);
+  return lastInjectionTime(data, project, sessionId) || Date.parse(first()?.timestamp || "") || 0;
+}
+
+/** What a session is told at its start even with the summary off: a specialist's
+ *  duties and waiting mail. (With another start block on, the primer that rides
+ *  along carries the duties.) */
+export function startNotices(data: DevLogData, project: string): string[] {
+  const c = getEffectiveConfig(data, project);
+  const duty = isSpecialist(data.projects[project]) && !c.outdatedLibs && !c.describeNudge ? specialistDuty(currentLang() === "ar") : "";
+  return [duty, c.mailAlert === "off" ? "" : inboxLine(data, project)].filter(Boolean);
+}
+
+/** What an already open session is told with its next prompt whatever the reminder
+ *  toggle says: mail, and a role changed from the page. Each once. */
+export function openSessionNotices(data: DevLogData, project: string, sessionId: string | undefined): string {
+  return [newMailLine(data, project, sessionId), roleNews(data, project, sessionBaseline(data, project, sessionId))].filter(Boolean).join("\n");
 }
 
 /** A fresh bug paired with the historically closed bugs it resembles. */
@@ -488,7 +514,7 @@ export function buildContext(
     const wantReminder = config.userPromptSubmit && (closures.length > 0 || builtSince.length >= 2);
     // Auto-recall is advisory (unlike security) — the toggle governs it too.
     const recallHints = config.userPromptSubmit ? newRecallHints(data, project, ctx.sessionId) : [];
-    const mail = newMailLine(data, project, ctx.sessionId);
+    const mail = openSessionNotices(data, project, ctx.sessionId);
     if (!wantReminder && secAlerts.length === 0 && recallHints.length === 0 && !mail) return "";
     const parts: string[] = mail ? [mail] : [];
     if (secAlerts.length) {
@@ -558,7 +584,7 @@ export function buildContext(
     // outdated-libs and the desc/about nudge. Emit a standalone envelope when
     // either has content so a project with the summary disabled can never stay
     // description-less forever.
-    const standalone = [...outSec];
+    const standalone = [...startNotices(data, project), ...outSec];
     if (config.describeNudge) {
       standalone.push(...describeNudgeLines(profile, data.tags.filter(t => t.project === project)));
     }

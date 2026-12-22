@@ -9,10 +9,11 @@ import { exportStatusMd } from "./export";
 import { attributionCwd } from "./hooks";
 import { isRealCwd } from "./path-utils";
 import { claimWatch, holdsWatch, recordWake, wakeText } from "./mail-wait";
+import { releasePending, takeReleaseWake } from "./release-wake";
 import { getEffectiveConfig } from "./inject";
 import { acceptMessage, inboxView, mailLog, markInboxSeen, rejectMessage } from "./inbox";
 import { currentLang } from "./i18n";
-import { parseRole, setRole } from "./project-role";
+import { announceRole, parseRole, setRole } from "./project-role";
 import { resolveProjectFor } from "./project-resolve";
 import { obj, str } from "./validators";
 
@@ -20,6 +21,7 @@ type ApiReq = Bun.BunRequest;
 /** Short on purpose: how long a request can outlive a killed session. */
 const HOLD_MS = 25_000;
 const POLL_MS = 1_000;
+const GRACE_MS = Number(process.env.DEVLOG_WAKE_GRACE_MS) || 20_000;
 const L = (en: string, ar: string): string => (currentLang() === "ar" ? ar : en);
 
 export function makeInboxRoutes(): Record<string, unknown> {
@@ -45,7 +47,9 @@ export function makeInboxRoutes(): Record<string, unknown> {
     },
 
     // One hold of mail-wait.sh. 200 = wake with this text, 202 = ask again,
-    // 204 = nothing to wait for (another setting, or a later reply took over).
+    // 204 = nothing to wait for (another setting and no release under way, or a
+    // later reply took over). Carries mail (mail-wait.ts) and release outcomes
+    // (release-wake.ts).
     "/api/inbox/wait": {
       async GET(req: ApiReq, server: Bun.Server<undefined>) {
         const q = new URL(req.url).searchParams;
@@ -54,12 +58,22 @@ export function makeInboxRoutes(): Record<string, unknown> {
         const project = resolveProjectFor(await loadData(), cwd).name;
         const over = new Response(null, { status: 204 });
         if (!session || !watch) return over;
-        const floor = claimWatch(session, watch, q.get("again") === "1");
+        const again = q.get("again") === "1";
+        const floor = claimWatch(session, watch, again);
         if (floor === null) return over;
         server.timeout(req, 0);   // the hold outlives Bun's 10s idle limit
+        const settled = again ? 0 : Date.now() + GRACE_MS;
         for (const end = Date.now() + HOLD_MS; Date.now() < end && !req.signal.aborted; await Bun.sleep(POLL_MS)) {
           const data = await loadData();
-          if (!data.projects[project] || !holdsWatch(session, watch) || getEffectiveConfig(data, project).mailAlert !== "now") return over;
+          if (!data.projects[project] || !holdsWatch(session, watch)) return over;
+          const outcome = takeReleaseWake(project, session);
+          if (outcome) return new Response(outcome);
+          if (getEffectiveConfig(data, project).mailAlert !== "now") {
+            // The reply that asked to ship is still being processed by the other
+            // Stop hook when this one starts: give it a moment to register.
+            if (Date.now() >= settled && !releasePending(project, session)) return over;
+            continue;
+          }
           if (!wakeText(data, project, session, floor)) continue;
           // Decided again under the lock: two sessions of one folder must not both wake.
           const text = await withData(d => {
@@ -101,6 +115,7 @@ export function makeInboxRoutes(): Record<string, unknown> {
         if (role === "invalid") return Response.json({ error: "Invalid" }, { status: 400 });
         return await withData(data => {
           if (!setRole(data, req.params.name as string, role)) return Response.json({ error: "Not found" }, { status: 404 });
+          announceRole(req.params.name as string);
           broadcast("project", { project: req.params.name });
           return Response.json({ ok: true, role });
         }, { touches: ["projects"] });

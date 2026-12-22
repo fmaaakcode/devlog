@@ -46,6 +46,8 @@ export interface TagsResponse {
   rejections?: Array<{ reason: string; detail: string }>;
   /** Messages between projects this batch sent or answered (inbox.ts). */
   inboxEvents?: InboxEvent[];
+  /** `-(role)` applied: the ready confirmation text (project-role.ts). */
+  roleNotice?: string;
   openSnapshot?: OpenItemRef[];
   featureHints?: Array<{ kind: string; tag?: string; num?: number; version?: string }>;
   libHints?: Array<{ kind: string; name: string }>;
@@ -356,6 +358,13 @@ export const RESPONSE_ROWS: ResponseRow[] = [
       return `\n[devlog inbox]\n${lines.join("\n")}\n`;
     },
     logLine: resp => `inbox: ${sure(resp.inboxEvents).map((e) => `${e.kind}:${e.project}`).join(", ")}`,
+    deliver: "info",
+  },
+  {
+    key: "roleNotice",
+    applies: resp => !!resp.roleNotice,
+    text: resp => `\n[devlog role]\n${sure(resp.roleNotice)}\n`,
+    logLine: () => "role: confirmed",
     deliver: "info",
   },
   // Failure class not in the vocabulary (#998): the closure applied and the

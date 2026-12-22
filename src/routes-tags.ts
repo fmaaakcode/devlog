@@ -24,7 +24,7 @@ import { sessionTouchedFiles, sessionCommandCount } from "./file-story";
 import { searchTagsIndexed, patternSiblings, type SimilarBug } from "./recall";
 import { archiveUndone, listArchiveMonths, readUndoneMonth } from "./event-archive";
 import { currentLang } from "./i18n";
-import { isSpecialist } from "./project-role";
+import { isSpecialist, roleNotice } from "./project-role";
 import { untoldWork } from "./inbox";
 
 type ApiReq = Bun.BunRequest;
@@ -346,6 +346,7 @@ export function makeTagsRoutes(): Record<string, unknown> {
               classHints: ctx.classHints,
               libHints: ctx.libHints,
               rejections, inboxEvents: ctx.inboxEvents ?? [],
+              ...(ctx.roleSet ? { roleNotice: roleNotice(ctx.roleSet === "project" ? undefined : ctx.roleSet) } : {}),
             });
           });
         } catch (e) {

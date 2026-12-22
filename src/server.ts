@@ -30,7 +30,7 @@ import { FRESHNESS_FILES, watchedDirs, isFreshnessHit, firstChangedSince } from 
 import { parseHookEvent, attributionCwd } from "./hooks";
 import { exportStatusMd, generateStackMd } from "./export";
 import { rebuildChangelogsMigration } from "./changelog-rebuild";
-import { buildContext, getEffectiveConfig, isDynamicTypeEnabled, newMailLine, newSecurityAlerts, shownRejectionIds, trimInjectionsLog } from "./inject";
+import { buildContext, getEffectiveConfig, isDynamicTypeEnabled, openSessionNotices, newSecurityAlerts, shownRejectionIds, startNotices, trimInjectionsLog } from "./inject";
 import { primerFor } from "./primer";
 import { migrateLegacyData } from "./migrate";
 import { applyDescendants, gatherProcessState } from "./sessions";
@@ -225,17 +225,18 @@ async function doInject(body: Record<string, unknown>) {
       // describeNudge mirrors outdatedLibs: fire on SessionStart even when the
       // summary is off, so buildContext can emit the standalone desc/about nudge.
       const wantDescribe = type === "SessionStart" && config.describeNudge === true;
-      // A high-severity security tag opened mid-session by the vuln scan
-      // bypasses the userPromptSubmit toggle, as does mail that arrived mid-session;
+      // Bypass the toggles: a high-severity finding or mail that arrived mid-session;
       // buildContext keeps the ordinary reminder behind the toggle.
-      const wantAlert = type === "UserPromptSubmit" && (newSecurityAlerts(data, name, sessionId).length > 0 || !!newMailLine(data, name, sessionId));
+      const wantAlert = type === "SessionStart" ? startNotices(data, name).length > 0
+        : type === "UserPromptSubmit" && (newSecurityAlerts(data, name, sessionId).length > 0 || !!openSessionNotices(data, name, sessionId));
+      const usual = isDynamicTypeEnabled(config, type) || isOpenCmd || wantOutdated || wantDescribe;
       // A file's story injects at most once per session — the first Read is
       // the "position recall" moment; every later Read of the same file would
       // repeat known context and burn budget. Session-scoped memory (أ‑5):
       // checking data.injections here broke after 100 injections, because that
       // log is trimmed globally across projects and sessions.
       const alreadyInjected = type === "PreToolUse" && !!injFile && !!sessionId && storyInjected(sessionId, injFile);
-      if ((isDynamicTypeEnabled(config, type) || isOpenCmd || wantOutdated || wantDescribe || wantAlert) && !alreadyInjected) {
+      if ((usual || wantAlert) && !alreadyInjected) {
         // Standards catalog names — injected on SessionStart only (awareness
         // that a rules library exists; content is pulled on demand via the
         // -(ask:rules) command handled in the Stop hook). Skipped in the
@@ -253,7 +254,7 @@ async function doInject(body: Record<string, unknown>) {
         // so the primer reaches every plugin session regardless of which one
         // started the shared server. Included even when buildContext returns ""
         // so a brand-new project's first session still learns the vocabulary.
-        const primer = primerFor(type, { plugin: !!body.plugin, specialist: stored.role?.kind === "specialist" });
+        const primer = !usual ? "" : primerFor(type, { plugin: !!body.plugin, specialist: stored.role?.kind === "specialist" });
         const content = [primer, built].filter(Boolean).join("\n");
         if (content) {
           data.injections.push({
@@ -291,8 +292,7 @@ async function doInject(body: Record<string, unknown>) {
     // Not on PreToolUse: a status.md rewrite per file OPEN would put disk I/O
     // on the read hot-path for zero new information (no event was recorded).
     // effectiveCwd, not the raw cwd (#1053): a subfolder folded into its parent
-    // project wrote `.devlog/` INSIDE the subfolder — a phantom folder git saw
-    // — while routes-events and routes-tags already wrote at the project root.
+    // project wrote a phantom `.devlog/` INSIDE the subfolder.
     if (effectiveCwd && type !== "PreToolUse") await exportStatusMd(effectiveCwd, data, name);
   // Narrowed save (audited under bun test): an inject logs an event, may apply
   // a scan to the project, and writes the injection log + shown rejections

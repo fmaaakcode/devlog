@@ -33,7 +33,7 @@ beforeAll(async () => {
   dataDir = mkdtempSync(join(tmpdir(), "inbox-e2e-data-"));
   root = mkdtempSync(join(tmpdir(), "inbox-e2e-"));
   for (const p of [["alpha"], ["gh"], ["work", "twin"], ["home", "twin"]]) mkdirSync(at(...p), { recursive: true });
-  server = startServer(dataDir, TEST_PORT);
+  server = startServer(dataDir, TEST_PORT, { DEVLOG_WAKE_GRACE_MS: "1500", DEVLOG_RELEASE_AUTOCHECK: "1", DEVLOG_POST_RELEASE_DISABLED: "0" });
   await waitForServer(BASE);
   for (const p of [["alpha"], ["gh"], ["work", "twin"], ["home", "twin"]]) await start(at(...p));
 });
@@ -104,6 +104,53 @@ describe("inbox (E2E)", () => {
       expect([c.effective.mailAlert, c.override]).toEqual(["prompt", {}]);
     }, 30000);
 
+    test("the release this session asked for reports back by itself — green after its steps, red with the reason", async () => {
+      const ship = (dir: string, session: string) => runHook(TEST_PORT, { cwd: at(dir), session_id: session, last_assistant_message: "-(built) a thing\n-(release) first cut", stop_hook_active: false });
+      const pkg = (dir: string, test: string) => {
+        mkdirSync(at(dir), { recursive: true });
+        writeFileSync(at(dir, "package.json"), JSON.stringify({ name: dir, version: "1.0.0", scripts: { test, build: "bun --version" } }));
+      };
+      pkg("shipper", "bun --version");
+      pkg("breaker", "bun no-such-exporter.ts");
+      await Promise.all(["shipper", "breaker"].map(async (dir) => {
+        await start(at(dir));
+        const asker = wait(dir, `asked-${dir}`), other = wait(dir, `other-${dir}`);
+        await ship(dir, `asked-${dir}`);
+        const woke = await asker.done;
+        expect(woke.code).toBe(2);
+        if (dir === "shipper") expect(woke.err).toMatch(/release v1\.\d+\.\d+ is recorded and its steps are done \(build\)/);
+        else {
+          expect(woke.err).toContain("did NOT happen");
+          expect(woke.err).toContain("no-such-exporter");
+        }
+        expect((await other.done).code).toBe(0);            // only the session that asked
+        // …and the next prompt does not say it a second time.
+        const next = await (await fetch(`${BASE}/api/inject?cwd=${encodeURIComponent(at(dir))}&session_id=asked-${dir}&type=UserPromptSubmit`)).text();
+        expect(next).not.toContain("deferred release");
+      }));
+    }, 60000);
+
+    test("a cleared session nobody has written in yet, every summary off, is woken — and is told its duties", async () => {
+      const dir = "gh", conf = { sessionStart: false, userPromptSubmit: false, outdatedLibs: false, describeNudge: false };
+      await post("/api/injection/config", { project: dir, config: { ...conf, mailAlert: "now" } });
+      const opening = await start(at(dir), true);
+      expect(opening).toContain("SPECIALIST");
+      expect(opening).not.toContain("<devlog-protocol>");       // the summary stays off
+      const fresh = wait(dir, "cleared");                        // what the SessionStart hook runs
+      await Bun.sleep(1200);
+      await reply(at("alpha"), "-(to:gh) publish v2");
+      const woke = await fresh.done;
+      expect([woke.code, woke.err.includes("publish v2")]).toEqual([2, true]);
+      // Without the wake, a session with nothing ever injected still hears it, once.
+      await mode("prompt", dir);
+      const say = async () => (await fetch(`${BASE}/api/inject?cwd=${encodeURIComponent(at(dir))}&session_id=bare&type=UserPromptSubmit`)).text();
+      await say();
+      await Bun.sleep(5);
+      await reply(at("alpha"), "-(to:gh) publish v3");
+      expect(await say()).toContain("Inbox");
+      expect(await say()).not.toContain("Inbox");
+    }, 30000);
+
     test("a silent session wakes with the message; an older watcher of it leaves quietly", async () => {
       await mode("now", "alpha");
       const old = wait("alpha", "w-1");
@@ -117,6 +164,23 @@ describe("inbox (E2E)", () => {
       await mode(null, "alpha");
     }, 30000);
   });
+
+  test("a session that becomes a specialist is told so at once, with its duties", async () => {
+    const out = await reply(at("home", "twin"), "-(role) specialist: watches the server");
+    expect(out).toContain("registered as a specialist: watches the server");
+    expect(out).toContain("Never fix another project's code");
+    expect(await reply(at("home", "twin"), "-(role) project")).toContain("now an ordinary project");
+  }, 30000);
+
+  test("a role changed from the page reaches the open session once", async () => {
+    const say = async (type: string) => (await fetch(`${BASE}/api/inject?cwd=${encodeURIComponent(at("alpha"))}&session_id=role-open&type=${type}`)).text();
+    await say("SessionStart");
+    await Bun.sleep(5);
+    expect((await post("/api/project/alpha/role", { kind: "specialist", desc: "runs the router" })).status).toBe(200);
+    expect(await say("UserPromptSubmit")).toContain("registered as a specialist: runs the router");
+    expect(await say("UserPromptSubmit")).not.toContain("registered as a specialist");
+    await post("/api/project/alpha/role", { kind: "project" });
+  }, 30000);
 
   test("a specialist that logs work without telling anyone is reminded once", async () => {
     const say = async (text: string) => (await runHook(TEST_PORT, { cwd: at("gh"), session_id: "forgetful", last_assistant_message: text, stop_hook_active: false })).out;

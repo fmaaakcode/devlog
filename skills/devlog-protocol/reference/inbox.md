@@ -9,6 +9,8 @@ Some folders are not a software project but a job done FOR other projects: uploa
 | `-(role) specialist: <what it does>` | this folder is a specialist. Its next session gets instructions without releases, client features and libraries, and with the duty to send what it finds |
 | `-(role) project` | back to an ordinary project; its log is untouched |
 
+The answer in the same turn confirms the role and lists its duties; there is nothing to look up.
+
 Only when the user says so. DevLog never guesses it, and neither should you.
 
 ## Sending

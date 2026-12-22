@@ -220,6 +220,14 @@ async function autoCheckRound(
   return finish("refused", { detail });
 }
 
+/** Has the outcome reached the model already? And: it just did, by another road
+ *  (release-wake.ts), so the next prompt must not repeat it. */
+export const wasAnnounced = (root: string): boolean => readPending(root)?.announced === true;
+export function markAnnounced(root: string): void {
+  const p = readPending(root);
+  if (p && p.status !== "checking") writePending(root, { ...p, announced: true });
+}
+
 /** The one-time prompt-context line for a finished auto-check; marks it
  *  announced. Sync, because buildContext is. Null when nothing to say. */
 export function takeReleaseAnnouncement(root: string, ar: boolean): string | null {

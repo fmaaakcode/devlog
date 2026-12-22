@@ -1,6 +1,6 @@
 #!/bin/bash
-# DevLog background Stop hook (`asyncRewake`): waits for mail from another project
-# and wakes the silent session with it. Exit 2 = wake Claude with what is on
+# DevLog background SessionStart/Stop hook (`asyncRewake`): waits for mail from another project,
+# or for the result of a release this session asked for, and wakes it. Exit 2 = wake Claude with what is on
 # stderr; exit 0 = nothing to say. Claude Code kills it when the session closes.
 #
 # It holds one short request at a time and asks again, so a restarted server is

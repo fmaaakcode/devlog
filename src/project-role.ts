@@ -9,6 +9,8 @@
 // Set from a session with `-(role) specialist: <what it does>` or from the
 // project page; both write this one field, and `-(role) project` removes it.
 
+import { currentLang } from "./i18n";
+import { specialistDuty } from "./primer";
 import type { DevLogData, ProjectProfile, ProjectRole } from "./types";
 
 const DESC_MAX = 120;
@@ -36,3 +38,26 @@ export function setRole(data: DevLogData, project: string, role: ProjectRole | n
 }
 
 export const isSpecialist = (p: Pick<ProjectProfile, "role"> | undefined): boolean => p?.role?.kind === "specialist";
+
+/** The confirmation a session gets: what it is now, and what that asks of it.
+ *  Without it a session told «you are a specialist» went digging through DevLog's
+ *  own data files to find out whether that was true. */
+export function roleNotice(role: ProjectRole | undefined): string {
+  const ar = currentLang() === "ar";
+  if (!role) {
+    return ar ? "✓ هذا المجلد الآن مشروع عادي: الإصدارات وقدرات العميل والمكتبات تنطبق عليه من جديد."
+      : "✓ This folder is now an ordinary project: releases, client features and libraries apply to it again.";
+  }
+  const head = ar ? `✓ سُجّل هذا المجلد مختصًا${role.desc ? `: ${role.desc}` : ""}. يسري من الآن، ولا حاجة للتحقق.`
+    : `✓ This folder is registered as a specialist${role.desc ? `: ${role.desc}` : ""}. In effect now; nothing to verify.`;
+  return `${head}\n${specialistDuty(ar)}`;
+}
+
+// Changed from the dashboard while sessions are open: each hears it with its next
+// prompt. In memory: a session that starts later reads the role in its primer.
+const changedAt = new Map<string, number>();
+export function announceRole(project: string, now = Date.now()): void { changedAt.set(project, now); }
+/** The notice for a session last spoken to at `since`; "" when it already knows. */
+export function roleNews(data: DevLogData, project: string, since: number): string {
+  return since && (changedAt.get(project) || 0) > since ? roleNotice(data.projects[project]?.role) : "";
+}
