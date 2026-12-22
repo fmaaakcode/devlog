@@ -22,6 +22,7 @@
         export let summaryTagCounts = {};        // { project → tag count }
         export let summaryInbox = {};            // { project → reports awaiting an answer }
         export let summaryNewsAt = {};           // { project → ISO time of its last news/answer, or null }
+        export let summaryMail = {};             // { project → { n, at } of mail nobody dealt with }
         export let summaryVulnClass = {};        // { project → '' | vuln-safe | vuln-warn | vuln-danger }
         export let summaryTombstones = 0;        // projects gone from disk 30+ days (#380)
 
@@ -31,6 +32,7 @@
             summaryVulnClass = {};
             summaryInbox = {};
             summaryNewsAt = {};
+            summaryMail = {};
             const projects = {};
             for (const p of (j.projects || [])) {
                 projects[p.name] = {
@@ -42,6 +44,7 @@
                 summaryVulnClass[p.name] = p.vulnClass || '';
                 summaryInbox[p.name] = p.inbox || 0;
                 summaryNewsAt[p.name] = p.newsAt || null;
+                summaryMail[p.name] = p.mail || { n: 0, at: null };
             }
             // Coerced: this lands inside renderMaintRow's innerHTML.
             summaryTombstones = Number(j.tombstones) || 0;

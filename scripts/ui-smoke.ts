@@ -141,8 +141,11 @@ async function main(): Promise<void> {
   // cwd that is not a real directory with 400, so scenario E's tag post needs a
   // real path — it used to point at a folder that was never created.
   mkdirSync(join(dataDir, "nowhere", "src"), { recursive: true });
+  mkdirSync(join(dataDir, "other"));
   writeFileSync(join(dataDir, "projects.json"), JSON.stringify({
     real: { name: "real", path: join(dataDir, "nowhere"), description: "smoke", blueprint: [], language: "TypeScript", framework: "", libraries: [], files: { ts: 1 }, directories: [], totalFiles: 1, lastScan: now },
+    // Only a sender for scenario F: a project cannot write to itself.
+    other: { name: "other", path: join(dataDir, "other"), description: "", blueprint: [], language: "", framework: "", libraries: [], files: {}, directories: [], totalFiles: 0, lastScan: now },
   }));
   // Position memory (#486) seed: a change event + a tag stamped with the same
   // file, so scenario D can click the 📍 button and see a non-empty story.
@@ -289,6 +292,56 @@ async function main(): Promise<void> {
     throw new Error(`scenario E (card isolation): changes card was touched by an unrelated update — mutations=${iso.changesMuts}, loading-blinks=${iso.changesLoading}`);
   }
   console.log(`✓ E: changes card untouched by a tags update [mutations=0, loading-blinks=0]`);
+
+  // 3F. New mail signals on the project's bracket and on the mail button, and leaves its name whole;
+  //     opening the list stops it.
+  await fetch(`${BASE}/api/tags`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ cwd: join(dataDir, "other"), entries: [{ tag: "fyi:real", content: "خبر تجريبي" }] }),
+  });
+  const F_EXPR = `(() => { const i = document.querySelector('.project-item[data-project="real"]'), n = i.querySelector('.project-item-name');
+    const on = (el) => getComputedStyle(el).animationName === 'mail-signal';
+    return { on: on(i), btn: on(document.getElementById('hdr-inbox')), whole: n.scrollWidth <= n.clientWidth, title: i.title }; })()`;
+  type Signal = { on: boolean; btn: boolean; whole: boolean; title: string };
+  const f = await pollPage<Signal>(cdp, happy, F_EXPR, v => v.on && v.btn, "scenario F (mail signal)");
+  if (!f.whole || !f.title.includes("1")) throw new Error(`scenario F: ${JSON.stringify(f)}`);
+  await evalJson<string>(cdp, happy, `(document.getElementById('hdr-inbox').click(), 'clicked')`);
+  await pollPage<Signal>(cdp, happy, F_EXPR, v => !v.on && !v.btn, "scenario F (signal stops once opened)");
+  console.log(`✓ F: mail signals on the bracket and the mail button, stops when opened [${f.title}]`);
+
+  // 3G. Arranging the cards: swap, hide (the neighbour takes the room), live
+  //     updates still land, a reload keeps it, a stat of a hidden card offers it
+  //     back, and reset restores the original places exactly.
+  type Boxes = Record<string, string>;
+  const BOXES = `Object.fromEntries([...document.querySelectorAll('.card-box')].map(c => { const b = c.getBoundingClientRect();
+    return [c.id, [b.x, b.y, b.width, b.height].map(Math.round).join()]; }))`;
+  const act = (js: string) => evalJson<string>(cdp, happy, `(${js}, 'ok')`);
+  const press = (action: string, card = "") => act(`document.querySelector('[data-action="${action}"]${card && `[data-card="${card}"]`}').click()`);
+  const need = (ok: boolean, what: string, got: unknown) => { if (!ok) throw new Error(`scenario G: ${what} — ${JSON.stringify(got)}`); };
+  await act(`document.getElementById('fileStoryOverlay')?.remove(), document.querySelector('[data-action="close-inbox"]')?.click()`);
+  const g0 = await evalJson<Boxes>(cdp, happy, BOXES);
+  await press("arrange-cards");
+  await act(`(() => { const dt = new DataTransfer(), ev = (t, id) => document.querySelector('.card-cover[data-card="' + id + '"]')
+    ?.dispatchEvent(new DragEvent(t, { bubbles: true, cancelable: true, dataTransfer: dt }));
+    ev('dragstart', 'cardDocs'); ev('dragover', 'cardChanges'); ev('drop', 'cardChanges'); ev('dragend', 'cardDocs'); })()`);
+  await press("card-hide", "cardTodos");
+  await press("cards-done");
+  const g1 = await evalJson<Boxes>(cdp, happy, BOXES);
+  need(g1.cardDocs === g0.cardChanges && g1.cardChanges === g0.cardDocs, "swap", [g0, g1]);
+  need(g1.cardTodos === "0,0,0,0" && Number(g1.cardSecurity.split(",")[3]) > 1.9 * Number(g0.cardSecurity.split(",")[3]), "hide", [g0, g1]);
+  await act("location.reload()");
+  await pollPage<Boxes>(cdp, happy, BOXES, v => v.cardDocs === g1.cardDocs && v.cardTodos === "0,0,0,0", "scenario G (kept after a reload)");
+  const live = `بعد الترتيب ${Date.now()}`;
+  await fetch(`${BASE}/api/tags`, { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ cwd: join(dataDir, "nowhere"), entries: [{ tag: "todo", content: live }] }) });
+  await pollPage<boolean>(cdp, happy, `(document.getElementById('cardTodos')?.textContent || '').includes(${JSON.stringify(live)})`, v => v, "scenario G (a hidden card stays current)");
+  await act(`document.querySelector('.stats-strip [data-card="cardTodos"]').click()`);
+  await press("card-show", "cardTodos");
+  await press("cards-reset");
+  await press("cards-done");
+  const g2 = await evalJson<Boxes>(cdp, happy, BOXES);
+  need(JSON.stringify(Object.entries(g2).sort()) === JSON.stringify(Object.entries(g0).sort()), "reset", [g0, g2]);
+  console.log("✓ G: cards swap, hide, survive a reload, and go back to the original layout");
 
   // 4. Teardown.
   clearTimeout(hardDeadline);

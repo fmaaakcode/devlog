@@ -1,12 +1,13 @@
 // The slot in front of a project's name (language abbreviation, or «specialist»),
-// the inbox pill, the bar's «mail» button, and the panel behind them: every message
+// the new-mail signal, the bar's «mail» button, and the panel behind them: every message
 // that passed through this project, both ways, and the folder's role.
 // Dashboard face of src/inbox.ts + src/project-role.ts. Reading here never marks
 // anything as read: that belongs to the session (`-(ask:inbox)`).
 // Styles are inline: dashboard.css sits on its size cap.
 
 import { API, esc, langColors, destructiveHeaders, httpErrorText, localStamp, uiAlert, uiPrompt } from "./dashboard-core.js";
-import { refreshActiveView, summaryInbox, summaryNewsAt } from "./dashboard-data.js";
+import { refreshActiveView, summaryInbox, summaryMail, summaryNewsAt } from "./dashboard-data.js";
+import { renderSidebar } from "./dashboard-project.js";
 import { data, activeProject } from "./dashboard-state.js";
 import { t as tr, uiDir } from "./dashboard-i18n.js";
 
@@ -28,17 +29,18 @@ export function kindBadge(p) {
     return `<span dir="ltr" style="${SLOT};background:color-mix(in srgb,${c} 24%,transparent);color:color-mix(in srgb,${c} 55%,white)" title="${esc(short === "—" ? tr("inbox.noLang") : p.language)}">${esc(short)}</span>`;
 }
 
-/** Reports awaiting an answer. Empty when none, so a quiet project looks as before. */
-export function inboxPill(name) {
-    const n = Number(summaryInbox[name]) || 0;
-    return n ? `<span data-action="open-inbox" data-project="${esc(name)}" style="flex-shrink:0;font-size:0.68em;font-weight:700;padding:2px 7px;border-radius:9px;background:var(--gold);color:#161718;cursor:pointer" title="${tr("inbox.pillTitle")}">${tr("inbox.pill", { n })}</span>` : "";
-}
-
 // When the user last opened each project's list. Kept in the browser on purpose:
 // marking a message read on the server belongs to the session that must read it.
 const seenKey = (name) => `devlog.mailSeen.${name}`;
 const lastSeen = (name) => { try { return localStorage.getItem(seenKey(name)) || ""; } catch { return ""; } };
 const markSeen = (name) => { try { localStorage.setItem(seenKey(name), new Date().toISOString()); } catch { /* private mode: the dot just stays */ } };
+
+/** How many messages wait in this project since the user last opened its list; 0
+ *  = the bracket beside its name stays as it is. The name keeps its full width. */
+export function newMail(name) {
+    const m = summaryMail[name];
+    return m?.at && m.at > lastSeen(name) ? Number(m.n) || 0 : 0;
+}
 
 /** The bar's «mail» button, speaking its neighbours' language: a gold dot and a
  *  number while a report waits for an answer, a grey dot for unread news, neither
@@ -49,6 +51,7 @@ export function patchInboxButton() {
     if (!el || !p) return;
     const n = Number(summaryInbox[activeProject]) || 0;
     const news = (summaryNewsAt[activeProject] || "") > lastSeen(activeProject);
+    el.classList.toggle("has-mail", newMail(activeProject) > 0);
     const dot = document.getElementById("hdr-inbox-dot");
     dot.style.display = n || news ? "" : "none";
     dot.style.background = n ? "var(--gold)" : "var(--text2)";
@@ -134,6 +137,7 @@ async function openInbox(project) {
         render();
         markSeen(project);
         patchInboxButton();
+        renderSidebar();
     } catch (e) { body.innerHTML = `<div class="inj-empty">${esc(String(e?.message || e))}</div>`; }
 }
 

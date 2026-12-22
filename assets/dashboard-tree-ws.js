@@ -1,5 +1,6 @@
         import { data, activeProject, cachedTree, setCachedTree, setLogFilterValue, fullRenderNeeded, setFullRenderNeeded, ctxTargetPath, ctxTargetFile, setCtxTarget } from "./dashboard-state.js";
         import { API, esc, timeStr, openedTitle, SEC_OPEN_TAGS, TOOL_FG_COLORS, uiAlert, httpErrorText } from "./dashboard-core.js";
+        import { mountCards } from "./dashboard-cards.js";
         import { fetchSummary, refreshActiveView, currentVerdicts, buildTagsHtml } from "./dashboard-data.js";
         import { getProjectTags, projectFromHash, selectProject, registryUrl } from "./dashboard-project.js";
         import { extIcons, renderActivePlanCard, renderChangesCard, buildTodosHtml, fragileFilesHtml } from "./dashboard-panels.js";
@@ -231,27 +232,7 @@
             // the catch then wiped the whole panel, blanking every card even
             // though only the tree was unavailable. Layout + data-driven cards
             // must never depend on the tree fetch.
-            if (!document.getElementById('cardTree')) {
-                const dir = uiDir();
-                el.innerHTML = `<div style="display:flex;gap:8px;height:100%;direction:ltr">
-                    <div id="cardTree" style="flex:1;min-width:0;background:var(--bg3);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column"></div>
-                    <div style="flex:1;min-width:0;min-height:0;display:grid;grid-template-rows:1fr 1fr;gap:8px">
-                        <div id="cardDocs" style="background:var(--bg3);border-radius:8px;padding:10px 12px;min-height:0;display:flex;flex-direction:column;direction:${dir};overflow:hidden"></div>
-                        <div id="eventsCard" style="background:var(--bg3);border-radius:8px;padding:10px 12px;min-height:0;display:flex;flex-direction:column;direction:ltr;overflow:hidden"></div>
-                    </div>
-                    <div style="flex:1;min-width:0;min-height:0;display:grid;grid-template-rows:1fr 1fr;gap:8px">
-                        <div id="cardSecurity" style="background:var(--bg3);border-radius:8px;padding:10px 12px;min-height:0;display:flex;flex-direction:column;direction:${dir};overflow:hidden"></div>
-                        <div id="cardTodos" style="background:var(--bg3);border-radius:8px;padding:10px 12px;min-height:0;display:flex;flex-direction:column;direction:${dir};overflow:hidden"></div>
-                    </div>
-                    <div style="flex:2;min-width:0;min-height:0;display:grid;grid-template-rows:1fr 1fr;gap:8px">
-                        <div id="cardTags" style="background:var(--bg3);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;direction:${dir};min-height:0;overflow:hidden"></div>
-                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;min-height:0">
-                            <div id="cardActivePlan" style="background:var(--bg3);border-radius:8px;padding:10px 12px;min-width:0;min-height:0;display:flex;flex-direction:column;direction:${dir};overflow:hidden"></div>
-                            <div id="cardChanges" style="background:var(--bg3);border-radius:8px;padding:10px 12px;min-width:0;min-height:0;display:flex;flex-direction:column;direction:${dir};overflow:hidden"></div>
-                        </div>
-                    </div>
-                </div>`;
-            }
+            if (!document.getElementById('cardTree')) mountCards(el);
 
             // Fill the data-driven cards (independent of the file tree) so they
             // always render even when the tree request is in flight or fails.

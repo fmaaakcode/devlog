@@ -5,7 +5,7 @@
 
 import { describe, test, expect } from "bun:test";
 import {
-  acceptMessage, handleInboxTag, inboxCounts, inboxView, lastNewsAt, mailLog, markInboxSeen, outcomeOf, rejectMessage, resolveTarget, untoldWork, MESSAGES_PER_BATCH,
+  acceptMessage, handleInboxTag, inboxCounts, inboxView, lastNewsAt, mailLog, markInboxSeen, outcomeOf, rejectMessage, resolveTarget, untoldWork, waitingMail, MESSAGES_PER_BATCH,
 } from "../src/inbox";
 import { parseRole, setRole } from "../src/project-role";
 import { openBugs, openSecurity, openTodos, assignNum } from "../src/data";
@@ -224,6 +224,18 @@ describe("the sender learns what happened", () => {
     expect(lastNewsAt(d, "github")).toBe(d.messages?.[0].resolvedAt as string);
     send(d, "fyi:helper", "published");
     expect(lastNewsAt(d, "helper")).toBe(d.messages?.[1].timestamp as string);
+  });
+  test("the bracket's signal: any mail nobody dealt with, quiet once it is", async () => {
+    const d = world();
+    expect(waitingMail(d, "helper")).toEqual({ n: 0, at: null });
+    send(d, "to:helper", "x");
+    send(d, "fyi:helper", "published");
+    expect(waitingMail(d, "helper")).toEqual({ n: 2, at: d.messages?.[1].timestamp as string });
+    expect(waitingMail(d, "github").n).toBe(0);
+    markInboxSeen(d, "helper", await inboxView(d, "helper"));
+    rejectMessage(d, "helper", 10, "intended");
+    expect(waitingMail(d, "helper").n).toBe(0);
+    expect(waitingMail(d, "github")).toEqual({ n: 1, at: d.messages?.[0].resolvedAt as string });
   });
   test("waking a silent session: opt-in, once per message for the whole project, capped, and it says to stop", () => {
     const d = world();

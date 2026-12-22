@@ -26,6 +26,7 @@ const JS_FILES = [
   "assets/dashboard-topbar.js",
   "assets/dashboard-inbox.js",
   "assets/dashboard-mail-alert.js",
+  "assets/dashboard-cards.js",
 ];
 
 const stripCssComments = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));

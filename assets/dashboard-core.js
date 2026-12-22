@@ -12,6 +12,7 @@ import { setLogFilter, clearInjectionOverride, toggleInjection, showInjectionCon
 import { t as tr, toggleLang, applyI18n, locale } from "./dashboard-i18n.js";
 import { NOTIFY_ACTIONS } from "./dashboard-notify.js";
 import { MAIL_ALERT_ACTIONS } from "./dashboard-mail-alert.js";
+import { CARDS_ACTIONS, revealHidden } from "./dashboard-cards.js";
 import { INBOX_ACTIONS } from "./dashboard-inbox.js";
 // Token resolution for the spots var() can't reach (audit C1).
 import { cssVar } from "./theme.js";
@@ -149,6 +150,7 @@ export const uiPrompt = (message, initial, opts = {}) => uiDialog(message, { tit
 const ACTIONS = {
     ...NOTIFY_ACTIONS,   // phone notifications panel (dashboard-notify.js)
     ...MAIL_ALERT_ACTIONS,
+    ...CARDS_ACTIONS,
     ...INBOX_ACTIONS,    // messages between projects + the folder's role (dashboard-inbox.js)
     "select-project": (el) => selectProject(el.dataset.project),
     "delete-project": (el, e) => { e.stopPropagation(); deleteProject(el.dataset.project); },
@@ -194,7 +196,7 @@ const ACTIONS = {
     },
     // Converted from inline onclick (R3 P7) — keeps CSP free of the
     // remaining unsafe-inline handlers.
-    "flash-card": (el) => flashCard(el.dataset.card),
+    "flash-card": (el) => { if (!revealHidden(el.dataset.card)) flashCard(el.dataset.card); },
     "set-log-filter": (el) => setLogFilter(el.dataset.key),
     // History window (R8 perf): refetch this project's view unwindowed.
     "expand-history": () => { expandHistory(activeProject); refreshActiveView(true); },

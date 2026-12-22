@@ -2,7 +2,7 @@
         import { API, esc,  destructiveHeaders, uiAlert, uiConfirm, uiPrompt, activeSessionsByProject, httpErrorText } from "./dashboard-core.js";
         import { summaryTagCounts, summaryVulnClass, summaryLastActivity, summaryTombstones, ACTIVE_WINDOW_MS, fetchProjectView, refreshActiveView, hideScanCard } from "./dashboard-data.js";
         import { patchSessions } from "./dashboard-panels.js";
-        import { kindBadge, inboxPill, patchInboxButton } from "./dashboard-inbox.js";
+        import { kindBadge, newMail, patchInboxButton } from "./dashboard-inbox.js";
         import { gitBadgeHtml, topbarLeftHtml } from "./dashboard-topbar.js";
         import { techLine } from "./tech-line.js";
         import { t as tr, uiDir } from "./dashboard-i18n.js";
@@ -21,11 +21,11 @@
             const liveDot = livePids.length
                 ? `<span class="project-live" title="${tr("side.liveTitle", { pids: livePids.join(', ') })}"></span>`
                 : '';
-            const itemTitle = title || (livePids.length ? tr("side.liveShort", { pids: livePids.join(', ') }) : '');
-            return `<div class="project-item ${activeProject === name ? 'active' : ''} ${vulnCls}" data-action="select-project" data-project="${esc(name)}" ${itemTitle ? `title="${esc(itemTitle)}"` : ''}>
+            const mail = newMail(name);
+            const itemTitle = [mail ? tr("inbox.newMail", { n: mail }) : '', title || (livePids.length ? tr("side.liveShort", { pids: livePids.join(', ') }) : '')].filter(Boolean).join(' · ');
+            return `<div class="project-item ${activeProject === name ? 'active' : ''} ${vulnCls} ${mail ? 'has-mail' : ''}" data-action="select-project" data-project="${esc(name)}" ${itemTitle ? `title="${esc(itemTitle)}"` : ''}>
                 ${kindBadge(p)}
                 <span class="project-item-name">${esc(name)}</span>
-                ${inboxPill(name)}
                 <span class="project-item-count">${tagCount}</span>
                 ${liveDot}
                 <button class="project-export" data-action="export-project" data-project="${esc(name)}" title="${tr("side.exportTitle")}">⤓</button>

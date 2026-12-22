@@ -347,7 +347,7 @@ export function mailLog(data: DevLogData, project: string): MailRow[] {
 }
 
 /** Mail that reached a project after `since` and nobody dealt with yet. */
-export interface Arrival { kind: "report" | "fyi" | "accepted" | "rejected"; from: string; num?: number; text: string }
+export interface Arrival { kind: "report" | "fyi" | "accepted" | "rejected"; from: string; num?: number; text: string; at: string }
 
 export function arrivals(data: DevLogData, project: string, since: number): Arrival[] {
   const id = data.projects[project]?.id;
@@ -355,10 +355,10 @@ export function arrivals(data: DevLogData, project: string, since: number): Arri
   const nameOf = (end: InboxMessage["from"]) => profileById(data, end.id)?.[0] || end.name;
   for (const m of id ? data.messages || [] : []) {
     if (m.to.id === id && Date.parse(m.timestamp) > since && (m.kind === "report" ? m.status === "pending" : !m.readAt)) {
-      out.push({ kind: m.kind, from: nameOf(m.from), num: m.num, text: m.text });
+      out.push({ kind: m.kind, from: nameOf(m.from), num: m.num, text: m.text, at: m.timestamp });
     }
     if (m.from.id === id && m.kind === "report" && m.status !== "pending" && !m.outcomeSeen && Date.parse(m.resolvedAt || "") > since) {
-      out.push({ kind: m.status, from: profileById(data, m.to.id)?.[0] || m.to.name, num: m.num, text: m.reason || m.text });
+      out.push({ kind: m.status, from: profileById(data, m.to.id)?.[0] || m.to.name, num: m.num, text: m.reason || m.text, at: m.resolvedAt || "" });
     }
   }
   return out;
@@ -383,6 +383,13 @@ export function lastNewsAt(data: DevLogData, project: string): string | null {
     if (at > last) last = at;
   }
   return last || null;
+}
+
+/** Mail nobody has dealt with yet, and when the newest of it came: what makes a
+ *  project's bracket in the page's list signal until the user opens its list. */
+export function waitingMail(data: DevLogData, project: string): { n: number; at: string | null } {
+  const all = arrivals(data, project, 0);
+  return { n: all.length, at: all.map(m => m.at).sort().at(-1) || null };
 }
 
 async function docPathOf(projectPath: string, name: string): Promise<string | undefined> {

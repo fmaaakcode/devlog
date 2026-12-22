@@ -1,4 +1,5 @@
-// Strings of the inbox panel and the kind badge (dashboard-inbox.js), split out of
+// Strings of the inbox panel and the kind badge (dashboard-inbox.js), message
+// alerts, and arranging the cards (dashboard-cards.js), split out of
 // dashboard-i18n.js like features-i18n.js to keep that dictionary under its size
 // budget. dashboard-i18n.js spreads INBOX_DICT into DICT.
 
@@ -7,7 +8,7 @@ export const INBOX_DICT = {
   "inbox.project": { en: "Project", ar: "مشروع" },
   "inbox.isProject": { en: "An ordinary project", ar: "مشروع عادي" },
   "inbox.noLang": { en: "No known language", ar: "بلا لغة معروفة" },
-  "inbox.pill": { en: "{n} in", ar: "{n} وارد" },
+  "inbox.newMail": { en: "New messages: {n}", ar: "رسائل واردة جديدة: {n}" },
   "inbox.pillTitle": { en: "Reports from other projects awaiting an answer", ar: "بلاغات من مشاريع أخرى تنتظر ردًا" },
   "inbox.hdrTitle": { en: "What kind of folder this is", ar: "نوع هذا المجلد" },
   "inbox.menu": { en: "Folder type", ar: "نوع المجلد" },
@@ -34,6 +35,11 @@ export const INBOX_DICT = {
   "inbox.st.fixed": { en: "Done, not released yet", ar: "انحل، ولم يصدر بعد" },
   "inbox.st.fixedIn": { en: "Done, shipped in {v}", ar: "انحل، وصدر في {v}" },
   "inbox.st.withdrawn": { en: "Accepted, then dropped", ar: "قُبل ثم أُسقط" },
+  "cards.title": { en: "Arrange cards", ar: "ترتيب البطاقات" },
+  "cards.how": { en: "Drag a card onto another to swap them, or click one, then the other.", ar: "اسحب بطاقة فوق ثانية ليتبادلا المكان، أو اضغط الأولى ثم الثانية." },
+  "cards.hide": { en: "Hide", ar: "إخفاء" },
+  "cards.reset": { en: "Original layout", ar: "رجّع الترتيب الأصلي" },
+  "cards.done": { en: "Done", ar: "تم" },
   "mal.title": { en: "Message alerts", ar: "تنبيه الرسائل" },
   "mal.sub": { en: "When does Claude tell you that a message arrived from another project?", ar: "متى يخبرك Claude أن رسالة وصلت من مشروع آخر؟" },
   "mal.now": { en: "As soon as it arrives", ar: "فور وصولها" },
