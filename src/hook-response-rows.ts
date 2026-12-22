@@ -15,6 +15,7 @@
 // the base condition holds but a once-per-session gate mutes the row.
 
 import type { BlockKey } from "./block-channel";
+import type { InboxEvent } from "./inbox";
 import { FAILURE_CLASSES } from "./failure-class";
 import { describeVerdict, type StampVerdict } from "./release-check";
 
@@ -42,6 +43,8 @@ export interface TagsResponse {
   /** Rejections pushed DURING this batch (#1198/#1206/F-2.46) — things the model
    *  asked for that did NOT happen, delivered in the same turn. */
   rejections?: Array<{ reason: string; detail: string }>;
+  /** Messages between projects this batch sent or answered (inbox.ts). */
+  inboxEvents?: InboxEvent[];
   openSnapshot?: OpenItemRef[];
   featureHints?: Array<{ kind: string; tag?: string; num?: number; version?: string }>;
   libHints?: Array<{ kind: string; name: string }>;
@@ -335,6 +338,23 @@ export const RESPONSE_ROWS: ResponseRow[] = [
       return `\n[devlog rejected]\n${L("Not applied in this response:", "لم يُطبَّق في هذا الرد:")}\n${lines.join("\n")}\n`;
     },
     logLine: resp => `rejections: ${sure(resp.rejections).map((r) => r.reason).join(", ")}`,
+    deliver: "info",
+  },
+  // Inbox confirmation (inbox.ts): the sender must know WHERE the message went —
+  // name and folder — and the receiver that an accepted report is now an item.
+  {
+    key: "inboxEvents",
+    applies: resp => nonEmpty(resp.inboxEvents),
+    text(resp, { L }) {
+      const lines = sure(resp.inboxEvents).map((e) => {
+        if (e.kind === "report") return L(`✉ report sent to ${e.project} (${e.path}) — it waits there to be accepted or rejected.`, `✉ أُرسل البلاغ إلى ${e.project} (${e.path}) — ينتظر هناك القبول أو الرفض.`);
+        if (e.kind === "fyi") return L(`✉ news sent to ${e.project} (${e.path}).`, `✉ أُرسل الخبر إلى ${e.project} (${e.path}).`);
+        if (e.kind === "accepted") return L(`✓ #${e.num} from ${e.project} accepted — now an open «${e.item}», closed by its number as usual.`, `✓ قُبل #${e.num} من ${e.project} — صار «${e.item}» مفتوحًا، ويُغلق برقمه كالمعتاد.`);
+        return L(`✓ #${e.num} from ${e.project} rejected — the reason goes back to it.`, `✓ رُفض #${e.num} من ${e.project} — السبب يرجع له.`);
+      });
+      return `\n[devlog inbox]\n${lines.join("\n")}\n`;
+    },
+    logLine: resp => `inbox: ${sure(resp.inboxEvents).map((e) => `${e.kind}:${e.project}`).join(", ")}`,
     deliver: "info",
   },
   // Failure class not in the vocabulary (#998): the closure applied and the

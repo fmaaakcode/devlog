@@ -8,12 +8,18 @@ export const ALLOWED_TAGS = [
   "desc", "about", "plan", "built", "todo", "upcoming", "done", "dropped", "undo",
   "bug found", "bug fix", "bug fix:interim", "security fix", "security",
   "feature update", "feature removed", "feature",
-  "lib",
+  "lib", "role", "accept", "reject",
   "release", "release:major", "release:minor", "release:patch", "note", "update", "refactor",
   "decision", "insight", "story",
   "security:dep", "security:own",
   "doc:report", "doc:analysis", "doc:plan", "doc:comparison", "doc:readme", "doc:update",
 ] as const;
+
+/** Inbox heads carry their receiver — `-(to:helper)`, `-(fyi:D:\work\app (2))` —
+ *  so they are a PATTERN, not vocabulary words. One level of balanced parentheses,
+ *  because Windows names duplicate folders "New folder (2)". */
+const INBOX_HEAD = "(?:to|fyi):(?:[^()\\n]|\\([^()\\n]*\\))+";
+const INBOX_HEAD_RE = new RegExp(`^${INBOX_HEAD}$`);
 
 export interface ParsedTag {
   tag: string;
@@ -38,6 +44,7 @@ export const SINGLE_LINE_TAGS = new Set([
   // One library, one purpose line — `-(lib) name — غرض` is atomic by design;
   // re-emitting the same name replaces the purpose (latest wins at read time).
   "lib",
+  "role", "accept", "reject",
   // The release reason is one line by protocol. Left out of this set, a
   // release that ends a take swallowed the next continuation's prose on the
   // turn re-read — a new dedup identity, so the re-emitted release POSTed as
@@ -52,7 +59,7 @@ export const SINGLE_LINE_TAGS = new Set([
 // stored with a trailing "\n\n-(ask:features)").
 export const COMMAND_TAGS = [
   "ask:open", "ask:closed", "ask:features", "ask:retro", "ask:backfill", "ask:map", "ask:why", "ask:recent", "ask:record",
-  "ask:study", "ask:rules", "ask:lib", "ask:deps", "ask:about", "ask:search", "rules:list", "rule:add", "rule:new", "rule:rm",
+  "ask:study", "ask:rules", "ask:lib", "ask:deps", "ask:about", "ask:search", "ask:inbox", "rules:list", "rule:add", "rule:new", "rule:rm",
   "rule:ack", "rule:acks", "audit",
 ] as const;
 
@@ -118,10 +125,10 @@ export function isTightTagHead(msg: string, headStart: number, parenIndex: numbe
 export function parseTags(msg: string): ParsedTag[] {
   if (!msg) return [];
   const escaped = ALLOWED_TAGS.map(escapeRegex);
-  const tagAlt = `(?:${escaped.join("|")})`;
+  const tagAlt = `(?:${escaped.join("|")}|${INBOX_HEAD})`;
   // Terminators = storable tags + command markers: either kind of line ends
   // the previous body; only storable tags are captured.
-  const termAlt = `(?:${[...escaped, ...COMMAND_TAGS.map(escapeRegex)].join("|")})`;
+  const termAlt = `(?:${[...escaped, ...COMMAND_TAGS.map(escapeRegex)].join("|")}|${INBOX_HEAD})`;
   // Notes on the regex shape:
   // - `[\s\S]*?` (zero-or-more, lazy) so an empty body is valid and gets
   //   filtered out by the empty-content rule below — without this, an
@@ -247,7 +254,7 @@ export const COMMAND_HEADS = new Set<string>(COMMAND_TAGS);
 
 // Plain Levenshtein, early-exited via the cap — heads are ≤40 chars and the
 // vocabulary ~45 entries, so the quadratic cost is irrelevant.
-function editDistance(a: string, b: string, cap: number): number {
+export function editDistance(a: string, b: string, cap: number): number {
   if (Math.abs(a.length - b.length) > cap) return cap + 1;
   let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
   for (let i = 1; i <= a.length; i++) {
@@ -289,7 +296,7 @@ export function nearMissTags(msg: string): NearMiss[] {
         && !isRealTagHead(msg, m.index, nameStart - 1)) continue;
     const head = m[1].trim().replace(/!$/, "").toLowerCase();
     if (!head || seen.has(head)) continue;
-    if ((ALLOWED_TAGS as readonly string[]).includes(head) || COMMAND_HEADS.has(head)) continue;
+    if ((ALLOWED_TAGS as readonly string[]).includes(head) || COMMAND_HEADS.has(head) || INBOX_HEAD_RE.test(head)) continue;
     let best: string | null = null;
     let bestD = 3;
     for (const t of known) {
@@ -324,7 +331,7 @@ export function backtickedCommandLines(msg: string): string[] {
   const seen = new Set<string>();
   for (const m of noFences.matchAll(/^[ \t]*`(-\s*\(([^)\n]{2,40})\)[^`\n]*)`[ \t]*$/gm)) {
     const head = m[2].trim().replace(/!$/, "").toLowerCase();
-    if (!(ALLOWED_TAGS as readonly string[]).includes(head) && !COMMAND_HEADS.has(head)) continue;
+    if (!(ALLOWED_TAGS as readonly string[]).includes(head) && !COMMAND_HEADS.has(head) && !INBOX_HEAD_RE.test(head)) continue;
     const line = m[1].trim();
     if (seen.has(line)) continue;
     seen.add(line);

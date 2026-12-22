@@ -27,7 +27,8 @@
 //   (counted in summary.unresolvedRefs).
 // - Profile: local wins; imported values only fill locally-empty fields.
 // - Archive months merge file-by-file, id-deduped, rewritten sorted.
-// - Machine-local state (injections log, descendants, rejections, migrations)
+// - Machine-local state (injections log, descendants, rejections, migrations,
+//   and inbox messages, whose other end is a project of THIS registry)
 //   deliberately stays out of the bundle — it describes the machine, not the
 //   project.
 

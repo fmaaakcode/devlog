@@ -26,6 +26,8 @@ import { incidentLine, openIncidents } from "./store-incidents";
 import { formatFileStoryContext } from "./file-story";
 import { closedItems } from "./closed-items";
 import { similarClosedBugs, type SimilarBug } from "./recall";
+import { inboxCounts } from "./inbox";
+import { isSpecialist } from "./project-role";
 
 const MAX_BUILT = 5;
 
@@ -83,6 +85,24 @@ export function shownRejectionIds(data: DevLogData, project: string): string[] {
   return (data.rejections || []).filter(r => r.project === project).slice(-MAX_REJECTIONS_SHOWN).map(r => r.id);
 }
 const MAX_DESC_LINE = 200;     // a one-line project identity, not a paragraph
+
+/** The inbox in ONE line (inbox.ts): a count and who sent it, never the text —
+ *  the user's condition for the feature was that it must not pull the session
+ *  off its own work. Empty when nothing waits. */
+export function inboxLine(data: DevLogData, project: string): string {
+  const c = inboxCounts(data, project);
+  const bits = [
+    c.reports ? L(`${c.reports} report(s) awaiting an answer`, `${c.reports} بلاغ ينتظر ردًا`) : "",
+    c.news ? L(`${c.news} news`, `${c.news} خبر`) : "",
+  ].filter(Boolean).join(L(" and ", " و"));
+  const from = c.senders.slice(0, 3).map(s => safe(clipLine(s, 30))).join(L(", ", "، ")) + (c.senders.length > 3 ? "…" : "");
+  const parts = [
+    bits ? L(`${bits} from ${from}`, `${bits} من ${from}`) : "",
+    c.answers ? L(`${c.answers} new answer(s) to reports you sent`, `${c.answers} رد جديد على بلاغاتك`) : "",
+  ].filter(Boolean).join(" · ");
+  return parts && L(`✉ Inbox: ${parts}. Mention it; open with \`-(ask:inbox)\` only when the user asks.`,
+    `✉ الوارد: ${parts}. اذكره للمستخدم، ولا تفتحه بـ\`-(ask:inbox)\` إلا إذا طلب.`);
+}
 
 /** Truncate at a word boundary, falling back to a hard cut when a single token
  *  runs past the limit (a long path, a stack frame). */
@@ -546,6 +566,9 @@ export function buildContext(
     "سياق تلقائي من DevLog — لا تكرره في ردك، استخدمه لفهم المشروع فقط."));
   parts.push("");
   parts.push(L(`## Project: ${project}`, `## المشروع: ${project}`));
+  if (isSpecialist(profile)) parts.push(L(`role: specialist${profile.role?.desc ? ` — ${safe(profile.role.desc)}` : ""}`, `الدور: مختص${profile.role?.desc ? ` — ${safe(profile.role.desc)}` : ""}`));
+  const inbox = inboxLine(data, project);
+  if (inbox) parts.push(inbox);
   // `desc` is by contract a ONE-LINE identity; clip it like the rest so a
   // paragraph pasted into it can't quietly become the biggest line in the block.
   if (profile.description) parts.push(`desc: ${safe(clipLine(profile.description, MAX_DESC_LINE))}`);

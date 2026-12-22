@@ -242,7 +242,7 @@ export function purgeProjectData(data: DevLogData, gone: Set<string>): number {
   const count = (d: DevLogData) =>
     d.tags.length + d.plans.length + d.events.length + d.worklog.length +
     d.injections.length + (d.rejections?.length ?? 0) + (d.prompts?.length ?? 0) +
-    (d.descendants?.length ?? 0);
+    (d.descendants?.length ?? 0) + (d.messages?.length ?? 0);
   const before = count(data);
   data.tags = data.tags.filter(t => !gone.has(t.project));
   data.plans = data.plans.filter(p => !gone.has(p.project));
@@ -252,6 +252,11 @@ export function purgeProjectData(data: DevLogData, gone: Set<string>): number {
   if (data.rejections) data.rejections = data.rejections.filter(r => !gone.has(r.project));
   if (data.prompts) data.prompts = data.prompts.filter(p => !gone.has(p.project));
   if (data.descendants) data.descendants = data.descendants.filter(d => !gone.has(d.project));
+  // Messages TO a purged project go with it; those it SENT belong to their receivers.
+  if (data.messages?.length) {
+    const living = new Set(Object.entries(data.projects).filter(([n]) => !gone.has(n)).map(([, p]) => p.id));
+    data.messages = data.messages.filter(m => living.has(m.to.id));
+  }
   let removed = before - count(data);
   for (const name of gone) {
     if (data.projectInjectionConfigs[name]) {

@@ -76,6 +76,35 @@ export interface ProjectProfile {
    *  how a moved, copied or same-named folder is told apart from this project
    *  without trusting its name or path. Absent until the project's first hook. */
   id?: string;
+  /** Set by the user only (project-role.ts). Absent = an ordinary project. */
+  role?: ProjectRole;
+}
+
+export interface ProjectRole { kind: "specialist"; desc?: string }
+
+/** One message between two tracked folders (inbox.ts). Both ends are held by
+ *  project identity (`id`), so a rename or a move never loses the message;
+ *  `name`/`path` are what they were at send time, shown if that end is deleted. */
+export interface InboxMessage {
+  id: string;
+  /** "report" waits for accept/reject; "fyi" is news and needs no answer. */
+  kind: "report" | "fyi";
+  from: { id: string; name: string; path: string };
+  to: { id: string; name: string };
+  text: string;
+  /** Name of the sender's stored document this message points at. */
+  doc?: string;
+  /** Number in the RECEIVER's sequence; the accepted item keeps it. Reports only. */
+  num?: number;
+  status: "pending" | "accepted" | "rejected";
+  reason?: string;
+  timestamp: string;
+  resolvedAt?: string;
+  session_id?: string;
+  /** fyi: when the receiver read it. */
+  readAt?: string;
+  /** Last outcome the SENDER was shown — a newer one counts as news again. */
+  outcomeSeen?: string;
 }
 
 export interface VulnResult {
@@ -410,4 +439,7 @@ export interface DevLogData {
   // the replay arrives without one, minting a fresh number each time. Capped
   // (newest last).
   processedBatches?: string[];
+  /** Messages between projects — deliberately outside `tags`: nothing in here is
+   *  an open item or blocks a release until the receiver accepts it. */
+  messages?: InboxMessage[];
 }

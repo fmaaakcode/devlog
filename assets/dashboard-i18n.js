@@ -7,6 +7,7 @@
 // Import-safe under bun test: no DOM/localStorage access at module load.
 
 import { FEATURES_DICT } from "./features-i18n.js";
+import { INBOX_DICT } from "./inbox-i18n.js";
 
 export const DICT = {
   // ===== dialogs / shared =====
@@ -219,9 +220,7 @@ export const DICT = {
   "sec.fragileTitle": { en: "Appeared in {n} bug/security reports", ar: "ظهر في {n} بلاغ خلل/أمان" },
   "sec.fragileOpen": { en: " — {n} of them still open", ar: " — منها {n} ما زال مفتوحًا" },
   "sec.none": { en: "No security issues", ar: "لا توجد مشاكل أمنية" },
-  "sec.open": { en: "open", ar: "مفتوحة" },
-  "sec.fixed": { en: "fixed", ar: "مُصلحة" },
-  "sec.outdated": { en: "outdated", ar: "قديمة" },
+  "card.security": { en: "SECURITY & BUGS", ar: "الأمان والأخطاء" },
   "sec.fixReleased": { en: "fix released", ar: "صدر الفيكس" },
   "sec.latestReleased": { en: "newest version released", ar: "صدر أحدث إصدار" },
   "sec.behindPart": { en: "{n} releases behind · first newer {d} days ago · ", ar: "متأخر {n} إصدارات · أول إصدار أحدث منذ {d} يوم · " },
@@ -295,7 +294,6 @@ export const DICT = {
   },
 
   // ===== stat numbers / progress =====
-  "stats.built": { en: "built", ar: "بناء" },
   "stats.todos": { en: "tasks", ar: "مهام" },
   "stats.bugs": { en: "bugs", ar: "خلل" },
   "stats.sec": { en: "security", ar: "أمني" },
@@ -308,8 +306,8 @@ export const DICT = {
     en: "Couldn't fetch /api/verdicts — items shown as open by default",
     ar: "تعذّر جلب /api/verdicts — تُعرض العناصر كمفتوحة افتراضًا",
   },
-  "stats.planProgress": { en: "Plans & tasks progress: {done}/{total} ({pct}%)", ar: "تنفيذ الخطط والمهام: {done}/{total} ({pct}%)" },
-  "stats.bugProgress": { en: "Discovered bugs fixed: {done}/{total} ({pct}%)", ar: "إصلاح الأخطاء المكتشفة: {done}/{total} ({pct}%)" },
+  "stats.fixed": { en: "fixed", ar: "مُصلحة" },
+  "stats.releases": { en: "releases", ar: "إصدار" },
 
   // ===== plans card =====
   "plans.emptyUpcoming": {
@@ -434,14 +432,14 @@ export const DICT = {
   "about.hover": { en: "Hover to view details", ar: "مرر الماوس لعرض التفاصيل" },
   "about.missing": { en: "No about — send -(about) to add it", ar: "لا يوجد about — أرسل -(about) لإضافته" },
   "git.noRemote": { en: "No git remote configured", ar: "لا يوجد git remote مضبوط" },
-  "hdr.next": { en: "Next ⏳", ar: "القادم ⏳" },
+  "hdr.next": { en: "Next release", ar: "الإصدار القادم" },
   "hdr.nextTitle": { en: "Preview the next release before shipping it — generated live, writes nothing", ar: "معاينة الإصدار القادم قبل إصداره — تُولَّد حيًّا ولا تكتب شيئًا" },
-  "hdr.clientReport": { en: "Client report 🧾", ar: "تقرير العميل 🧾" },
+  "hdr.clientReport": { en: "Client report", ar: "تقرير العميل" },
   "hdr.clientReportTitle": {
     en: "Client-facing status report: capabilities, latest release and reliability — counts only, no internals or security details",
     ar: "تقرير حالة موجّه للعميل: قدرات النظام وآخر إصدار والاعتمادية — أعداد فقط بلا تفاصيل داخلية أو أمنية",
   },
-  "hdr.modelStats": { en: "Model stats 🤖", ar: "أداء النماذج 🤖" },
+  "hdr.modelStats": { en: "Model stats", ar: "أداء النماذج" },
   "hdr.modelStatsTitle": {
     en: "Model performance from your actual log: who opened reports and who fixed them, whose fixes regressed, and who shipped a fix without a test",
     ar: "أداء النماذج من سجلك الفعلي: من فتح البلاغات ومن أصلحها، إصلاحات من انتكست، ومن شحن إصلاحًا بلا اختبار",
@@ -464,11 +462,11 @@ export const DICT = {
   "statsPop.tags": { en: "tags", ar: "تاق" },
   "statsPop.exts": { en: "File types", ar: "أنواع الملفات" },
   "statsPop.open": { en: "Click to open the project map", ar: "اضغط لفتح خريطة المشروع" },
-  "statsPop.tabTrends": { en: "Trends", ar: "الاتجاهات" },
-  "statsPop.trendOpened": { en: "opened", ar: "فُتح" },
-  "statsPop.trendClosed": { en: "closed", ar: "أُغلق" },
-  "statsPop.trendReleased": { en: "releases", ar: "إصدارات" },
-  "statsPop.trendsEmpty": { en: "Not enough history to chart yet", ar: "لا يوجد تاريخ كافٍ للرسم بعد" },
+  "trend.done": { en: "done", ar: "أُنجز" },
+  "trend.opened": { en: "opened", ar: "فُتح" },
+  "trend.released": { en: "releases", ar: "إصدار" },
+  "trend.own": { en: "vulnerabilities in the code", ar: "ثغرة في الكود" },
+  "trend.libs": { en: "in libraries", ar: "ثغرة في المكتبات" },
 
   // ===== libraries =====
   "lib.openPage": { en: "Open the library's page", ar: "فتح صفحة المكتبة" },
@@ -486,6 +484,8 @@ export const DICT = {
 
   // ===== injection panel =====
   "inj.modalTitle": { en: "Injection", ar: "الحقن" },
+  "top.project": { en: "Project ▾", ar: "المشروع ▾" },
+  "top.settings": { en: "Settings", ar: "الإعدادات" },
   "topbar.standards": { en: "Standards", ar: "المعايير" },
   "inj.subSessionStart": { en: "Inject the project summary at session start", ar: "حقن ملخص المشروع عند بدء الجلسة" },
   "inj.subUserPrompt": { en: "Automatic reminder of remaining tasks for Claude Code", ar: "تذكير تلقائي بالمهام المتبقية لكلود كود" },
@@ -634,6 +634,7 @@ export const DICT = {
 
   // ===== features tour page (assets/features-i18n.js) =====
   ...FEATURES_DICT,
+  ...INBOX_DICT,
 };
 
 // ---------------------------------------------------------------------------

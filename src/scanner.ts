@@ -709,8 +709,7 @@ export async function scanProject(cwd: string, nameFromPath: (p: string) => stri
  *   - about       (long markdown body from -(about) tag, up to 5000 chars)
  *   - blueprint   (architectural items from -(blueprint) tag)
  *   - vulnResults / vulnScanDate (security state — independent of file scan)
- *   - nextItemNum / disconnectedSince (system state a scan cannot regenerate)
- */
+ *   - nextItemNum / disconnectedSince (system state a scan cannot regenerate) */
 /**
  * Phase 1 of a preserving rescan: the expensive disk walk. Pure — touches no
  * shared `data`, so callers can run it OUTSIDE the mutation lock and only take
@@ -742,7 +741,8 @@ export function applyPreservedScan(data: DevLogData, name: string, fresh: Projec
   // dropping the stamp reset the missing-project age tracking on every rescan.
   if (old?.nextItemNum !== undefined) merged.nextItemNum = old.nextItemNum;
   if (old?.disconnectedSince !== undefined) merged.disconnectedSince = old.disconnectedSince;
-  if (old?.id) merged.id = old.id;   // identity marker (project-identity.ts) — a scan never mints one
+  // Identity marker (project-identity.ts) and the user's role choice (project-role.ts) — a scan mints neither.
+  if (old) Object.assign(merged, old.id ? { id: old.id } : {}, old.role ? { role: old.role } : {});
   data.projects[name] = merged;
   return merged;
 }

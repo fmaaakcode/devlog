@@ -253,7 +253,7 @@ async function doInject(body: Record<string, unknown>) {
         // so the primer reaches every plugin session regardless of which one
         // started the shared server. Included even when buildContext returns ""
         // so a brand-new project's first session still learns the vocabulary.
-        const primer = primerFor(type, { plugin: !!body.plugin });
+        const primer = primerFor(type, { plugin: !!body.plugin, specialist: stored.role?.kind === "specialist" });
         const content = [primer, built].filter(Boolean).join("\n");
         if (content) {
           data.injections.push({

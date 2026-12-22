@@ -1,0 +1,35 @@
+// Strings of the inbox panel and the kind badge (dashboard-inbox.js), split out of
+// dashboard-i18n.js like features-i18n.js to keep that dictionary under its size
+// budget. dashboard-i18n.js spreads INBOX_DICT into DICT.
+
+export const INBOX_DICT = {
+  "inbox.specialist": { en: "SPEC", ar: "مختص" },
+  "inbox.project": { en: "Project", ar: "مشروع" },
+  "inbox.isProject": { en: "An ordinary project", ar: "مشروع عادي" },
+  "inbox.noLang": { en: "No known language", ar: "بلا لغة معروفة" },
+  "inbox.pill": { en: "{n} in", ar: "{n} وارد" },
+  "inbox.pillTitle": { en: "Reports from other projects awaiting an answer", ar: "بلاغات من مشاريع أخرى تنتظر ردًا" },
+  "inbox.hdrTitle": { en: "Inbox, and what kind of folder this is", ar: "الوارد، ونوع هذا المجلد" },
+  "inbox.menu": { en: "Inbox and folder type", ar: "الوارد ونوع المجلد" },
+  "inbox.title": { en: "Inbox", ar: "الوارد" },
+  "inbox.empty": { en: "No messages", ar: "لا رسائل" },
+  "inbox.waiting": { en: "Awaiting an answer", ar: "تنتظر ردًا" },
+  "inbox.news": { en: "News", ar: "أخبار" },
+  "inbox.sent": { en: "Sent from here", ar: "أُرسلت من هنا" },
+  "inbox.as.bug": { en: "Accept as bug", ar: "قبول كخطأ" },
+  "inbox.as.todo": { en: "Accept as task", ar: "قبول كمهمة" },
+  "inbox.as.security": { en: "Accept as security", ar: "قبول كثغرة" },
+  "inbox.reject": { en: "Reject", ar: "رفض" },
+  "inbox.whyReject": { en: "Why? The reason goes back to the sender.", ar: "ما السبب؟ يرجع إلى المرسل." },
+  "inbox.makeSpecialist": { en: "Make it a specialist", ar: "اجعله مختصًا" },
+  "inbox.makeProject": { en: "Back to an ordinary project", ar: "أرجعه مشروعًا عاديًا" },
+  "inbox.editDesc": { en: "Edit its job", ar: "تعديل عمله" },
+  "inbox.whatJob": { en: "What does it do for the other projects? One line.", ar: "ماذا يعمل للمشاريع الأخرى؟ سطر واحد." },
+  "inbox.st.pending": { en: "Waiting", ar: "ينتظر" },
+  "inbox.st.accepted": { en: "Accepted, not finished", ar: "مقبول، ولم ينتهِ" },
+  "inbox.st.rejected": { en: "Rejected", ar: "مرفوض" },
+  "inbox.st.fixed": { en: "Done, not released yet", ar: "انحل، ولم يصدر بعد" },
+  "inbox.st.fixedIn": { en: "Done, shipped in {v}", ar: "انحل، وصدر في {v}" },
+  "inbox.st.withdrawn": { en: "Accepted, then dropped", ar: "قُبل ثم أُسقط" },
+  "inbox.st.gone": { en: "The project was deleted", ar: "المشروع حُذف" },
+};

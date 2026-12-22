@@ -55,7 +55,7 @@ test("stack-map.js escapes untrusted tooltip fields (D2)", async () => {
 test("dashboard.js allowlists link schemes via safeHref (D3)", async () => {
   // dashboard.js was split into topical files (report #9); check them as one body.
   const parts = await Promise.all(
-    ["core", "data", "project", "panels", "tree-ws"].map(
+    ["core", "data", "project", "panels", "tree-ws", "topbar"].map(
       p => Bun.file(join(ROOT, "assets", `dashboard-${p}.js`)).text()));
   const js = parts.join("\n");
   expect(js).toContain("safeHref(p.gitRemote)");

@@ -5,9 +5,11 @@
 // env-gate flags are re-derived here (same var, same value — as vuln-scan.ts
 // does) so makeStandardsRoutes() needs no injected state. Spread into routeDefs.
 
+import { isScannerTag } from "./scanner-tags";
 import { loadData, openTodos, openBugs, openSecurity, openPlanSteps, closedNums, normalizeTagContent, SECURITY_OPEN_TAGS } from "./data";
 import { tsToMs, orphanCounts, isTombstone, untaggedSessionCounts, partiallyTaggedCounts } from "./maintenance";
 import { fragileFiles } from "./retro";
+import { inboxCounts } from "./inbox";
 import type { TagEntry } from "./types";
 import { closedItems } from "./closed-items";
 import { resolveProjectFor } from "./project-resolve";
@@ -82,6 +84,8 @@ export function makeStandardsRoutes(): Record<string, unknown> {
             + openSecurity(tags).length + openPlanSteps(data, name).length;
           let lastActivity = lastEvent[name] || 0;
           for (const t of tags) {
+            // «Active» means someone worked here — the scanner visiting is not that.
+            if (isScannerTag(t)) continue;
             const tt = tsToMs(t.timestamp);
             if (tt > lastActivity) lastActivity = tt;
           }
@@ -91,6 +95,7 @@ export function makeStandardsRoutes(): Record<string, unknown> {
             lastScan: p.lastScan, lastActivity, vulnClass: vulnClassFor(p),
             untagged: untaggedBy.get(name) || 0,
             partial: partialBy.get(name) || 0,
+            role: p.role ?? null, inbox: inboxCounts(data, name).reports,
           };
         });
         // Maintenance counters for the sidebar sweep buttons (#375/#380), from the
@@ -132,12 +137,12 @@ export function makeStandardsRoutes(): Record<string, unknown> {
         }));
         const bugs = tags.filter(t => t.tag === "bug found").map(t => ({
           id: t.id, num: t.num ?? null, content: t.content, timestamp: t.timestamp,
-          open: openBugIds.has(t.id), upcoming: !!t.upcoming,
+          open: openBugIds.has(t.id), upcoming: !!t.upcoming, dropped: !openBugIds.has(t.id) && isDropped(t),
           ...(typeof t.relatedTo === "number" ? { relatedTo: t.relatedTo } : {}),
         }));
         const security = tags.filter(t => SECURITY_OPEN_TAGS.has(t.tag)).map(t => ({
           id: t.id, num: t.num ?? null, content: t.content, timestamp: t.timestamp,
-          tag: t.tag, open: openSecIds.has(t.id),
+          tag: t.tag, open: openSecIds.has(t.id), dropped: !openSecIds.has(t.id) && isDropped(t),
           ...(typeof t.relatedTo === "number" ? { relatedTo: t.relatedTo } : {}),
         }));
         // «الأكثر كسرًا» (#557) rides the same judgment payload: the security

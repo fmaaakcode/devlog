@@ -53,6 +53,7 @@ beforeAll(async () => {
   writeFileSync(join(dataDir, "tags.json"), JSON.stringify([
     tag("real", "built", "بناء index.ts", 2),
     tag("real", "note", "ملاحظة قديمة", 9),
+    tag("real", "outdated", "hono@4.1.0 — latest: 5.0.0", 0),   // written by the scanner today
     tag("ghost", "built", "عمل في مشروع ميت", 45),
     // Orphan: a name that exists only in the store — no registry entry (#375).
     tag("phantom", "built", "أثر اسم يتيم", 100),
@@ -119,10 +120,9 @@ describe("GET /api/tags/:project (lightweight per-project read)", () => {
     const r = await fetch(`${BASE}/api/tags/real`);
     expect(r.status).toBe(200);
     const { tags } = await asJson(r);
-    expect(tags.length).toBe(2);
+    expect(tags.length).toBe(3);
     expect(tags.every((t: { project: string }) => t.project === "real")).toBe(true);
-    expect(tags[0].tag).toBe("built");
-    expect(tags[1].tag).toBe("note");
+    expect(tags.map((t: { tag: string }) => t.tag)).toEqual(["outdated", "built", "note"]);
   });
 
   test("respects ?limit=", async () => {
@@ -146,7 +146,9 @@ describe("GET /api/projects-summary sidebar fields (#373)", () => {
     expect(typeof real.lastActivity).toBe("number");
     expect(real.lastActivity).toBeGreaterThan(0);   // seeded tags give it recency
     expect(real.vulnClass).toBe("");                 // no vulnResults stored → no verdict
-    expect(real.tags).toBe(2);
+    expect(real.tags).toBe(3);
+    // Today's scanner tag does not make the project active today.
+    expect(Date.now() - real.lastActivity).toBeGreaterThan(24 * 3600 * 1000);
   });
 });
 

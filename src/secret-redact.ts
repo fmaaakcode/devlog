@@ -18,7 +18,9 @@ const MARK = "[redacted]";
 // `KEY=value`, `key: value`, `--password value`, `-p value` for secret-shaped
 // key names. The value stops at whitespace, a quote, or a shell operator so
 // the rest of the command line survives.
-const KEY_RE = /\b((?:api[_-]?key|access[_-]?key|secret[_-]?key|private[_-]?key|client[_-]?secret|auth[_-]?token|access[_-]?token|refresh[_-]?token|session[_-]?token|token|secret|passwd|password|pwd|passphrase)[a-z0-9_.-]*)(\s*[=:]\s*)(["']?)([^\s"'&|;<>]+)/gi;
+// A prefix is part of the key: `GITHUB_TOKEN=`, `DB_PASSWORD=` — `_` is a word character,
+// so a bare \b before `token` never matched the way environment variables are named.
+const KEY_RE = /\b((?:[a-z0-9]{1,32}[_-]){0,6}(?:api[_-]?key|access[_-]?key|secret[_-]?key|private[_-]?key|client[_-]?secret|auth[_-]?token|access[_-]?token|refresh[_-]?token|session[_-]?token|token|secret|passwd|password|pwd|passphrase)[a-z0-9_.-]*)(\s*[=:]\s*)(["']?)([^\s"'&|;<>]+)/gi;
 const FLAG_RE = /(--?(?:password|passwd|pwd|token|api-key|apikey|secret|auth|bearer)(?:[= ]))(["']?)([^\s"'&|;<>]+)/gi;
 const BEARER_RE = /\b(Bearer\s+)([A-Za-z0-9._~+/=-]{8,})/g;
 const BASIC_RE = /\b(Basic\s+)([A-Za-z0-9+/=]{8,})/g;

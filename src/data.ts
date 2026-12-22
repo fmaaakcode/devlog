@@ -223,6 +223,7 @@ async function readFromDisk(): Promise<DevLogData> {
       rejections: meta.rejections || [],
       migrations: meta.migrations || {},
       processedBatches: meta.processedBatches || [],
+      messages: meta.messages || [],
     };
   }
   // Legacy fallback + migration. Same armored read as the split stores: a
@@ -246,6 +247,7 @@ async function readFromDisk(): Promise<DevLogData> {
       rejections: raw.rejections || [],
       migrations: raw.migrations || {},
       processedBatches: raw.processedBatches || [],
+      messages: raw.messages || [],
     };
     await migrateToSplit(data);
     return data;
@@ -257,6 +259,7 @@ async function readFromDisk(): Promise<DevLogData> {
     rejections: [],
     migrations: {},
     processedBatches: [],
+    messages: [],
   };
 }
 
@@ -310,6 +313,7 @@ function serializeStore(data: DevLogData, k: StoreKey): string {
       rejections: data.rejections || [], // was dropped on every write → lost on reload (#32)
       migrations: data.migrations || {},
       processedBatches: data.processedBatches || [],
+      messages: data.messages || [],
     });
   }
 }
@@ -676,6 +680,8 @@ export function assignNum(data: DevLogData, project: string): number {
       if (typeof s.num === "number" && s.num > max) max = s.num;
     }
   }
+  // A waiting inbox message already owns its number (inbox.ts).
+  for (const m of data.messages || []) if (m.to.id === profile.id && (m.num ?? 0) > max) max = m.num as number;
 
   const next = Math.max(profile.nextItemNum ?? 0, max + 1);
   profile.nextItemNum = next + 1;

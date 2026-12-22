@@ -16,6 +16,7 @@ import { readActiveSessions } from "./sessions";
 import { pathsEqual, isPathInside } from "./path-utils";
 import { renameProjectData, migrateMemoryDir, sanitizeProjectName, rewriteDescendantPaths, type MovedDescendant } from "./project-rename";
 import { currentLang } from "./i18n";
+import { makeInboxRoutes } from "./routes-inbox";
 import { existsSync } from "node:fs";
 import { rename as fsRename } from "node:fs/promises";
 import { join, dirname } from "node:path";
@@ -41,6 +42,8 @@ export interface ProjectRouteDeps {
 /** Build the project delete/rename route group. Spread into server.ts's routeDefs. */
 export function makeProjectRoutes({ releaseWatchersUnder, refreshWatchers, renameWithRetry, cancelRescan }: ProjectRouteDeps): Record<string, unknown> {
   return {
+    ...makeInboxRoutes(),
+
     // #375: names living only in the stores (tags/events/plans/worklog) with
     // no registry entry — leftovers of deleted projects and historical naming
     // bugs ("D:helper", "v1.3.0", "unknown"). Read-only report, sorted by tag
@@ -79,6 +82,10 @@ export function makeProjectRoutes({ releaseWatchersUnder, refreshWatchers, renam
         if (!profile) return Response.json({ error: "Not found" }, { status: 404 });
         const allTags = data.tags.filter(t => t.project === name);
         const allEvents = data.events.filter(e => e.project === name);
+        // Per-tag counts over the FULL log: counting the windowed rows in the
+        // browser made every total shrink to whatever happened to be loaded.
+        const tagCounts: Record<string, number> = {};
+        for (const t of allTags) tagCounts[t.tag] = (tagCounts[t.tag] || 0) + 1;
         let tags = allTags;
         let events = allEvents;
         if (limit > 0 && allTags.length > limit) {
@@ -93,6 +100,7 @@ export function makeProjectRoutes({ releaseWatchersUnder, refreshWatchers, renam
           events,
           plans: data.plans.filter(p => p.project === name),
           tagsTotal: allTags.length,
+          tagCounts,
           eventsTotal: allEvents.length,
         });
       },

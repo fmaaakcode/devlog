@@ -27,6 +27,7 @@ import {
   CLOSER_FOR, normalizeTagContent,
 } from "./data";
 import { closedItems } from "./closed-items";
+import { isScannerTag } from "./scanner-tags";
 import { retroCorpus, fragileFiles, regressionGap, type FragileFile, type RetroItem, type TestGap } from "./retro";
 import { ruleStats, ruleEffect, type RuleStat, type RuleEffectRow } from "./rule-effect";
 import type { RuleTelemetryRecord } from "./rule-telemetry";
@@ -232,7 +233,7 @@ const closureKind = (kind: string): string | null =>
 /** Monthly trend: opened work items / closed items / releases per month, over
  *  the whole history. Compact regardless of project age (3 years = 36 rows) —
  *  the one aggregate two audiences share: the study corpus embeds it and
- *  GET /api/trends serves it alone for the stats-popup chart (#788). */
+ *  GET /api/trends serves it alone (#788). */
 export function monthlyTrend(data: DevLogData, project: string): MonthRow[] {
   const tags = data.tags.filter(t => t.project === project);
   const openerTags = new Set(Object.keys(CLOSER_FOR));
@@ -249,6 +250,38 @@ export function monthlyTrend(data: DevLogData, project: string): MonthRow[] {
   for (const c of closedItems(data, project)) if (c.closedAt && c.kind !== "plan-step") row(c.closedAt.slice(0, 7)).closed++;
   for (const t of tags) if (t.tag === "release" && isRealVersion(t.content)) row(t.timestamp.slice(0, 7)).released++;
   return [...monthMap.values()].sort((a, b) => a.month.localeCompare(b.month));
+}
+
+export interface WeekRow { end: string; opened: number; done: number; released: number; own: number; libs: number; }
+
+const WEEK_MS = 7 * 24 * 3600 * 1000;
+const MAX_WEEKS = 520;   // ten years: one garbage timestamp must not build a 1970-long chart
+
+/** Rolling weeks from the project's first tag up to `now` (the last row ends
+ *  now, so today is never a cut-off week). `done` counts every completion the
+ *  log records, plan steps included, minus what the library scanner closed; `own`/`libs` are vulnerabilities by the
+ *  week they were FOUND. The chart above the dashboard's files card. */
+export function weeklyTrend(data: DevLogData, project: string, now = Date.now()): WeekRow[] {
+  const rows: WeekRow[] = [];
+  for (const t of data.tags) {
+    if (t.project !== project) continue;
+    const at = Date.parse(t.timestamp);
+    if (Number.isNaN(at)) continue;
+    const back = Math.max(0, Math.floor((now - at) / WEEK_MS));
+    if (back >= MAX_WEEKS) continue;
+    while (rows.length <= back) {
+      rows.push({ end: new Date(now - rows.length * WEEK_MS).toISOString(), opened: 0, done: 0, released: 0, own: 0, libs: 0 });
+    }
+    const row = rows[back];
+    // The scanner's own openings and closings are not work: they feed only red.
+    if (isScannerTag(t)) { /* red below */ }
+    else if (CLOSER_FOR[t.tag]) row.opened++;
+    else if (t.tag === "done" || t.tag === "bug fix" || t.tag === "security fix") row.done++;
+    else if (t.tag === "release" && isRealVersion(t.content)) row.released++;
+    if (t.tag === "security:own") row.own++;
+    else if (t.tag === "security" || t.tag === "security:dep") row.libs++;
+  }
+  return rows.reverse();
 }
 
 function buildAggregates(data: DevLogData, project: string, now: number, telemetry: RuleTelemetryRecord[], isGone?: AbsenceJudge): StudyAggregates {

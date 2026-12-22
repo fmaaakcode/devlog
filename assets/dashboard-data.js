@@ -3,7 +3,7 @@
         import { t as tr } from "./dashboard-i18n.js";
         import { renderSidebar, getProjectTags, patchHeader, patchLibraries, vulnCache } from "./dashboard-project.js";
         import { renderChangesCard, renderActivePlanCard, updateSidebarStats, renderProject, buildTodosHtml } from "./dashboard-panels.js";
-        import { buildEventsHtml, buildSecurityHtml } from "./dashboard-tree-ws.js";
+        import { buildEventsHtml, securityCardHtml } from "./dashboard-tree-ws.js";
         import { buildDocsHtml, refreshDocsCard } from "./dashboard-docs-card.js";
 
         // Landing mode (#373): until a project is opened, the dashboard lives
@@ -20,6 +20,7 @@
         // re-adds its mirrors then.
         export let summaryLastActivity = {};     // { project → epoch ms }
         export let summaryTagCounts = {};        // { project → tag count }
+        export let summaryInbox = {};            // { project → reports awaiting an answer }
         export let summaryVulnClass = {};        // { project → '' | vuln-safe | vuln-warn | vuln-danger }
         export let summaryTombstones = 0;        // projects gone from disk 30+ days (#380)
 
@@ -27,15 +28,17 @@
             summaryLastActivity = {};
             summaryTagCounts = {};
             summaryVulnClass = {};
+            summaryInbox = {};
             const projects = {};
             for (const p of (j.projects || [])) {
                 projects[p.name] = {
                     name: p.name, path: p.path, language: p.language,
-                    framework: p.framework, libraries: [],
+                    framework: p.framework, libraries: [], role: p.role || null,
                 };
                 summaryLastActivity[p.name] = p.lastActivity || 0;
                 summaryTagCounts[p.name] = p.tags || 0;
                 summaryVulnClass[p.name] = p.vulnClass || '';
+                summaryInbox[p.name] = p.inbox || 0;
             }
             // Coerced: this lands inside renderMaintRow's innerHTML.
             summaryTombstones = Number(j.tombstones) || 0;
@@ -112,7 +115,7 @@
                 // version but not the count, and the deps button/badges must re-patch.
                 libs: proj?.libraries?.map(l => `${l.name}@${l.version}`).join(","),
                 vulnScan: proj?.vulnScanDate,
-                lang: proj?.language, framework: proj?.framework, runtime: proj?.runtime,
+                lang: proj?.language, role: proj?.role, framework: proj?.framework, runtime: proj?.runtime,
                 files: proj?.totalFiles, fileExts: proj?.files, desc: proj?.description,
                 plans: projectPlans.length,
                 planSteps: projectPlans.map(p => { const vs = (p.steps || []).filter(s => !s.dropped); return `${p.title}|${vs.filter(s => s.completed).length}/${vs.length}`; }).join(";"),
@@ -210,6 +213,7 @@
                 const newData = {
                     projects, events: view.events || [], tags: view.tags || [], plans: view.plans || [], worklog: [],
                     tagsTotal: view.tagsTotal ?? (view.tags || []).length,
+                    tagCounts: view.tagCounts || {},
                 };
                 const newHash = computeRenderHash(newData);
                 const changed = newHash !== lastDataHash;
@@ -274,7 +278,7 @@
             return activeProject ? fetchProjectView(activeProject, forceRender) : fetchSummary();
         }
 
-        function flashCard(id) {
+        export function flashCard(id) {
             const el = document.getElementById(id);
             if (el) {
                 el.classList.remove('card-updated');
@@ -317,7 +321,8 @@
             const projectPlans = (data.plans || []).filter(p => p.project === activeProject);
             let h = `${head}<div class="log-filters">`;
             for (const key of Object.keys(filterGroups)) {
-                const count = key === "all" ? tags.length : tags.filter(t => filterGroups[key].includes(t.tag)).length;
+                // Full-log counts from the server: the loaded rows are only a window.
+                const count = key === "all" ? data.tagsTotal : filterGroups[key].reduce((n, tag) => n + (data.tagCounts?.[tag] || 0), 0);
                 if (key !== "all" && count === 0) continue;
                 h += `<button class="log-filter${logFilter === key ? ' active' : ''}" data-action="set-log-filter" data-key="${esc(key)}">${esc(filterLabel(key))} <span class="tab-badge tab-badge-default">${count}</span></button>`;
             }
@@ -368,7 +373,7 @@
             if (p) { updateCard('cardDocs', buildDocsHtml(p)); refreshDocsCard(activeProject); }
 
             // Update security
-            updateCard('cardSecurity', `<div style="overflow-y:auto;flex:1;min-height:0">${buildSecurityHtml(tags, p)}</div>`);
+            updateCard('cardSecurity', securityCardHtml(tags, p));
 
             // Update todos — shared builder, identical to the full render.
             updateCard('cardTodos', buildTodosHtml(tags));
@@ -402,10 +407,20 @@
             btn.textContent = tr("scan.rescan");
         }
 
+        // The scan card is news, not a record (the security card keeps the result):
+        // it leaves by itself, and a project switch clears it at once.
+        const SCAN_CARD_MS = 8000;
+        let scanCardTimer = 0;
+        export function hideScanCard() {
+            clearTimeout(scanCardTimer);
+            const panel = document.getElementById("vuln-panel");
+            if (panel) panel.style.display = "none";
+        }
+
         function setVulnStatus(panel, msg, color = 'var(--text2)', spinner = false) {
             const spin = spinner ? '<span class="vuln-spinner"></span>' : '';
             // esc(msg): msg can carry err.message (see vulnScan catch) — never raw into innerHTML (R3 P5)
-            panel.innerHTML = `<div style="display:flex;align-items:center;gap:8px;font-size:0.78em;color:${color}">${spin}<span>${esc(msg)}</span></div>`;
+            panel.innerHTML = `<div style="display:flex;align-items:center;gap:8px;font-size:0.78em;color:${color};min-width:0" title="${esc(msg)}">${spin}<span style="overflow:hidden;max-height:3em">${esc(msg)}</span></div>`;
             panel.style.display = "flex";
         }
 
@@ -413,19 +428,22 @@
             btn.classList.add("loading");
             btn.textContent = tr("vuln.scanning");
             const panel = document.getElementById("vuln-panel");
-            setVulnStatus(panel, tr("vuln.connecting"), 'var(--text2)', true);
+            // A scan that outlives its project must not report over another one.
+            const show = (...args) => { if (activeProject === name) setVulnStatus(panel, ...args); };
+            clearTimeout(scanCardTimer);
+            show(tr("vuln.connecting"), 'var(--text2)', true);
             try {
                 const res = await fetch(`${API}/api/vuln/${encodeURIComponent(name)}`);
                 if (!res.ok) {
-                    setVulnStatus(panel, tr("vuln.badStatus", { status: res.status }), 'var(--pink)');
-                    btn.classList.remove("loading"); btn.textContent = tr("vuln.scanBtn"); return;
+                    show(tr("vuln.badStatus", { status: res.status }), 'var(--pink)');
+                    return;
                 }
-                setVulnStatus(panel, tr("vuln.analyzing"), 'var(--text2)', true);
+                show(tr("vuln.analyzing"), 'var(--text2)', true);
                 let d;
                 try { d = await res.json(); }
                 catch {
-                    setVulnStatus(panel, tr("vuln.badJson"), 'var(--pink)');
-                    btn.classList.remove("loading"); btn.textContent = tr("vuln.scanBtn"); return;
+                    show(tr("vuln.badJson"), 'var(--pink)');
+                    return;
                 }
 
                 // Save results to cache and re-render libraries
@@ -445,29 +463,29 @@
                 // read runtime + summary fields from a retired response shape, so
                 // every successful scan blanked the panel. Severity mapping fixed
                 // with it: danger (vulnerable) = ❌/pink, update (outdated) = ⚠️/gold.
-                let h = '';
                 const results = d.libraries?.results || [];
                 if (results.length) {
                     const count = (s) => results.filter(p => p.status === s).length;
                     const safe = count("safe"), danger = count("danger"), update = count("update");
                     const unknown = results.length - safe - danger - update;
-                    h = `<div style="display:flex;gap:12px;font-size:0.75em;font-weight:600">
+                    const h = `<div class="scan-counts">
                         <span style="color:var(--emerald)">✅ ${tr("vuln.safeCount", { n: safe })}</span>
                         ${danger > 0 ? `<span style="color:var(--pink)">❌ ${tr("vuln.dangerCount", { n: danger })}</span>` : ''}
                         ${update > 0 ? `<span style="color:var(--gold)">⚠️ ${tr("vuln.updateCount", { n: update })}</span>` : ''}
                         ${unknown > 0 ? `<span style="color:var(--text2)">${tr("vuln.unknownCount", { n: unknown })}</span>` : ''}
                     </div>`;
+                    if (activeProject === name) { panel.innerHTML = h; panel.style.display = "flex"; }
                 } else {
-                    h = `<div style="color:var(--text2);font-size:0.8em">${tr("vuln.nothing")}</div>`;
+                    show(tr("vuln.nothing"));
                 }
-                if (h) { panel.innerHTML = h; panel.style.display = "flex"; }
-                else { panel.style.display = "none"; }
             } catch (err) {
                 const msg = err?.message ? tr("vuln.connFailMsg", { msg: err.message }) : tr("vuln.connFail");
-                setVulnStatus(panel, msg, 'var(--pink)');
+                show(msg, 'var(--pink)');
+            } finally {
+                btn.classList.remove("loading");
+                btn.textContent = tr("vuln.scanBtn");
+                if (activeProject === name) { clearTimeout(scanCardTimer); scanCardTimer = setTimeout(hideScanCard, SCAN_CARD_MS); }
             }
-            btn.classList.remove("loading");
-            btn.textContent = tr("vuln.scanBtn");
         }
 
         // ===== Sidebar =====

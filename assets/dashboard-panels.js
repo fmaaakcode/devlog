@@ -1,5 +1,7 @@
+        import { patchSessionsChip } from "./dashboard-topbar.js";
+        import { refreshTrend } from "./dashboard-trends.js";
         import { data, activeProject, headerBuilt, showCompletedPlans, plansTab, todosTab } from "./dashboard-state.js";
-        import { API, esc, timeStr, localStamp, destructiveHeaders, uiAlert, uiConfirm, httpErrorText } from "./dashboard-core.js";
+        import { API, esc, timeStr, localStamp, destructiveHeaders, uiAlert, uiConfirm, httpErrorText, SEC_OPEN_TAGS } from "./dashboard-core.js";
         import { t as tr, locale, uiDir } from "./dashboard-i18n.js";
         import { currentVerdicts, updateCard } from "./dashboard-data.js";
         import { getProjectTags, patchHeader, buildHeaderOnce } from "./dashboard-project.js";
@@ -134,23 +136,7 @@
                 const sessions = sRes.items || [];
                 const orphans = pRes.orphans || 0;
                 const active = pRes.active || 0;
-                if (sessions.length === 0 && orphans === 0 && active === 0) {
-                    el.style.display = 'none';
-                    return;
-                }
-                const pids = sessions.map(s => s.pid).join(', ');
-                let text = sessions.length ? `PID ${pids} claude.exe` : '';
-                if (active) text += ` · ${tr("sess.bgCount", { n: active })}`;
-                if (orphans) text += ` · ⚠️ ${tr("sess.orphanCount", { n: orphans })}`;
-                const newBg = orphans ? '#2e0d0d' : '#0d2e1f';
-                const newColor = orphans ? 'var(--pink)' : 'var(--emerald)';
-                if (el.textContent !== text) {
-                    el.textContent = text;
-                    el.style.background = newBg;
-                    el.style.color = newColor;
-                    el.classList.remove('val-flash'); void el.offsetWidth; el.classList.add('val-flash');
-                }
-                el.style.display = '';
+                patchSessionsChip(el, sessions, active, orphans);
             } catch {
                 el.style.display = 'none';
             }
@@ -307,86 +293,43 @@
             }
         }
 
-        const statsHashes = {};
+        let statsHtml = '';
         export function updateSidebarStats() {
-            const el = document.getElementById('centerStats');
-            if (!activeProject) { el.style.display = 'none'; return; }
+            const el = document.getElementById('statsNumbers');
+            if (!el || !activeProject) return;
+            refreshTrend();
             const tags = getProjectTags();
-            const builts = tags.filter(t => t.tag === "built").length;
-            const plans = (data.plans || []).filter(p => p.project === activeProject);
 
             // Open/closed counts come from the server verdicts (#379) — the same
             // resolvers behind ask:open and the release guard, so these numbers can
             // no longer contradict them. With NO snapshot (verdicts never fetched
             // for this project) default every item to OPEN by counting raw tags —
             // a transient /api/verdicts failure must never read as a green zero (#394).
+            // «قادمة» items are deferred by design and count as no open debt.
             const { v, stale: verdictsStale } = currentVerdicts();
-            const SEC_TAGS = new Set(['security', 'security:own', 'security:dep']);
-            // «قادمة» items are deferred by design — they count neither as open
-            // debt nor into the progress bars (parity with the release guard).
-            const liveTodos = v ? v.todos.filter(t => t.state !== 'dropped' && !(t.upcoming && t.state === 'open'))
-                                : tags.filter(t => t.tag === 'todo' && !t.upcoming).map(() => ({ state: 'open' }));
-            const openTodos = liveTodos.filter(t => t.state === 'open').length;
-            const bugsAll = v ? v.bugs.filter(b => !(b.open && b.upcoming))
-                              : tags.filter(t => t.tag === 'bug found' && !t.upcoming).map(() => ({ open: true }));
-            const openBugs = bugsAll.filter(b => b.open).length;
+            const openTodos = v ? v.todos.filter(t => t.state === 'open' && !t.upcoming).length
+                                : tags.filter(t => t.tag === 'todo' && !t.upcoming).length;
+            const openBugs = v ? v.bugs.filter(b => b.open && !b.upcoming).length
+                               : tags.filter(t => t.tag === 'bug found' && !t.upcoming).length;
             const openSec = v ? v.security.filter(s => s.open).length
-                              : tags.filter(t => SEC_TAGS.has(t.tag)).length;
-            const outdatedCount = tags.filter(t => t.tag === "outdated").length;
+                              : tags.filter(t => SEC_OPEN_TAGS.has(t.tag)).length;
+            const outdated = tags.filter(t => t.tag === "outdated").length;
+            // A withdrawn report is not a fix; unknown (no verdicts) says so.
+            const fixed = v ? [...v.bugs, ...v.security].filter(x => !x.open && !x.dropped).length : '–';
+            const releases = data.tagCounts?.release || 0;
 
-            let totalSteps = 0, doneSteps = 0;
-            for (const plan of plans) {
-                if (plan.upcoming) continue;  // deferred plans sit outside the progress story
-                const vs = (plan.steps || []).filter(s => !s.dropped);  // dropped steps are archived, not open (#410); imported/hand-edited plans may lack the array (#1146)
-                totalSteps += vs.length; doneSteps += vs.filter(s => s.completed).length;
-            }
-            totalSteps += liveTodos.length; doneSteps += (liveTodos.length - openTodos);
-
-            // New separate card: 5 stat numbers. Guarded like the cards
-            // (round-8 UI): this runs on every surgical pulse, and rewriting
-            // identical markup is pure DOM churn.
-            const numbersEl = document.getElementById('statsNumbers');
-            if (numbersEl) {
-                const numbersHtml = `
-                    <div><div class="ss-val" style="color:var(--emerald)">${builts}</div><div class="ss-label">${tr("stats.built")}</div></div>
-                    <div><div class="ss-val" style="color:var(--gold)">${openTodos}</div><div class="ss-label">${tr("stats.todos")}</div></div>
-                    <div><div class="ss-val" style="color:${openBugs > 0 ? 'var(--pink)' : 'var(--emerald)'}">${openBugs}</div><div class="ss-label">${tr("stats.bugs")}</div></div>
-                    <div><div class="ss-val" style="color:${openSec > 0 ? 'var(--pink)' : 'var(--emerald)'}">${openSec}</div><div class="ss-label">${tr("stats.sec")}</div></div>
-                    <div><div class="ss-val" style="color:${outdatedCount > 0 ? 'var(--gold)' : 'var(--emerald)'}">${outdatedCount}</div><div class="ss-label">${tr("stats.outdated")}</div></div>
-                `;
-                if (statsHashes.numbers !== numbersHtml) {
-                    statsHashes.numbers = numbersHtml;
-                    numbersEl.innerHTML = numbersHtml;
-                }
-                numbersEl.style.display = 'flex';
-                // Staleness indicator: dim + tooltip whenever /api/verdicts failed and
-                // these numbers aren't live — either the last good snapshot or the
-                // assumed-open fallback — so they're never silently trusted as live (#414).
-                numbersEl.style.opacity = verdictsStale ? '0.5' : '1';
-                numbersEl.title = verdictsStale
-                    ? (v ? tr("stats.staleKept") : tr("stats.staleOpen"))
-                    : '';
-            }
-
-            // Existing capsule: bars only
-            const bars = [];
-            if (totalSteps > 0) {
-                const pct = Math.min(100, Math.round((doneSteps / totalSteps) * 100));
-                const tip = tr("stats.planProgress", { done: doneSteps, total: totalSteps, pct });
-                bars.push(`<div class="progress-track" title="${tip}"><div class="progress-fill" style="width:${pct}%;background:var(--emerald)"></div></div>`);
-            }
-            if (bugsAll.length > 0) {
-                const fixedCount = bugsAll.length - openBugs;
-                const pct = Math.min(100, Math.round((fixedCount / bugsAll.length) * 100));
-                const tip = tr("stats.bugProgress", { done: fixedCount, total: bugsAll.length, pct });
-                bars.push(`<div class="progress-track" title="${tip}"><div class="progress-fill" style="width:${pct}%;background:var(--pink)"></div></div>`);
-            }
-            const barsHtml = bars.length > 0 ? `<div class="center-stats-bars">${bars.join('')}</div>` : '';
-            if (statsHashes.bars !== barsHtml) {
-                statsHashes.bars = barsHtml;
-                el.innerHTML = barsHtml;
-            }
-            el.style.display = bars.length > 0 ? 'flex' : 'none';
+            // Colour only what needs attention: a zero stays grey.
+            const cell = (n, color, key, card) => `<div${card ? ` data-action="flash-card" data-card="${card}"` : ''}><span class="ss-val" style="color:${n ? color : 'var(--text2)'}">${n}</span><span class="ss-label">${tr(key)}</span></div>`;
+            const html = `<div class="stats-strip">${cell(openTodos, 'var(--gold)', 'stats.todos', 'cardTodos')}${cell(openBugs, 'var(--pink)', 'stats.bugs', 'cardSecurity')}${cell(openSec, 'var(--pink)', 'stats.sec', 'cardSecurity')}${cell(outdated, 'var(--gold)', 'stats.outdated', 'cardSecurity')}</div>
+                <div class="stats-strip">${cell(fixed, 'var(--emerald)', 'stats.fixed')}${cell(releases, 'var(--text)', 'stats.releases')}</div>`;
+            // Guarded like the cards (round-8 UI): this runs on every surgical
+            // pulse, and rewriting identical markup is pure DOM churn.
+            if (statsHtml !== html) { statsHtml = html; el.innerHTML = html; }
+            // Staleness indicator: dim + tooltip whenever /api/verdicts failed and
+            // these numbers aren't live — either the last good snapshot or the
+            // assumed-open fallback — so they're never silently trusted as live (#414).
+            el.style.opacity = verdictsStale ? '0.5' : '1';
+            el.title = verdictsStale ? (v ? tr("stats.staleKept") : tr("stats.staleOpen")) : '';
         }
 
         // Per-plan expanded state (planId → bool). Most-recent plan defaults

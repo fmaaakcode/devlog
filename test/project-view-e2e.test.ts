@@ -91,6 +91,8 @@ describe("GET /api/project-view/:name (lazy dashboard source)", () => {
     const v = await asJson(await fetch(`${BASE}/api/project-view/gamma?limit=5`));
     expect(v.tagsTotal).toBe(22);
     expect(v.eventsTotal).toBe(8);
+    // Per-tag counts describe the whole log, never the loaded window.
+    expect(Object.values(v.tagCounts as Record<string, number>).reduce((a, b) => a + b, 0)).toBe(22);
     // Last 5 of the feed + the 2 always-kept rows, original order preserved.
     expect(v.tags.map((t: { id: string }) => t.id)).toEqual(["g-sec", "g-bug", "g16", "g17", "g18", "g19", "g20"]);
     expect(v.events.map((e: { id: string }) => e.id)).toEqual(["ge4", "ge5", "ge6", "ge7", "ge8"]);

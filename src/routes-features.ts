@@ -24,7 +24,7 @@ import { archiveUndone } from "./event-archive";
 import { appendAudit } from "./audit";
 import { obj } from "./validators";
 import { modelScorecard } from "./model-stats";
-import { studyCorpus, monthlyTrend, STUDY_NAME_RE, type PrevStudyDoc } from "./study";
+import { studyCorpus, monthlyTrend, weeklyTrend, STUDY_NAME_RE, type PrevStudyDoc } from "./study";
 import { loadRuleTelemetry } from "./rule-telemetry";
 import { ruleStats, ruleEffect, turnGateSummary } from "./rule-effect";
 import { classBackfillCorpus, planBackfill, applyBackfill } from "./failure-class-backfill";
@@ -311,16 +311,15 @@ export function makeFeatureRoutes({ htmlResponse }: FeatureRouteDeps): Record<st
       },
     },
 
-    // The monthly-trend rows behind the stats-popup trends tab (#788): opened
-    // work items / closed items / releases per month over the whole history —
-    // the same computation the study aggregates embed, served alone so the
-    // dashboard chart doesn't pay for the full study corpus on every hover.
+    // The project's history in time buckets, over the whole log: `weekly` draws
+    // the chart above the dashboard's files card, `monthly` is the same table
+    // the study aggregates embed (#788).
     "/api/trends": {
       async GET(req: ApiReq) {
         const project = await resolveParam(req);
-        if (!project) return Response.json({ project: null, monthly: [] });
+        if (!project) return Response.json({ project: null, monthly: [], weekly: [] });
         const data = await loadData();
-        return Response.json({ project, monthly: monthlyTrend(data, project) });
+        return Response.json({ project, monthly: monthlyTrend(data, project), weekly: weeklyTrend(data, project) });
       },
     },
 

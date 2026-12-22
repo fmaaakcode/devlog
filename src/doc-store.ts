@@ -26,7 +26,7 @@ export interface DocWriteResult {
   steps: PlanStep[];
 }
 
-function docsDirFor(projectPath: string): string {
+export function docsDirFor(projectPath: string): string {
   return join(projectPath, ".devlog", "docs");
 }
 
@@ -56,7 +56,7 @@ async function writeIndex(dir: string, entries: DocIndexEntry[]): Promise<void> 
 
 /** The entry re-emitting `name` would update: same name, whitespace-trimmed
  *  (the slug is NOT the identity — see #1031 in writeDoc). */
-function findDocByName(index: DocIndexEntry[], name: string): DocIndexEntry | undefined {
+export function findDocByName(index: DocIndexEntry[], name: string): DocIndexEntry | undefined {
   const want = name.trim();
   return index.find(e => (e.name || "").trim() === want);
 }

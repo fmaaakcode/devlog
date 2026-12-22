@@ -12,21 +12,38 @@
 
     <div class="topbar" id="topbar">
         <div class="topbar-left" id="topbarLeft"></div>
-        <div class="live-banner" id="liveBanner" style="opacity:0"></div>
         <div class="topbar-right">
-            <div class="top-actions">
-                <button type="button" class="rescan-btn" data-action="toggle-lang" data-i18n="lang.toggle" data-i18n-title="lang.toggleTitle">🌐</button>
-                <button type="button" class="rescan-btn" data-action="rescan-project" data-i18n="scan.rescan">Rescan</button>
-                <button type="button" class="vuln-btn" data-action="vuln-scan" data-i18n="vuln.scanBtn">Security scan</button>
-                <button type="button" class="inj-btn" data-action="open-injection-panel" data-i18n="inj.modalTitle">Injection</button>
-                <button type="button" class="inj-btn" data-action="open-standards-panel" data-i18n="topbar.standards">Standards</button>
-                <button type="button" class="inj-btn" data-action="open-notify-panel" data-i18n="ntf.btn" data-i18n-title="ntf.btnTitle">Phone alerts</button>
-                <button type="button" class="kill-srv-btn" data-action="kill-server" data-i18n="srv.stop" data-i18n-title="srv.stopTitle">Stop server</button>
+            <div class="tb-wrap tb-project">
+                <button type="button" class="tb-item" data-menu="menuProject" aria-expanded="false" data-i18n="top.project">Project ▾</button>
+                <div class="tb-menu" id="menuProject" dir="auto">
+                    <button type="button" data-icon="⏳" data-action="open-release-preview" data-i18n="hdr.next" data-i18n-title="hdr.nextTitle">Next release</button>
+                    <button type="button" data-icon="📄" data-action="open-client-report" data-i18n="hdr.clientReport" data-i18n-title="hdr.clientReportTitle">Client report</button>
+                    <button type="button" data-icon="📊" data-action="open-model-stats" data-i18n="hdr.modelStats" data-i18n-title="hdr.modelStatsTitle">Model stats</button>
+                    <hr>
+                    <button type="button" class="vuln-btn" data-icon="🛡️" data-keep="1" data-action="vuln-scan" data-i18n="vuln.scanBtn">Security scan</button>
+                    <button type="button" data-icon="🔄" data-keep="1" data-action="rescan-project" data-i18n="scan.rescan">Rescan</button>
+                    <hr>
+                    <button type="button" id="menuInbox" data-icon="✉️" data-action="open-inbox" data-i18n-title="inbox.hdrTitle"></button>
+                </div>
+            </div>
+            <div class="tb-wrap">
+                <button type="button" class="tb-item" data-menu="menuSettings" aria-expanded="false" data-i18n-title="top.settings">⚙</button>
+                <div class="tb-menu" id="menuSettings" dir="auto">
+                    <button type="button" class="tb-project" data-action="open-standards-panel" data-i18n="topbar.standards">Standards</button>
+                    <button type="button" class="tb-project" data-action="open-injection-panel" data-i18n="inj.modalTitle">Injection</button>
+                    <button type="button" data-action="open-notify-panel" data-i18n="ntf.btn" data-i18n-title="ntf.btnTitle">Phone alerts</button>
+                    <button type="button" data-action="toggle-lang" data-i18n="lang.toggle" data-i18n-title="lang.toggleTitle">🌐</button>
+                    <hr>
+                    <button type="button" style="color:var(--pink)" data-keep="1" data-action="kill-server" data-i18n="srv.stop" data-i18n-title="srv.stopTitle">Stop server</button>
+                </div>
             </div>
             <span id="updates-badge" style="display:none;font-size:0.7em;padding:3px 10px;border-radius:5px;background:#1a2a0d;color:#9bd45f;border:1px solid #2a4a15;cursor:pointer;font-weight:600" data-action="open-updates-popup" data-i18n-title="upd.badgeTitle"></span>
             <div class="topbar-logo">DevLog</div>
         </div>
     </div>
+
+    <!-- Latest event, bottom corner: inside the bar it covered whatever was in the middle. -->
+    <div class="live-banner" id="liveBanner" style="opacity:0"></div>
 
     <div class="page-body">
     <div class="sidebar">
@@ -49,12 +66,10 @@
 
         <div id="projectView" style="display:none; flex-direction:column; overflow:hidden; height:100%">
             <div class="project-row">
+                <div id="trendChart" class="trend-chart"></div>
+                <div id="statsNumbers" class="stats-numbers"></div>
+                <div class="scan-slot"><div id="vuln-panel" class="vuln-panel" role="status"></div></div>
                 <div class="project-header" id="projectHeader"></div>
-                <div id="vuln-panel" class="vuln-panel"></div>
-                <div class="stats-pair">
-                    <div id="statsNumbers" class="stats-numbers" style="display:none"></div>
-                    <div id="centerStats" class="center-stats" style="display:none"></div>
-                </div>
             </div>
             <div id="panel-files" style="flex:1;overflow:hidden;padding:16px 8px 16px 24px;min-height:0"></div>
         </div>

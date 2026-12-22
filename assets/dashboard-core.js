@@ -3,7 +3,7 @@
 // now fails at load with a visible import error instead of a swallowed
 // TypeError at click time.
 import { data, activeProject, showCompletedPlans, setShowCompletedPlans, setTodosTab, setPlansTab, setHeaderBuilt } from "./dashboard-state.js";
-import { rescanProject, vulnScan, expandHistory, refreshActiveView } from "./dashboard-data.js";
+import { rescanProject, vulnScan, flashCard, expandHistory, refreshActiveView } from "./dashboard-data.js";
 import { selectProject, deleteProject, renameProject, cleanupTombstones, importProjectBundle, vulnCache } from "./dashboard-project.js";
 import { openSessionsPanel, openModelStatsPanel, killPid, killServer, refreshProcesses, renderActivePlanCard, renderTodosCard, hidePlan, togglePlanUpcoming, renderProject, planExpanded } from "./dashboard-panels.js";
 import { setLogFilter, clearInjectionOverride, toggleInjection, showInjectionContent, switchInjScope, openInjectionPanel, openStandardsPanel, closeInjectionPanel, closeStandardsPanel, openUpdatesPopup, openTargetFile, ignoreTarget } from "./dashboard-tree-ws.js";
@@ -11,6 +11,7 @@ import { setLogFilter, clearInjectionOverride, toggleInjection, showInjectionCon
 // `tr` because `t` is the conventional loop/param name for tags here.
 import { t as tr, toggleLang, applyI18n, locale } from "./dashboard-i18n.js";
 import { NOTIFY_ACTIONS } from "./dashboard-notify.js";
+import { INBOX_ACTIONS } from "./dashboard-inbox.js";
 // Token resolution for the spots var() can't reach (audit C1).
 import { cssVar } from "./theme.js";
 // esc()/safeHref() live in dom-safe.js since audit C2 — one barrier,
@@ -146,6 +147,7 @@ export const uiPrompt = (message, initial, opts = {}) => uiDialog(message, { tit
 // exactly like the old chain's missing else.
 const ACTIONS = {
     ...NOTIFY_ACTIONS,   // phone notifications panel (dashboard-notify.js)
+    ...INBOX_ACTIONS,    // messages between projects + the folder's role (dashboard-inbox.js)
     "select-project": (el) => selectProject(el.dataset.project),
     "delete-project": (el, e) => { e.stopPropagation(); deleteProject(el.dataset.project); },
     "rename-project": (el, e) => { e.stopPropagation(); renameProject(el.dataset.project); },
@@ -190,6 +192,7 @@ const ACTIONS = {
     },
     // Converted from inline onclick (R3 P7) — keeps CSP free of the
     // remaining unsafe-inline handlers.
+    "flash-card": (el) => flashCard(el.dataset.card),
     "set-log-filter": (el) => setLogFilter(el.dataset.key),
     // History window (R8 perf): refetch this project's view unwindowed.
     "expand-history": () => { expandHistory(activeProject); refreshActiveView(true); },
@@ -472,7 +475,7 @@ function showVulnsModal(project, lib, fallbackText) {
 export const langColors = {
     TypeScript: "#3178c6", JavaScript: "#f7df1e", Python: "#3776ab",
     Rust: "#dea584", Go: "#00add8", Java: "#ed8b00", "C#": "#68217a",
-    PHP: "#777bb4", Ruby: "#cc342d", Swift: "#fa7343", Dart: "#0175c2",
+    "C++": "#00599c", PHP: "#777bb4", Ruby: "#cc342d", Swift: "#fa7343", Dart: "#0175c2",
     // Brand colors stay literal; the non-brand default is the dashboard
     // --blue token, resolved (not var()) because callers concat an
     // alpha suffix onto it (`${color}18`).

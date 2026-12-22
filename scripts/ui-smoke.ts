@@ -5,7 +5,7 @@
 // browser over raw CDP (Bun WebSocket, zero deps) and asserting the two
 // invariants that matter most:
 //
-//   A. Happy path: a seeded project deep-linked via #project= renders the five
+//   A. Happy path: a seeded project deep-linked via #project= renders the six
 //      stat numbers, live (opacity 1 — server verdicts arrived).
 //   B. Degraded path (#394/#414): with /api/verdicts blocked at the network
 //      layer, the numbers still render but DIMMED (opacity 0.5) with the
@@ -148,6 +148,7 @@ async function main(): Promise<void> {
   // file, so scenario D can click the 📍 button and see a non-empty story.
   const smokeFile = join(dataDir, "nowhere", "src", "main.ts").replace(/\\/g, "/");
   writeFileSync(join(dataDir, "tags.json"), JSON.stringify([
+    { id: crypto.randomUUID(), project: "real", tag: "done", content: "قديم", timestamp: new Date(Date.now() - 20 * 864e5).toISOString() },
     { id: crypto.randomUUID(), project: "real", tag: "built", content: "بناء أول", timestamp: now, files: [smokeFile] },
     { id: crypto.randomUUID(), project: "real", tag: "todo", content: "مهمة مفتوحة", num: 1, timestamp: now },
     { id: crypto.randomUUID(), project: "real", tag: "bug found", content: "خلل مفتوح", num: 2, timestamp: now },
@@ -185,22 +186,22 @@ async function main(): Promise<void> {
     }
   };
 
-  // 3A. Happy path: five live stat numbers, not dimmed.
+  // 3A. Happy path: six live stat numbers, not dimmed.
   const happy = await openDashboard(cdp, []);
   const a = await pollPage<Stats>(cdp, happy, STATS_EXPR,
-    v => v.vals === 5 && v.opacity === "1", "scenario A (live verdicts)");
-  console.log(`✓ A: five stat numbers live [${a.text}], opacity=${a.opacity}`);
+    v => v.vals === 6 && v.opacity === "1", "scenario A (live verdicts)");
+  console.log(`✓ A: six stat numbers live [${a.text}], opacity=${a.opacity}`);
 
-  // 3A3. Live git-badge swap (#492): the badge starts as «📁 local» (seeded
+  // 3A3. Live git-badge swap (#492): the badge starts as 📁 (seeded
   //      project has no remote). Mutate the shared state module in-page, call
   //      patchHeader(), and the badge must swap to the linked 🔗 form without a
   //      project switch or reload — the exact behavior the bug said was missing.
   const GIT_EXPR = `({
     tag: document.getElementById('hdr-git')?.tagName ?? '',
-    text: document.getElementById('hdr-git')?.textContent ?? '',
+    text: document.getElementById('hdr-git')?.title ?? '',
   })`;
   const beforeGit = await evalJson<{ tag: string; text: string }>(cdp, happy, GIT_EXPR);
-  if (!beforeGit.text.includes("local")) throw new Error(`scenario A3 precondition: expected the local badge, got ${JSON.stringify(beforeGit)}`);
+  if (beforeGit.tag !== "SPAN") throw new Error(`scenario A3 precondition: expected the local badge, got ${JSON.stringify(beforeGit)}`);
   await evalJson<string>(cdp, happy, `(import('/assets/dashboard-state.js').then(s => {
     s.data.projects['real'].gitRemote = 'https://github.com/acme/shop.git';
     s.data.projects['real'].gitRepoSlug = 'acme/shop';
@@ -210,23 +211,36 @@ async function main(): Promise<void> {
     v => v.tag === "A" && v.text.includes("acme/shop"), "scenario A3 (live git badge)");
   console.log(`✓ A3: git badge swapped live [${a3.tag}: ${a3.text.trim()}]`);
 
+  // 3A4. The history chart draws once two weeks exist and names a week on hover,
+  //      and the scan card never survives a project switch.
+  await pollPage<boolean>(cdp, happy, `!!document.querySelector('#trendChart svg')`, v => v, "scenario A4 (history chart)");
+  const tip = await evalJson<string>(cdp, happy, `(() => { const c = document.getElementById('trendChart'), b = c.getBoundingClientRect();
+    c.dispatchEvent(new MouseEvent('mousemove', { clientX: b.right - 1, clientY: b.top + 5, bubbles: true }));
+    return getComputedStyle(c.querySelector('.trend-tip')).display === 'block' ? c.querySelector('.trend-tip').textContent : ''; })()`);
+  if (!/\d/.test(tip)) throw new Error("scenario A4: hovering the chart showed no numbers");
+  await evalJson<string>(cdp, happy, `(document.getElementById('vuln-panel').style.display = 'flex',
+    document.querySelector('[data-action="select-project"]').click(), 'clicked')`);
+  await pollPage<string>(cdp, happy, `document.getElementById('vuln-panel').style.display`,
+    v => v === "none", "scenario A4 (scan card cleared on switch)");
+  console.log(`✓ A4: history chart + hover [${tip.replace(/\s+/g, " ").trim()}], scan card cleared on switch`);
+
   // 3B. Degraded path: verdicts blocked at the network layer → numbers render
   //     dimmed with the fallback tooltip, never a confident zero.
   const degraded = await openDashboard(cdp, ["*/api/verdicts/*"]);
   const b = await pollPage<Stats>(cdp, degraded, STATS_EXPR,
-    v => v.vals === 5 && v.opacity === "0.5" && v.title.length > 0, "scenario B (blocked verdicts)");
+    v => v.vals === 6 && v.opacity === "0.5" && v.title.length > 0, "scenario B (blocked verdicts)");
   console.log(`✓ B: degraded render dimmed [${b.text}], tooltip="${b.title.slice(0, 40)}…"`);
 
   // 3C. R7 order-guard (#460): the project switch must NOT wait on /api/sessions
   //     (a ~400ms process snapshot) or /api/projects-summary — both moved off
   //     the render gate into a background refresh (fetchProjectView). Block BOTH
-  //     at the network layer; the project must still render its five LIVE stat
+  //     at the network layer; the project must still render its six LIVE stat
   //     numbers (verdicts unblocked → opacity 1). Before the R7 fix these sat in
   //     the render's Promise.all, so failing them rejected it → the error bar
   //     showed and the numbers never rendered: this scenario would time out.
   const noWait = await openDashboard(cdp, ["*/api/sessions*", "*/api/projects-summary*"]);
   const c = await pollPage<Stats>(cdp, noWait, STATS_EXPR,
-    v => v.vals === 5 && v.opacity === "1", "scenario C (sessions+summary blocked)");
+    v => v.vals === 6 && v.opacity === "1", "scenario C (sessions+summary blocked)");
   console.log(`✓ C: switch rendered without waiting on sessions/summary [${c.text}], opacity=${c.opacity}`);
 
   // 3D. Position memory (#486): the changes card carries a 📍 button per row;

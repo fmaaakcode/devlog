@@ -8,10 +8,10 @@
 import { test, expect, describe } from "bun:test";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { PRIMERS } from "../src/primer";
 
 const ROOT = join(import.meta.dir, "..");
 const claude = readFileSync(join(ROOT, "CLAUDE.md"), "utf-8");
-const primer = readFileSync(join(ROOT, "src", "primer.ts"), "utf-8");
 // The skill is an index (SKILL.md) + one file per topic under reference/, so
 // the Skill tool loads ~3K chars instead of the whole 35K reference. Parity is
 // checked against the skill AS A WHOLE — a tag documented in any topic file counts.
@@ -20,9 +20,9 @@ const skillIndex = readFileSync(join(SKILL_DIR, "SKILL.md"), "utf-8");
 const refFiles = readdirSync(join(SKILL_DIR, "reference")).filter(f => f.endsWith(".md")).sort();
 const skill = [skillIndex, ...refFiles.map(f => readFileSync(join(SKILL_DIR, "reference", f), "utf-8"))].join("\n");
 
-// The two language primers live in one file; slice them apart.
-const PRIMER_EN = primer.slice(primer.indexOf("PRIMER_EN"), primer.indexOf("PRIMER_AR"));
-const PRIMER_AR = primer.slice(primer.indexOf("PRIMER_AR"));
+// The text an ordinary project's session receives, per language (the specialist
+// variant omits the release/feature/library vocabulary on purpose).
+const { en: PRIMER_EN, ar: PRIMER_AR } = PRIMERS;
 
 // Tag heads mentioned anywhere in CLAUDE.md, e.g. `-(bug found)` → "bug found",
 // `-(security[:own|:dep])` → "security", `-(doc:report|…)` → "doc:report".

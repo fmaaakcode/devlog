@@ -36,6 +36,8 @@ import { diagnoseFeatureMarker, diagnoseFeatureRef, type FeatureRefProblem } fro
 import { parseLibTag } from "./deps-explain";
 import { detectReopen, PROBLEM_TAGS, type ReopenHint } from "./reopen";
 import { applyUndo } from "./undo";
+import { handleInboxTag, isInboxTag, type InboxEvent } from "./inbox";
+import { parseRole, setRole } from "./project-role";
 import type { RollbackResult } from "./release-rollback";
 import { parseCloserTail, closerTail, type ParsedCloserTail } from "./failure-class";
 import { leadingNums, singleHashNum } from "./open-items";
@@ -115,6 +117,8 @@ export interface EntryCtx {
    *  so hand-built test contexts need not declare it. */
   releaseChecking?: { root: string; status: StampStatus; checks: string[]; attempt: number } | null;
   rollback: RollbackResult | null;
+  /** Messages sent / answered by this batch (inbox.ts), confirmed by the hook. */
+  inboxEvents?: InboxEvent[];
 
   // ── Per-entry cursor, re-initialized by runEntryBatch before each entry ──
   entry: TagInput;
@@ -214,6 +218,37 @@ export const ENTRY_STAGES: EntryStage[] = [
     applies: () => true,
     run(ctx) {
       ctx.content = enforceAtomicContent(ctx.tag, ctx.content);
+    },
+  },
+  // Messages between projects (inbox.ts): never stored as tags of this project.
+  // An accepted report becomes an ordinary open item, so it joins batchOpeners —
+  // `-(accept) #5 bug` + a number-less `-(bug fix)` in one response pair up.
+  {
+    key: "inbox",
+    applies: ({ tag }) => isInboxTag(tag),
+    run(ctx) {
+      ctx.inboxEvents ||= [];
+      const sentSoFar = ctx.inboxEvents.filter(e => e.kind === "report" || e.kind === "fyi").length;
+      const r = handleInboxTag({ tag: ctx.tag, content: ctx.content, data: ctx.data, project: ctx.project, sessionId: ctx.sessionId, sentSoFar });
+      ctx.inboxEvents.push(...r.events);
+      for (const t of r.opened) {
+        ctx.storedEntries.push({ tag: t.tag, content: t.content, id: t.id });
+        ctx.batchOpeners.push({ num: t.num as number, tag: t.tag, content: t.content });
+      }
+      return "stop";
+    },
+  },
+  {
+    key: "role",
+    applies: ({ tag }) => tag === "role",
+    run(ctx) {
+      const role = parseRole(ctx.content);
+      if (role === "invalid") {
+        pushRejection(ctx.data, ctx.project, "role-form", L(
+          "`-(role)` not applied: write `-(role) specialist: <what it does>` or `-(role) project`.",
+          "`-(role)` لم يُطبَّق: اكتب `-(role) specialist: <ماذا يعمل>` أو `-(role) project`."));
+      } else setRole(ctx.data, ctx.project, role);
+      return "stop";
     },
   },
   // A wrong-verb closure (e.g. -(done) on a bug) would silently no-op

@@ -37,6 +37,10 @@ import depsJs from "../assets/deps.js" with { type: "text" };
 // imports its UI strings from dashboard-i18n.js.
 import dashboardI18nJs from "../assets/dashboard-i18n.js" with { type: "text" };
 import featuresI18nJs from "../assets/features-i18n.js" with { type: "text" };
+import inboxI18nJs from "../assets/inbox-i18n.js" with { type: "text" };
+import dashboardTopbarJs from "../assets/dashboard-topbar.js" with { type: "text" };
+import techLineJs from "../assets/tech-line.js" with { type: "text" };
+import dashboardInboxJs from "../assets/dashboard-inbox.js" with { type: "text" };
 import pageI18nJs from "../assets/page-i18n.js" with { type: "text" };
 // Binary asset: the "file" loader yields a path (real on disk in dev, virtual
 // in the compiled fs) that Bun.file() can stream either way.
@@ -70,6 +74,10 @@ export const STATIC_ASSETS: Record<string, Asset> = {
   "deps.js": { text: depsJs, mime: "application/javascript; charset=utf-8" },
   "dashboard-i18n.js": { text: dashboardI18nJs, mime: "application/javascript; charset=utf-8" },
   "features-i18n.js": { text: featuresI18nJs, mime: "application/javascript; charset=utf-8" },
+  "inbox-i18n.js": { text: inboxI18nJs, mime: "application/javascript; charset=utf-8" },
+  "dashboard-topbar.js": { text: dashboardTopbarJs, mime: "application/javascript; charset=utf-8" },
+  "tech-line.js": { text: techLineJs, mime: "application/javascript; charset=utf-8" },
+  "dashboard-inbox.js": { text: dashboardInboxJs, mime: "application/javascript; charset=utf-8" },
   "page-i18n.js": { text: pageI18nJs, mime: "application/javascript; charset=utf-8" },
   "dashboard.jpeg": { file: dashboardJpeg, mime: "image/jpeg" },
 };

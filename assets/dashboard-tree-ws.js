@@ -223,7 +223,7 @@
             // Build todos + security HTML — shared builders, identical to the
             // surgical poll/WS path so neither card can diverge on refresh.
             const todosCardHtml = buildTodosHtml(tags);
-            const secHtml = buildSecurityHtml(tags, project);
+            const secHtml = securityCardHtml(tags, project);
 
             // Build the card layout once, BEFORE any await. The file tree used
             // to be fetched at the top of this block and a slow/failed
@@ -255,7 +255,7 @@
 
             // Fill the data-driven cards (independent of the file tree) so they
             // always render even when the tree request is in flight or fails.
-            document.getElementById('cardSecurity').innerHTML = `<div style="overflow-y:auto;flex:1;min-height:0">${secHtml}</div>`;
+            document.getElementById('cardSecurity').innerHTML = secHtml;
             document.getElementById('cardTodos').innerHTML = todosCardHtml;
             document.getElementById('cardTags').innerHTML = buildTagsHtml(tags);
             renderChangesCard(activeProject);
@@ -329,6 +329,8 @@
         // buildTodosHtml + the الحالية/القادمة cardTabs live in dashboard-panels.js
         // (moved with the upcoming feature — this file sits at its size budget).
 
+        // Title + scrolling body, shared by the full render and updateCards.
+        export const securityCardHtml = (tags, p) => `<div style="font-size:0.6em;color:var(--text2);margin-bottom:4px;text-transform:uppercase;letter-spacing:0.5px">${tr("card.security")}</div><div style="overflow-y:auto;flex:1;min-height:0">${buildSecurityHtml(tags, p)}</div>`;
         export function buildSecurityHtml(tags, project) {
             // Pull vuln dates by package name (parsed from tag content like
             // "sysinfo@0.38.4 — احدث: 0.39.1"). Used to show release dates +
@@ -414,29 +416,11 @@
             const openBugs = bugFounds.filter(b => !bugClosed(b) && !isUpcoming(b));
             const closedBugs = bugFounds.filter(bugClosed);
 
-            // Totals derive from the rendered lists so a deferred bug (excluded
-            // above) can't skew the counts or the progress bar.
-            const totalFixed = closedSec.length + closedBugs.length;
-            const totalOpen = openSec.length + openBugs.length;
-            const totalIssues = totalFixed + totalOpen;
-
-            if (totalIssues === 0 && outdatedTags.length === 0) {
+            if (securityTags.length + openBugs.length + closedBugs.length === 0 && outdatedTags.length === 0) {
                 return `<div style="color:var(--text2);font-size:0.75em;padding:10px;text-align:center">${tr("sec.none")}</div>`;
             }
 
-            const pct = totalIssues > 0 ? Math.round((totalFixed / totalIssues) * 100) : 0;
             let h = '';
-
-            h += `<div style="display:flex;gap:10px;margin-bottom:10px">
-                <div style="text-align:center;flex:1"><span style="font-size:1.2em;font-weight:700;color:${totalOpen > 0 ? 'var(--pink)' : 'var(--emerald)'}">${totalOpen}</span><div style="font-size:0.6em;color:var(--text2)">${tr("sec.open")}</div></div>
-                <div style="text-align:center;flex:1"><span style="font-size:1.2em;font-weight:700;color:var(--emerald)">${totalFixed}</span><div style="font-size:0.6em;color:var(--text2)">${tr("sec.fixed")}</div></div>
-                <div style="text-align:center;flex:1"><span style="font-size:1.2em;font-weight:700;color:var(--gold)">${outdatedTags.length}</span><div style="font-size:0.6em;color:var(--text2)">${tr("sec.outdated")}</div></div>
-            </div>`;
-
-            h += `<div class="progress-row" style="margin-bottom:12px">
-                <div class="progress-track"><div class="progress-fill" style="width:${pct}%;background:var(--emerald)"></div></div>
-                <span class="progress-pct">${pct}%</span>
-            </div>`;
 
             // ‏#N، مذيَّلة بشارة ⟲ عند إعادة فتح بلاغ مغلق (#556) — الإصلاح لم يصمد.
             const numCode = (t) => (typeof t.num === "number" ? `<span style="font-size:0.85em;color:var(--text2);font-family:'Cascadia Code',Consolas,monospace;flex-shrink:0">#${t.num}</span>` : '')

@@ -24,6 +24,7 @@ import { sessionTouchedFiles, sessionCommandCount } from "./file-story";
 import { searchTagsIndexed, patternSiblings, type SimilarBug } from "./recall";
 import { archiveUndone, listArchiveMonths, readUndoneMonth } from "./event-archive";
 import { currentLang } from "./i18n";
+import { isSpecialist } from "./project-role";
 
 type ApiReq = Bun.BunRequest;
 const L = <T>(en: T, ar: T): T => (currentLang() === "ar" ? ar : en);
@@ -298,11 +299,13 @@ export function makeTagsRoutes(): Record<string, unknown> {
             if (effectiveCwd) await exportStatusMd(effectiveCwd, data, project);
             broadcast("tags", { project });
             // Optional verify nudge (#232): a closure with no test run this session.
-            const verifyHint = verifyHintFor(ctx.storedEntries, data.events, body.session_id || "");
+            // A specialist (project-role.ts) has no test suite to run: both nudges are noise there.
+            const specialist = isSpecialist(data.projects[project]);
+            const verifyHint = specialist ? null : verifyHintFor(ctx.storedEntries, data.events, body.session_id || "");
             // #683: fix closed, tests ran green, but the session never wrote a
             // test file — the fix shipped without a regression test. Only when
             // the verify nudge is silent: stacking both on one closure is noise.
-            const regressionHint = verifyHint ? null : regressionHintFor(ctx.storedEntries, data.events, body.session_id || "");
+            const regressionHint = verifyHint || specialist ? null : regressionHintFor(ctx.storedEntries, data.events, body.session_id || "");
             // #682: the just-fixed bug resembles OTHER closed bugs — a recurring
             // pattern family. Surface the siblings so the same pattern gets swept
             // across the remaining modules while the fix is fresh. First hit wins:
@@ -340,7 +343,7 @@ export function makeTagsRoutes(): Record<string, unknown> {
               repairedClosures: ctx.repairedClosures,
               classHints: ctx.classHints,
               libHints: ctx.libHints,
-              rejections,
+              rejections, inboxEvents: ctx.inboxEvents ?? [],
             });
           });
         } catch (e) {

@@ -1,16 +1,17 @@
         import { data, activeProject, setActiveProject, headerBuilt, setHeaderBuilt, setCachedTree, setFullRenderNeeded } from "./dashboard-state.js";
-        import { API, esc, safeHref, langColors, destructiveHeaders, uiAlert, uiConfirm, uiPrompt, activeSessionsByProject, httpErrorText } from "./dashboard-core.js";
-        import { summaryTagCounts, summaryVulnClass, summaryLastActivity, summaryTombstones, ACTIVE_WINDOW_MS, fetchProjectView, refreshActiveView } from "./dashboard-data.js";
+        import { API, esc,  destructiveHeaders, uiAlert, uiConfirm, uiPrompt, activeSessionsByProject, httpErrorText } from "./dashboard-core.js";
+        import { summaryTagCounts, summaryVulnClass, summaryLastActivity, summaryTombstones, ACTIVE_WINDOW_MS, fetchProjectView, refreshActiveView, hideScanCard } from "./dashboard-data.js";
         import { patchSessions } from "./dashboard-panels.js";
+        import { kindBadge, inboxPill, patchInboxButton } from "./dashboard-inbox.js";
+        import { gitBadgeHtml, topbarLeftHtml } from "./dashboard-topbar.js";
+        import { techLine } from "./tech-line.js";
         import { t as tr, uiDir } from "./dashboard-i18n.js";
-        import { trendsSvg, TREND_SERIES } from "./dashboard-trends.js";
 
         function renderProjectItem(name) {
             const p = data.projects[name];
             // Counts + vuln verdict come from the summary maps in both modes
             // (#379) — the server judges, the sidebar displays.
             const tagCount = summaryTagCounts[name] || 0;
-            const color = langColors[p.language] || langColors.default;
             const vulnCls = summaryVulnClass[name] || '';
             const title = vulnCls === 'vuln-danger' ? tr("side.vulnDanger")
                         : vulnCls === 'vuln-warn' ? tr("side.vulnWarn")
@@ -22,8 +23,9 @@
                 : '';
             const itemTitle = title || (livePids.length ? tr("side.liveShort", { pids: livePids.join(', ') }) : '');
             return `<div class="project-item ${activeProject === name ? 'active' : ''} ${vulnCls}" data-action="select-project" data-project="${esc(name)}" ${itemTitle ? `title="${esc(itemTitle)}"` : ''}>
-                <span class="project-dot" style="background:${color}"></span>
+                ${kindBadge(p)}
                 <span class="project-item-name">${esc(name)}</span>
+                ${inboxPill(name)}
                 <span class="project-item-count">${tagCount}</span>
                 ${liveDot}
                 <button class="project-export" data-action="export-project" data-project="${esc(name)}" title="${tr("side.exportTitle")}">⤓</button>
@@ -47,6 +49,7 @@
             const elActive = document.getElementById("projectListActive");
             const elOther = document.getElementById("projectListOther");
             const names = Object.keys(data.projects);
+            patchInboxButton();
             if (names.length === 0) {
                 setListHtml(elActive, "active", `<div class="sidebar-empty">${tr("side.empty")}</div>`);
                 setListHtml(elOther, "other", '');
@@ -225,6 +228,7 @@
         }
 
         export function selectProject(name) {
+            hideScanCard();
             setActiveProject(name);
             setFullRenderNeeded(true);
             setHeaderBuilt(false);
@@ -292,49 +296,13 @@
         // Shared git-badge markup (#492): buildHeaderOnce renders it and patchHeader
         // swaps it live when the remote changes, so both must agree on the markup —
         // same one-definition rule as aboutBtnAttrs. `data-remote` is the change key.
-        function gitBadgeHtml(p) {
-            const remote = p.gitRemote || '';
-            if (remote) {
-                const href = p.gitRepoSlug ? `https://github.com/${p.gitRepoSlug}` : safeHref(p.gitRemote);
-                return `<a href="${esc(href)}" target="_blank" rel="noopener" id="hdr-git" data-remote="${esc(remote)}" style="font-size:0.7em;padding:2px 8px;border-radius:4px;background:#0d1f2e;color:#7cc4f5;font-weight:600;text-decoration:none" title="${esc(remote)}">🔗 ${esc(p.gitRepoSlug || 'remote')}</a>`;
-            }
-            return `<span id="hdr-git" data-remote="" style="font-size:0.7em;padding:2px 8px;border-radius:4px;background:#1a1a1a;color:var(--text2);font-weight:600" title="${tr("git.noRemote")}">📁 local</span>`;
-        }
-
         export function buildHeaderOnce(p, tags) {
-            const color = langColors[p.language] || langColors.default;
             const lastRelease = tags.find(t => t.tag === "release");
             const versionMatch = lastRelease?.content.match(/v[\d.]+/);
             const versionStr = versionMatch ? versionMatch[0] : "";
 
-            // Topbar left: name + version + 3 small badges (lang, framework, runtime) + dependencies button
-            document.getElementById("topbarLeft").innerHTML = `
-                <span class="brand-name" id="hdr-name">${esc(p.name)}</span>
-                <span class="brand-version" id="hdr-version" data-release-pop="1" data-action="open-releases" style="cursor:pointer;${versionStr ? '' : 'display:none'}" title="">${esc(versionStr)}</span>
-                <span class="brand-version" id="hdr-next-release" data-action="open-release-preview" style="cursor:pointer;opacity:0.75" title="${tr("hdr.nextTitle")}">${tr("hdr.next")}</span>
-                <span class="brand-version" id="hdr-client-report" data-action="open-client-report" style="cursor:pointer;opacity:0.85" title="${tr("hdr.clientReportTitle")}">${tr("hdr.clientReport")}</span>
-                <span class="brand-version" id="hdr-model-stats" data-action="open-model-stats" style="cursor:pointer;opacity:0.85" title="${tr("hdr.modelStatsTitle")}">${tr("hdr.modelStats")}</span>
-                <span class="deps-btn unknown" id="hdr-deps">
-                    <span class="deps-dot"></span>
-                    <span>dependencies</span>
-                    <span class="deps-count" id="hdr-deps-count">0</span>
-                    <div class="deps-popup" id="hdr-deps-popup"></div>
-                </span>
-                <span class="stats-btn" id="hdr-stats">
-                    <span>stats</span>
-                    <span class="stats-count" id="hdr-stats-count">0</span>
-                    <div class="stats-popup" id="hdr-stats-popup"></div>
-                </span>
-                <span class="lang-badge" id="hdr-lang" style="background:${color}18; color:${color}">${esc(p.language)}</span>
-                <span class="framework-badge" id="hdr-framework" style="background:#04201a;color:var(--emerald);${p.framework ? '' : 'display:none'}">${esc(p.framework || '')}</span>
-                <span class="stats-btn" id="hdr-runtime" style="background:#1a1a2e;color:#7c8cf5;border-color:#2a2a4e;white-space:nowrap;display:none">
-                    <span id="hdr-runtime-text"></span>
-                    <span id="hdr-runtime-warn" style="color:var(--gold);display:none">●</span>
-                    <div class="stats-popup" id="hdr-runtime-popup"></div>
-                </span>
-                ${gitBadgeHtml(p)}
-                <span id="hdr-sessions" data-action="open-sessions" data-project="${esc(p.name)}" style="display:none;font-size:0.7em;padding:2px 8px;border-radius:4px;background:#0d2e1f;color:var(--emerald);font-weight:600;cursor:pointer" title="${tr("hdr.sessionsTitle")}"></span>
-            `;
+            document.getElementById("topbarLeft").innerHTML = topbarLeftHtml(p, versionStr);
+            patchInboxButton();
             document.getElementById("topbar").classList.add("has-project");
 
             const hasAbout = !!(p.about?.trim());
@@ -344,7 +312,7 @@
             // Container shows if there's a description OR an about to view.
             document.getElementById("projectHeader").innerHTML = `
                 <div id="hdr-desc" style="font-size:0.8em;color:var(--text2);direction:${uiDir()};${(p.description || hasAbout) ? '' : 'display:none'}">
-                    <span id="hdr-desc-text" dir="auto" style="${p.description ? '' : 'display:none'}">${esc(p.description || '')}</span>
+                    <span id="hdr-desc-text" dir="auto" title="${esc(p.description || '')}" style="${p.description ? '' : 'display:none'}">${esc(p.description || '')}</span>
                     <span class="${ab.cls}" data-about-btn="1" id="hdr-about-btn" title="${ab.title}">about</span>
                 </div>
             `;
@@ -353,42 +321,6 @@
             patchLibraries(p);
             patchSessions(p.name);
             patchStatsButton(p, tags);
-        }
-
-        // Trends tab (#788): /api/trends rows cached per project so hovering
-        // the tab doesn't refetch on every popup patch cycle.
-        const trendsCache = {}; // { projectName: { at: ms, monthly } }
-        const TRENDS_TTL_MS = 60_000;
-        const TREND_LABELS = { opened: "statsPop.trendOpened", closed: "statsPop.trendClosed", released: "statsPop.trendReleased" };
-
-        function setStatsTab(popup, tab) {
-            for (const el of popup.querySelectorAll('[data-stats-tab]')) {
-                const on = el.dataset.statsTab === tab;
-                el.style.color = on ? 'var(--text)' : 'var(--text2)';
-                el.style.borderBottom = on ? '2px solid var(--gold)' : '2px solid transparent';
-            }
-            for (const pane of popup.querySelectorAll('[data-stats-pane]')) {
-                pane.style.display = pane.dataset.statsPane === tab ? '' : 'none';
-            }
-        }
-
-        async function loadTrendsPane(popup, projectName) {
-            const pane = popup.querySelector('[data-stats-pane="trends"]');
-            if (!pane) return;
-            const c = trendsCache[projectName];
-            if (!c || Date.now() - c.at > TRENDS_TTL_MS) {
-                const res = await fetch(`/api/trends?project=${encodeURIComponent(projectName)}`).then(r => r.json()).catch(() => null);
-                trendsCache[projectName] = { at: Date.now(), monthly: res?.monthly || [] };
-            }
-            const svg = trendsSvg(trendsCache[projectName].monthly);
-            if (!svg) {
-                pane.innerHTML = `<div style="color:var(--text2);font-size:0.85em;padding:8px 0">${tr("statsPop.trendsEmpty")}</div>`;
-                return;
-            }
-            const legend = TREND_SERIES.map(s =>
-                `<span style="display:inline-flex;align-items:center;gap:4px"><span style="width:8px;height:8px;border-radius:2px;background:${s.color}"></span>${tr(TREND_LABELS[s.key])}</span>`
-            ).join('');
-            pane.innerHTML = `${svg}<div style="display:flex;gap:12px;justify-content:center;margin-top:6px;font-size:0.75em;color:var(--text2)">${legend}</div>`;
         }
 
         function statsNumbersHtml(p, tags) {
@@ -401,7 +333,7 @@
             html += `<div class="stats-row"><span class="stats-key">${tr("statsPop.files")}</span><span class="stats-value">${filesN}</span></div>`;
             html += `<div class="stats-row"><span class="stats-key">${tr("statsPop.libs")}</span><span class="stats-value">${libsN}</span></div>`;
             html += `<div class="stats-row"><span class="stats-key">${tr("statsPop.dirs")}</span><span class="stats-value">${dirsN}</span></div>`;
-            html += `<div class="stats-row"><span class="stats-key">${tr("statsPop.tags")}</span><span class="stats-value">${tags.length}</span></div>`;
+            html += `<div class="stats-row"><span class="stats-key">${tr("statsPop.tags")}</span><span class="stats-value">${data.tagsTotal ?? tags.length}</span></div>`;
             html += '</div>';
 
             if (exts.length > 0) {
@@ -455,12 +387,16 @@
         function patchRuntime(p) {
             const el = document.getElementById('hdr-runtime');
             if (!el) return;
-            const { rt, ci, mismatch } = runtimeRows(p);
-            const text = rt ? (rt.name || '') + (rt.version ? ` ${rt.version}` : '') + (rt.edition ? ` · ${rt.edition}` : '') : '';
+            const { ci, mismatch } = runtimeRows(p);
+            // One chip says what the folder is: its job when it is a specialist, else
+            // language + framework + runtime with nothing said twice (tech-line.js).
+            const specialist = p.role?.kind === 'specialist';
+            const text = specialist ? tr("inbox.specialist") : techLine(p);
+            el.classList.toggle('specialist', specialist);
             el.style.display = (text || ci.length) ? '' : 'none';
             patch(document.getElementById('hdr-runtime-text'), text || tr("rtPop.ci"));
             document.getElementById('hdr-runtime-warn').style.display = mismatch ? '' : 'none';
-            el.title = mismatch ? tr("rtPop.mismatch") : '';
+            el.title = (specialist && p.role.desc) || (mismatch ? tr("rtPop.mismatch") : '');
             // Built on hover: the machine's version arrives with /api/config, which
             // may land after the header is built.
             const render = () => {
@@ -474,6 +410,8 @@
                 const pins = [r.machine, ...r.ci.filter(c => c.tool === r.rt?.name).map(c => c.version)].filter(v => /^\d/.test(bareVer(v)));
                 const behind = latest?.version ? pins.filter(v => verBehind(v, latest.version)) : [];
                 let h = `<div class="stats-section-title">${tr("rtPop.engine")}</div>`;
+                if (p.language && p.language !== 'Unknown') h += row('language', p.language);
+                if (p.framework) h += row('framework', p.framework);
                 if (r.rt) {
                     h += row(`${r.rt.name} · ${tr("rtPop.declared")}`, r.rt.version || '—', off(r.rt.version));
                     if (r.machine) h += row(`${r.rt.name} · ${tr("rtPop.machine")}`, r.machine, false);
@@ -507,33 +445,10 @@
             if (!popup) return;
             if (countEl) countEl.textContent = p.totalFiles || 0;
 
-            // Skeleton (tab bar + panes) is built once per project; refresh
-            // cycles rewrite only the numbers pane so an open trends tab (and
-            // its fetched chart) survives live patches.
-            if (popup.dataset.project !== p.name) {
-                popup.dataset.project = p.name;
-                const tabStyle = "cursor:pointer;padding:0 2px 5px;font-size:0.85em;border-bottom:2px solid transparent";
-                popup.innerHTML = `
-                    <div style="display:flex;gap:12px;margin-bottom:8px;border-bottom:1px solid var(--border)">
-                        <span data-stats-tab="numbers" style="${tabStyle}">${tr("statsPop.title")}</span>
-                        <span data-stats-tab="trends" style="${tabStyle}">${tr("statsPop.tabTrends")}</span>
-                    </div>
-                    <div data-stats-pane="numbers"></div>
-                    <div data-stats-pane="trends" style="display:none"></div>`;
-                popup.onclick = (e) => {
-                    const t = e.target.closest('[data-stats-tab]');
-                    if (!t) return;
-                    setStatsTab(popup, t.dataset.statsTab);
-                    if (t.dataset.statsTab === 'trends') loadTrendsPane(popup, p.name);
-                };
-                setStatsTab(popup, 'numbers');
-            }
-
-            const numPane = popup.querySelector('[data-stats-pane="numbers"]');
             const html = statsNumbersHtml(p, tags);
-            if (numPane && numPane.dataset.hash !== html) {
-                numPane.dataset.hash = html;
-                numPane.innerHTML = html;
+            if (popup.dataset.hash !== html) {
+                popup.dataset.hash = html;
+                popup.innerHTML = html;
             }
 
             const btn = document.getElementById('hdr-stats');
@@ -679,7 +594,7 @@
             if (descWrap && descText) {
                 const newDesc = p.description || '';
                 if (descText.textContent !== newDesc) {
-                    descText.textContent = newDesc;
+                    descText.textContent = descText.title = newDesc;
                     descText.style.display = newDesc ? '' : 'none';
                     if (newDesc) { descText.classList.remove('val-flash'); void descText.offsetWidth; descText.classList.add('val-flash'); }
                 }
@@ -702,24 +617,6 @@
             if (vEl) {
                 if (versionMatch) { patch(vEl, versionMatch[0]); vEl.style.display = ''; }
                 else { vEl.style.display = 'none'; }
-            }
-
-            // Language
-            const langEl = document.getElementById('hdr-lang');
-            if (langEl && langEl.textContent !== p.language) {
-                const color = langColors[p.language] || langColors.default;
-                langEl.textContent = p.language;
-                langEl.style.background = `${color}18`;
-                langEl.style.color = color;
-                langEl.classList.remove('val-flash'); void langEl.offsetWidth; langEl.classList.add('val-flash');
-            }
-
-            // Framework — the span always exists (display:none when absent), so a
-            // framework detected by a later rescan appears without a reload.
-            const fwEl = document.getElementById('hdr-framework');
-            if (fwEl) {
-                patch(fwEl, p.framework || '');
-                fwEl.style.display = p.framework ? '' : 'none';
             }
 
             // Git badge (#492) — built as <a> or <span> depending on the remote, so

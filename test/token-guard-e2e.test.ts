@@ -74,6 +74,13 @@ describe("token ON (DEVLOG_REQUIRE_TOKEN=1) — destructive routes are gated", (
     expect(r.status).toBe(403);   // token accepted → reached the handler
   });
 
+  test("changing a project's role without the token → 401, with it → reaches the handler", async () => {
+    const url = `${BASE}/api/project/__none__/role`, body = JSON.stringify({ kind: "project" });
+    expect((await fetch(url, { method: "POST", headers: JSON_HEADERS, body })).status).toBe(401);
+    const token = (await asJson(await fetch(`${BASE}/api/token`))).token as string;
+    expect((await fetch(url, { method: "POST", headers: { ...JSON_HEADERS, "X-DevLog-Token": token }, body })).status).toBe(404);
+  });
+
   test("a non-destructive route is unaffected by the token gate", async () => {
     const r = await fetch(`${BASE}/api/ping`);
     expect(r.status).toBe(200);
