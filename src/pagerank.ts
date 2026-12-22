@@ -93,7 +93,7 @@ export function pageRankFunctions(files: FileAnalysis[], callGraph: { caller: st
   // its BASE (`next`, `x`). A call site rarely spells the declaring type —
   // `iter.next()` says `next` — so a callee that misses the full index falls
   // back to base-name holders, preferring one declared in the caller's own
-  // file. Full-name-only matching dropped every method edge (19% of aljsr's
+  // file. Full-name-only matching dropped every method edge (19% of one Rust project's
   // graph) and left fnRanks for Rust/C++ methods as boosts with no graph (#1081).
   const keysByCallee = new Map<string, Set<string>>();
   const keysByBase = new Map<string, Set<string>>();

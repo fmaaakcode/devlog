@@ -89,8 +89,8 @@ const MAX_DESC_LINE = 200;     // a one-line project identity, not a paragraph
 /** The inbox in ONE line (inbox.ts): a count and who sent it, never the text —
  *  the user's condition for the feature was that it must not pull the session
  *  off its own work. Empty when nothing waits. */
-export function inboxLine(data: DevLogData, project: string): string {
-  const c = inboxCounts(data, project);
+export function inboxLine(data: DevLogData, project: string, since = 0): string {
+  const c = inboxCounts(data, project, since);
   const bits = [
     c.reports ? L(`${c.reports} report(s) awaiting an answer`, `${c.reports} بلاغ ينتظر ردًا`) : "",
     c.news ? L(`${c.news} news`, `${c.news} خبر`) : "",
@@ -302,7 +302,7 @@ export function trimInjectionsLog(log: InjectionEntry[], cap: number): Injection
  * if there has been none. Used to gate UserPromptSubmit injection on
  * "did anything happen since last time?".
  */
-function lastInjectionTime(data: DevLogData, project: string, sessionId: string | undefined): number {
+export function lastInjectionTime(data: DevLogData, project: string, sessionId: string | undefined): number {
   if (!sessionId) return 0;
   let max = 0;
   for (const inj of data.injections) {
@@ -364,6 +364,15 @@ export function newSecurityAlerts(data: DevLogData, project: string, sessionId: 
     if (!vr) return false;
     return vr.status === "danger" || vr.severity === "high" || vr.severity === "critical";
   });
+}
+
+/** Messages that reached an ALREADY OPEN session: the SessionStart line is long
+ *  gone, so without this the user had to ask «did it arrive?». Same watermark as
+ *  the alerts above — said once, and silent for a session with no baseline. */
+export function newMailLine(data: DevLogData, project: string, sessionId: string | undefined): string {
+  if (getEffectiveConfig(data, project).mailAlert === "off") return "";
+  const own = lastInjectionTime(data, project, sessionId);
+  return own ? inboxLine(data, project, own) : "";
 }
 
 /** A fresh bug paired with the historically closed bugs it resembles. */
@@ -479,8 +488,9 @@ export function buildContext(
     const wantReminder = config.userPromptSubmit && (closures.length > 0 || builtSince.length >= 2);
     // Auto-recall is advisory (unlike security) — the toggle governs it too.
     const recallHints = config.userPromptSubmit ? newRecallHints(data, project, ctx.sessionId) : [];
-    if (!wantReminder && secAlerts.length === 0 && recallHints.length === 0) return "";
-    const parts: string[] = [];
+    const mail = newMailLine(data, project, ctx.sessionId);
+    if (!wantReminder && secAlerts.length === 0 && recallHints.length === 0 && !mail) return "";
+    const parts: string[] = mail ? [mail] : [];
     if (secAlerts.length) {
       parts.push(L(
         `⚠ The security scan opened ${secAlerts.length} new high-severity item(s) — address them BEFORE building further:`,
@@ -567,7 +577,7 @@ export function buildContext(
   parts.push("");
   parts.push(L(`## Project: ${project}`, `## المشروع: ${project}`));
   if (isSpecialist(profile)) parts.push(L(`role: specialist${profile.role?.desc ? ` — ${safe(profile.role.desc)}` : ""}`, `الدور: مختص${profile.role?.desc ? ` — ${safe(profile.role.desc)}` : ""}`));
-  const inbox = inboxLine(data, project);
+  const inbox = config.mailAlert === "off" ? "" : inboxLine(data, project);
   if (inbox) parts.push(inbox);
   // `desc` is by contract a ONE-LINE identity; clip it like the rest so a
   // paragraph pasted into it can't quietly become the biggest line in the block.

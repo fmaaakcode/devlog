@@ -81,7 +81,7 @@ describe("#1115/#1187 — purposes for names outside the manifest are listed, no
     expect(p?.withPurpose).toBe(1);
     expect(p?.orphans.map(o => `${o.name}:${o.purpose}`)).toEqual(["gsap:scroll animations (CDN)", "lenis:smooth scrolling (CDN)"]);
   });
-  test("a project with no libraries at all (0redserver «DB-IP») still shows its recorded purpose", () => {
+  test("a project with no libraries at all (a server using «DB-IP») still shows its recorded purpose", () => {
     const p = buildDepsPayload(makeData([{ tag: "lib", content: "DB-IP — geolocation lookups" }], []), PROJ);
     expect(p?.libraries).toEqual([]);
     expect(p?.orphans).toEqual([{ name: "db-ip", purpose: "geolocation lookups", purposeAt: "2026-07-01T00:00:00Z" }]);

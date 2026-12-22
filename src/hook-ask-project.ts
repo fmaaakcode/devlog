@@ -108,7 +108,7 @@ export const PROJECT_ASK_ROWS: AskRow[] = [
                 `\n  ${uncovered} بلا غرض — اقترح سطرًا لكل واحدة، خذ موافقة المستخدم، ثم سجّل كل واحدة بـ\`-(lib) <الاسم> — <الغرض>\`.`)
         : "";
       // Purposes recorded for names outside the manifest (#1115). The commonest
-      // cause turned out to be a library REMOVED since (#1344: kb kept three),
+      // cause turned out to be a library REMOVED since (#1344: one project kept three),
       // so that reading leads; a typo or a CDN library are the other two.
       const orphanBlock = orphans.length
         ? `\n${ctx.L(`Purposes recorded for names NOT in the manifest (${orphans.length}) — removed from the project? the purpose is stale history; typo? re-emit under the right name; CDN/vendored? fine as is:`, `أغراض مسجَّلة لأسماء ليست في المانيفست (${orphans.length}) — أُزيلت من المشروع؟ فالغرض تاريخ بائت؛ خطأ إملائي؟ أعد الإصدار بالاسم الصحيح؛ CDN/مضمَّنة؟ تبقى كما هي:`)}\n${orphans.map((o: Row) => `  ⌀ ${o.name} — ${o.purpose}`).join("\n")}`

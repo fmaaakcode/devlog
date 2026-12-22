@@ -4,7 +4,7 @@
 // the drift checks (#1344) that tell the reader how far to trust the text.
 //
 // Why drift lives here: the description is hand-written and ages silently. In
-// D:\kb it was 20 releases old, named an MCP package the project had replaced,
+// one real project it was 20 releases old, named an MCP package the project had replaced,
 // and the library list mixed a finished experiment's folder into the system's
 // — all three read as fact by a fresh session. The checks are deliberately
 // narrow so they never cry wolf: a SCOPED package name (`@scope/name`) the

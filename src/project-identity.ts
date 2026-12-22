@@ -3,7 +3,7 @@
 // PATH. Before it, a project was known only by its basename + stored path, so:
 //
 //   • a moved folder without git lost its history (the git-slug relocation in
-//     scanner.ts was the only way to recognise a move — the 7SABAAT incident);
+//     scanner.ts was the only way to recognise a move — a real incident);
 //   • two live folders sharing a name collided: the second one's events were
 //     attributed to the first, its status export overwritten with the first's,
 //     and it was never registered at all.

@@ -234,8 +234,9 @@ Add the rest from `hooks/hooks.json` the same way. The full set is:
 | `PreToolUse` · `Read` | `curl … /api/inject` | file brief before Claude reads a file with history |
 | `PostToolUse`, `Stop`, `Subagent*`, `Task*` | `curl … /api/hook` | event capture (changes, commands, sessions) |
 | `Stop` | `parse-tags.sh` | tag capture + all response guards |
+| `Stop` (background, `asyncRewake`) | `mail-wait.sh` | wakes a silent session when another project sends a message — only if you choose that in ⚙ → Message alerts |
 
-> **Do not set `"async": true` on the Stop hook.** Async fires-and-forgets, so nothing can block — the guards would print warnings nobody reads. The 200–500 ms at the end of each turn is the price of real enforcement.
+> **Do not set `"async": true` on `parse-tags.sh`.** Async fires-and-forgets, so nothing can block — the guards would print warnings nobody reads. The 200–500 ms at the end of each turn is the price of real enforcement.
 
 Manual installs also need the protocol: copy the [`skills/devlog-protocol/`](./skills/devlog-protocol/SKILL.md) folder (the `SKILL.md` index plus its `reference/` topic files) into `~/.claude/skills/`. Plugin users skip this.
 

@@ -25,6 +25,7 @@ import { assignNum, leadingNums, normalizeTagContent, openBugs, openSecurity, op
 import { docsDirFor, findDocByName, readIndex } from "./doc-store";
 import { currentLang } from "./i18n";
 import { normalizeSlashes, pathsEqual } from "./path-utils";
+import { isSpecialist } from "./project-role";
 import { redactSecrets } from "./secret-redact";
 import { pushRejection } from "./tags-service";
 import { editDistance } from "./tag-parser";
@@ -269,18 +270,21 @@ const outcomeKey = (o: Outcome): string => `${o.state}${o.version ? `@${o.versio
 
 export interface InboxCounts { reports: number; news: number; answers: number; senders: string[] }
 
-/** The numbers behind the one SessionStart line and the dashboard pill. */
-export function inboxCounts(data: DevLogData, project: string): InboxCounts {
+/** The numbers behind the one SessionStart line and the dashboard pill. With
+ *  `since` (epoch ms), only what arrived or was answered after it — the line an
+ *  already open session gets. */
+export function inboxCounts(data: DevLogData, project: string, since = 0): InboxCounts {
   const id = data.projects[project]?.id;
   const out: InboxCounts = { reports: 0, news: 0, answers: 0, senders: [] };
   if (!id || !data.messages?.length) return out;
   const senders = new Set<string>();
+  const after = (iso?: string) => !since || (!!iso && Date.parse(iso) > since);
   for (const m of data.messages) {
-    if (m.to.id === id && (m.kind === "report" ? m.status === "pending" : !m.readAt)) {
+    if (m.to.id === id && after(m.timestamp) && (m.kind === "report" ? m.status === "pending" : !m.readAt)) {
       if (m.kind === "report") out.reports++; else out.news++;
       senders.add(profileById(data, m.from.id)?.[0] || m.from.name);
     }
-    if (m.from.id === id && m.kind === "report" && m.status !== "pending" && outcomeKey(outcomeOf(data, m)) !== m.outcomeSeen) out.answers++;
+    if (m.from.id === id && after(m.resolvedAt) && m.kind === "report" && m.status !== "pending" && outcomeKey(outcomeOf(data, m)) !== m.outcomeSeen) out.answers++;
   }
   out.senders = [...senders];
   return out;
@@ -318,6 +322,67 @@ export async function inboxView(data: DevLogData, project: string): Promise<Inbo
   const first = sent.filter(s => s.isNew || !s.outcome.settled);
   const rest = sent.filter(s => !s.isNew && s.outcome.settled).slice(0, Math.max(0, OUTGOING_SHOWN - first.length));
   return { incoming, outgoing: [...first, ...rest] };
+}
+
+/** One line of the dashboard's mail list. */
+export interface MailRow {
+  id: string; kind: InboxMessage["kind"]; num?: number; from: string; to: string;
+  incoming: boolean; text: string; doc?: string; at: string; outcome?: Outcome;
+}
+
+const MAIL_SHOWN = 40;
+
+/** Everything that passed through this project, both ways, newest first — read
+ *  or not, answered or not: the page is where the user checks that a message
+ *  went out, so nothing leaves the list the moment it is dealt with. */
+export function mailLog(data: DevLogData, project: string): MailRow[] {
+  const id = data.projects[project]?.id;
+  if (!id) return [];
+  return (data.messages || []).filter(m => m.to.id === id || m.from.id === id).slice(-MAIL_SHOWN).reverse().map(m => ({
+    id: m.id, kind: m.kind, num: m.num, text: m.text, at: m.timestamp, incoming: m.to.id === id,
+    from: profileById(data, m.from.id)?.[0] || m.from.name, to: profileById(data, m.to.id)?.[0] || m.to.name,
+    ...(m.doc ? { doc: m.doc } : {}),
+    ...(m.kind === "report" ? { outcome: outcomeOf(data, m) } : {}),
+  }));
+}
+
+/** Mail that reached a project after `since` and nobody dealt with yet. */
+export interface Arrival { kind: "report" | "fyi" | "accepted" | "rejected"; from: string; num?: number; text: string }
+
+export function arrivals(data: DevLogData, project: string, since: number): Arrival[] {
+  const id = data.projects[project]?.id;
+  const out: Arrival[] = [];
+  const nameOf = (end: InboxMessage["from"]) => profileById(data, end.id)?.[0] || end.name;
+  for (const m of id ? data.messages || [] : []) {
+    if (m.to.id === id && Date.parse(m.timestamp) > since && (m.kind === "report" ? m.status === "pending" : !m.readAt)) {
+      out.push({ kind: m.kind, from: nameOf(m.from), num: m.num, text: m.text });
+    }
+    if (m.from.id === id && m.kind === "report" && m.status !== "pending" && !m.outcomeSeen && Date.parse(m.resolvedAt || "") > since) {
+      out.push({ kind: m.status, from: profileById(data, m.to.id)?.[0] || m.to.name, num: m.num, text: m.reason || m.text });
+    }
+  }
+  return out;
+}
+
+/** The specialist forgot to tell anyone: it recorded work in its own log and this
+ *  session has sent no message. The receiving project would never learn of it. */
+const TELLING = new Set(["built", "done", "release", "note", "todo", "bug found"]);
+export function untoldWork(data: DevLogData, project: string, entries: ReadonlyArray<{ tag: string }>, sessionId: string): boolean {
+  const p = data.projects[project];
+  if (!isSpecialist(p) || !sessionId || !entries.some(e => TELLING.has(e.tag) || /^security(?::|$)/.test(e.tag))) return false;
+  return !(data.messages || []).some(m => m.from.id === p.id && m.session_id === sessionId);
+}
+
+/** When this project last got news or an answer — nothing that waits for a reply.
+ *  The page compares it with when the user last opened the list. */
+export function lastNewsAt(data: DevLogData, project: string): string | null {
+  const id = data.projects[project]?.id;
+  let last = "";
+  for (const m of id ? data.messages || [] : []) {
+    const at = m.kind === "fyi" && m.to.id === id ? m.timestamp : m.kind === "report" && m.from.id === id ? m.resolvedAt || "" : "";
+    if (at > last) last = at;
+  }
+  return last || null;
 }
 
 async function docPathOf(projectPath: string, name: string): Promise<string | undefined> {

@@ -332,7 +332,7 @@ export interface PlanEntry {
 export interface InjectionEntry {
   id: string;
   project: string;
-  type: string; // "SessionStart" | "UserPromptSubmit" | "PreToolUse"
+  type: string; // "SessionStart" | "UserPromptSubmit" | "PreToolUse" | "MailWake"
   content: string;
   chars: number;
   session_id?: string;
@@ -341,6 +341,8 @@ export interface InjectionEntry {
    *  the same file injects at most once per session. */
   file_path?: string;
 }
+
+export type MailAlert = "now" | "prompt" | "off";
 
 export interface InjectionConfig {
   sessionStart: boolean;
@@ -359,6 +361,10 @@ export interface InjectionConfig {
   // Show the «قادمة» (upcoming) awareness line in the SessionStart /
   // UserPromptSubmit summaries. Off = upcoming items stay dashboard-only.
   upcomingItems: boolean;
+  // How an open session learns of mail from another project (inbox.ts):
+  // "now" wakes it even while the user is silent (mail-wait.ts), "prompt" says it
+  // with the user's next message, "off" leaves it to the dashboard.
+  mailAlert: MailAlert;
   claudeMd: boolean;
   contextMd: boolean;
   // Standards enforcement (PreToolUse gate + Stop check). Per-project, ON by

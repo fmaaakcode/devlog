@@ -73,7 +73,7 @@ describe("the wire", () => {
 function ledgerWith(session: Partial<GuardCtx["ledger"]["session"]> = {}): GuardCtx["ledger"] {
   return {
     session: {
-      hintedVerify: false, hintedRegression: false, hintedSweep: false, hintedUntagged: false,
+      hintedVerify: false, hintedRegression: false, hintedSweep: false, hintedUntold: false, hintedUntagged: false,
       hintedDemolitionWhy: false, servedSignatures: [], envDriftChecked: false, ...session,
     },
     turn: { turnId: "t1", postedKeys: [], servedCommands: [] },

@@ -135,7 +135,6 @@
         .tb-item { font: inherit; font-size: 0.7em; color: var(--text); background: none; border: 1px solid transparent; border-radius: 6px; padding: 4px 9px; cursor: pointer; white-space: nowrap; text-decoration: none; }
         .tb-item:hover, .tb-item[aria-expanded="true"] { background: var(--bg3); border-color: var(--border); }
         .tb-sep { width: 1px; height: 20px; background: var(--border); flex-shrink: 0; }
-        .tb-pill { font-size: 0.7em; font-weight: 700; padding: 1px 9px; border-radius: 9px; background: var(--gold); color: #161718; cursor: pointer; white-space: nowrap; }
         .topbar .tb-tech { background: var(--bg3); color: var(--text); white-space: nowrap; }
         .topbar .tb-tech.specialist { background: #eee; color: #161718; }
         .tb-wrap { position: relative; }

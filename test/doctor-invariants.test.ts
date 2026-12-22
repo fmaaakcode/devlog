@@ -214,11 +214,11 @@ describe("bloatedTwins (the #486/#487 signature)", () => {
     ])).toBeNull();
   });
 
-  // kb 2026-10-02: #309 closed by mistake, reopened as #316 with a suffix, then
+  // 2026-10-02: #309 closed by mistake, reopened as #316 with a suffix, then
   // closed for real. Closers are stored with their item's text and no number,
   // so the two real closures looked like a twin and doctor advised -(undo).
   test("closers of two different items are not a twin, even outside the window", () => {
-    const base = "جعل kb متاحاً على الشبكة المحلية بتغيير KB_HOST";
+    const base = "جعل الخادم متاحاً على الشبكة المحلية بتغيير APP_HOST";
     const reopened = `${base} — يعاد فتحه بعد إغلاق #309 بالخطأ`;
     const opener309 = tag("todo", base, at(-60 * 24 * 10), 309);
     const recent = [

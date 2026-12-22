@@ -56,6 +56,7 @@ export const DEFAULT_INJECTION_CONFIG: InjectionConfig = {
   outdatedLibs: true, // surface outdated libs at SessionStart; opt out per project
   describeNudge: true, // nudge for missing desc/about; survives sessionStart off
   upcomingItems: true, // show the «قادمة» awareness line in the open summaries
+  mailAlert: "prompt", // waking a silent session spends quota: the user opts in
   claudeMd: false,
   contextMd: false,
   standardsEnforce: true, // standards enforcement ON by default; opt out per project
@@ -85,7 +86,7 @@ export function injectionOverrides(cfg: Partial<InjectionConfig> | undefined): P
   for (const key of Object.keys(DEFAULT_INJECTION_CONFIG) as (keyof InjectionConfig)[]) {
     const v = cfg?.[key];
     if (v === undefined) continue;
-    if (v !== DEFAULT_INJECTION_CONFIG[key]) out[key] = v;
+    if (v !== DEFAULT_INJECTION_CONFIG[key]) Object.assign(out, { [key]: v });
   }
   return out;
 }

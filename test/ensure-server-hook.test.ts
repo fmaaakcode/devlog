@@ -14,23 +14,13 @@ import { spawn, type Subprocess } from "bun";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { scrubbedEnv } from "./_helpers";
+import { findBash, scrubbedEnv } from "./_helpers";
 
 const PROJECT_ROOT = join(import.meta.dir, "..");
 const SCRIPT = join(PROJECT_ROOT, "ensure-server.sh").replaceAll("\\", "/");
 
 // Git Bash first on Windows — Bun.which("bash") can land on the WSL shim,
 // which can't read Windows paths and would fail for the wrong reason.
-function findBash(): string | null {
-  if (process.platform === "win32") {
-    for (const p of [
-      "C:\\Program Files\\Git\\bin\\bash.exe",
-      "C:\\Program Files (x86)\\Git\\bin\\bash.exe",
-    ]) if (existsSync(p)) return p;
-    return null;
-  }
-  return Bun.which("bash");
-}
 const BASH = findBash();
 
 // A PATH with coreutils but no bun (bun installs under ~/.bun/bin or a

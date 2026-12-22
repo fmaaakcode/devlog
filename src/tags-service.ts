@@ -103,7 +103,10 @@ const STORY_MAX = 1200;
  */
 export function enforceAtomicContent(tag: string, content: string): string {
   if (HEADLINE_TAGS.has(tag)) {
-    return content.split(/\r?\n/)[0].trim().slice(0, 200);
+    const line = content.split(/\r?\n/)[0].trim();
+    // The cap is for the text: a leading `#A #B …` run cut at 200 lost items (#1434).
+    const run = line.match(/^(?:\s*#\d+)+/)?.[0].length ?? 0;
+    return line.slice(0, run + 200);
   }
   if (BODY_TAGS.has(tag) && tag !== "about") {
     const m = content.match(/\r?\n[ \t]*(?:-[ \t]|#{1,6}[ \t])/);

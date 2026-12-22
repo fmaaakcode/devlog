@@ -7,7 +7,7 @@
 // TEST_PORT (ports must not clash across parallel test files).
 
 import { spawn, type Subprocess } from "bun";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -160,4 +160,16 @@ export async function runHook(
     new Response(proc.stderr).text(),
   ]);
   return { code, out, err };
+}
+
+/** Git Bash on Windows, never the WSL launcher; null = no bash here. */
+export function findBash(): string | null {
+  if (process.platform === "win32") {
+    for (const p of [
+      "C:\\Program Files\\Git\\bin\\bash.exe",
+      "C:\\Program Files (x86)\\Git\\bin\\bash.exe",
+    ]) if (existsSync(p)) return p;
+    return null;
+  }
+  return Bun.which("bash");
 }

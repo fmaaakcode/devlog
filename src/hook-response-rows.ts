@@ -34,6 +34,7 @@ export interface TagsResponse {
   repairedClosures?: Array<{ from: number | null; num: number }>;
   reopenHints?: Array<{ reportNum: number; num: number; closedAt?: string; text: string; via?: "marker" | "identical" }>;
   upcomingChanges?: Array<{ kind: string; num?: number | null; text?: string }>;
+  untold?: boolean;
   verifyHint?: { closers: Array<{ tag: string }>; reason?: string } | null;
   regressionHint?: { closers: Array<{ tag: string }> } | null;
   sweepHint?: { num: number; similar: Array<{ num?: number | null; text: string; closerFiles?: string[] }> } | null;
@@ -67,7 +68,7 @@ export interface ResponseRowCtx {
   flushBlock: (key: BlockKey) => Promise<never>;
   /** The turn ledger's session section — rows mutate the hinted* gates and
    *  persist through persistLedger. */
-  session: { hintedVerify?: boolean; hintedRegression?: boolean; hintedSweep?: boolean };
+  session: { hintedVerify?: boolean; hintedRegression?: boolean; hintedSweep?: boolean; hintedUntold?: boolean };
   persistLedger: () => Promise<void>;
   /** #1226: a row marked `deferFlush` hands its block key here instead of
    *  exiting now, so the parts that follow the response rows (the standards
@@ -507,6 +508,21 @@ export const RESPONSE_ROWS: ResponseRow[] = [
       resp.verifyHint && Array.isArray(resp.verifyHint.closers) && resp.verifyHint.closers.length
       && process.env.DEVLOG_VERIFY_HINT !== "0" && ctx.session.hintedVerify
         ? `verify-hint: suppressed (already hinted this session)` : null,
+  },
+  // A specialist logged work or a finding and told no project (inbox.ts,
+  // untoldWork). Once per session, never blocks, sends nothing by itself.
+  {
+    key: "untold",
+    applies: (resp, ctx) => resp.untold === true && !ctx.session.hintedUntold,
+    text: (_resp, { L }) => `\n[devlog inbox]\n${L(
+      "✉ You recorded this in your own log only, and this session has sent no message. Does any of it concern another project? Send it: `-(to:<project>)` for something to fix, `-(fyi:<project>)` for finished work. Nothing concerns one? Nothing to do.",
+      "✉ سجّلت هذا في سجلك وحده، ولم ترسل هذه الجلسة أي رسالة. هل فيه ما يخص مشروعًا آخر؟ أرسله: `-(to:<المشروع>)` لما يحتاج إصلاحًا، و`-(fyi:<المشروع>)` لعمل أُنجز. لا شيء يخص غيرك؟ لا شيء عليك.")}\n`,
+    logLine: () => "untold: specialist sent no message this session",
+    deliver: "info",
+    async after(_resp, ctx) {
+      ctx.session.hintedUntold = true;
+      await ctx.persistLedger();
+    },
   },
   // Regression-test nudge (#683): a bug fix / security fix closed, tests
   // ran green, but the session never wrote a test file — the fix shipped

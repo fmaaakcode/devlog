@@ -292,7 +292,7 @@ describe("runVulnScan — freshness axis (outdated / update tags)", () => {
 
 describe("runVulnScan — mixed-ecosystem project (Tauri: npm + crates.io)", () => {
   test("Rust crate in a TypeScript project is checked against crates.io, not the same-named npm package", async () => {
-    // The Grn Gsh bug: crate reqwest@0.13.1 used to be compared to npm's dead
+    // The a Tauri app bug: crate reqwest@0.13.1 used to be compared to npm's dead
     // `reqwest` Ajax package (latest 2.0.5, 2015) → bogus outdated tag. The npm
     // entry below is the trap; the crates.io entry is the truth.
     cfg.registry = { fronty: { latest: "1.0.0" }, reqwest: { latest: "2.0.5", date: "2015-10-15T00:00:00Z" } };
@@ -313,7 +313,7 @@ describe("runVulnScan — mixed-ecosystem project (Tauri: npm + crates.io)", () 
   });
 
   test("same crate at two lockfile versions: the tag blames the INFECTED version, not the direct one", async () => {
-    // The reqwest situation found live in Grn Gsh: the project depends on 0.13.x
+    // The reqwest situation found live in a Tauri app: the project depends on 0.13.x
     // while a transitive dep pins 0.12.x in the same Cargo.lock. If only the old
     // version is hit, the security tag must name IT — blaming the clean direct
     // version sends the developer chasing the wrong upgrade.

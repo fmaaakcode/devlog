@@ -30,7 +30,7 @@ import { FRESHNESS_FILES, watchedDirs, isFreshnessHit, firstChangedSince } from 
 import { parseHookEvent, attributionCwd } from "./hooks";
 import { exportStatusMd, generateStackMd } from "./export";
 import { rebuildChangelogsMigration } from "./changelog-rebuild";
-import { buildContext, getEffectiveConfig, isDynamicTypeEnabled, newSecurityAlerts, shownRejectionIds, trimInjectionsLog } from "./inject";
+import { buildContext, getEffectiveConfig, isDynamicTypeEnabled, newMailLine, newSecurityAlerts, shownRejectionIds, trimInjectionsLog } from "./inject";
 import { primerFor } from "./primer";
 import { migrateLegacyData } from "./migrate";
 import { applyDescendants, gatherProcessState } from "./sessions";
@@ -226,16 +226,16 @@ async function doInject(body: Record<string, unknown>) {
       // summary is off, so buildContext can emit the standalone desc/about nudge.
       const wantDescribe = type === "SessionStart" && config.describeNudge === true;
       // A high-severity security tag opened mid-session by the vuln scan
-      // bypasses the userPromptSubmit toggle (security is never deferrable);
+      // bypasses the userPromptSubmit toggle, as does mail that arrived mid-session;
       // buildContext keeps the ordinary reminder behind the toggle.
-      const wantSecurity = type === "UserPromptSubmit" && newSecurityAlerts(data, name, sessionId).length > 0;
+      const wantAlert = type === "UserPromptSubmit" && (newSecurityAlerts(data, name, sessionId).length > 0 || !!newMailLine(data, name, sessionId));
       // A file's story injects at most once per session — the first Read is
       // the "position recall" moment; every later Read of the same file would
       // repeat known context and burn budget. Session-scoped memory (أ‑5):
       // checking data.injections here broke after 100 injections, because that
       // log is trimmed globally across projects and sessions.
       const alreadyInjected = type === "PreToolUse" && !!injFile && !!sessionId && storyInjected(sessionId, injFile);
-      if ((isDynamicTypeEnabled(config, type) || isOpenCmd || wantOutdated || wantDescribe || wantSecurity) && !alreadyInjected) {
+      if ((isDynamicTypeEnabled(config, type) || isOpenCmd || wantOutdated || wantDescribe || wantAlert) && !alreadyInjected) {
         // Standards catalog names — injected on SessionStart only (awareness
         // that a rules library exists; content is pulled on demand via the
         // -(ask:rules) command handled in the Stop hook). Skipped in the

@@ -140,7 +140,12 @@ export function makeInjectRoutes({ doInject, MAX_INJECTIONS_LOG }: InjectRouteDe
             const patch = body.config || {};
             const allowed: (keyof InjectionConfig)[] = ["sessionStart", "userPromptSubmit", "preToolUseRead", "outdatedLibs", "describeNudge", "upcomingItems", "claudeMd", "contextMd", "standardsEnforce"];
             const clean: Partial<InjectionConfig> = {};
-            for (const k of allowed) if (k in patch) clean[k] = !!patch[k];
+            for (const k of allowed) if (k in patch) Object.assign(clean, { [k]: !!patch[k] });
+            const mail = patch.mailAlert as unknown;
+            if (mail === "now" || mail === "prompt" || mail === "off") clean.mailAlert = mail;
+            // null = this project follows the global choice again.
+            else if (mail === null && project) delete data.projectInjectionConfigs[project]?.mailAlert;
+            else if (mail !== undefined) return Response.json({ error: "Invalid" }, { status: 400 });
 
             if (project) {
               const existing = data.projectInjectionConfigs[project] || {};

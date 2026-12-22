@@ -38,7 +38,7 @@ test("no workflows folder → null; only .yml/.yaml files are read", () => {
   ]);
 });
 
-test("Rust pinned by a rustup command — flags with values are skipped (aljsr's form)", () => {
+test("Rust pinned by a rustup command — flags with values are skipped", () => {
   const yml = "        run: rustup toolchain install 1.99.1 --profile minimal --component cargo,clippy --no-self-update && rustup default 1.99.1\n"
     + "        run: rustup toolchain install --profile minimal nightly-2026-10-01\n";
   expect(parseWorkflow(yml, "ci.yml")).toEqual([

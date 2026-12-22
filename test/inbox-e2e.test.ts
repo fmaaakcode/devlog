@@ -7,9 +7,10 @@ import type { Subprocess } from "bun";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { asJson, runHook, startServer, stopServer, waitForServer } from "./_helpers";
+import { asJson, findBash, runHook, startServer, stopServer, waitForServer } from "./_helpers";
 
 const TEST_PORT = 18631;
+const BASH = findBash();
 const BASE = `http://127.0.0.1:${TEST_PORT}`;
 let dataDir: string, root: string, server: Subprocess;
 let turn = 0;
@@ -25,6 +26,7 @@ async function reply(cwd: string, text: string): Promise<string> {
   expect(res.code).toBe(0);
   return res.out;
 }
+const post = (url: string, body: unknown) => fetch(`${BASE}${url}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const inbox = async (project: string) => asJson(await fetch(`${BASE}/api/inbox?project=${encodeURIComponent(project)}`));
 
 beforeAll(async () => {
@@ -73,6 +75,55 @@ describe("inbox (E2E)", () => {
     expect(await start(at("gh"))).not.toContain("new answer(s)");
   }, 60000);
 
+  test("mail that arrives while a session is open is announced once, with the next prompt", async () => {
+    const ask = async (type: string) => (await fetch(`${BASE}/api/inject?cwd=${encodeURIComponent(at("alpha"))}&session_id=open-one&type=${type}`)).text();
+    await ask("SessionStart");
+    expect(await ask("UserPromptSubmit")).not.toContain("Inbox");
+    await Bun.sleep(5);
+    await reply(at("gh"), "-(fyi:alpha) published, all green");
+    expect(await ask("UserPromptSubmit")).toContain("1 news");
+    expect(await ask("UserPromptSubmit")).not.toContain("Inbox");
+  }, 60000);
+
+  describe.skipIf(!BASH)("mail-wait.sh, as Claude Code runs it", () => {
+    const wait = (dir: string, session: string) => {
+      const p = Bun.spawn([BASH as string, join(import.meta.dir, "..", "mail-wait.sh").replaceAll("\\", "/")], {
+        stdin: new Blob([JSON.stringify({ session_id: session, hook_event_name: "Stop" })]), stdout: "pipe", stderr: "pipe",
+        env: { ...process.env, DEVLOG_PORT: String(TEST_PORT), CLAUDE_PROJECT_DIR: at(dir) },
+      });
+      return { p, done: (async () => ({ err: await new Response(p.stderr).text(), code: await p.exited }))() };
+    };
+    const mode = (mailAlert: unknown, project?: string) => post("/api/injection/config", { ...(project ? { project } : {}), config: { mailAlert } });
+
+    test("leaves at once unless the user chose to be told immediately", async () => {
+      expect((await wait("alpha", "w-0").done).code).toBe(0);
+      expect((await mode("loud")).status).toBe(400);
+      expect((await mode("now", "alpha")).status).toBe(200);
+      expect((await mode(null, "alpha")).status).toBe(200);
+      const c = await asJson(await fetch(`${BASE}/api/injection/config?project=alpha`));
+      expect([c.effective.mailAlert, c.override]).toEqual(["prompt", {}]);
+    }, 30000);
+
+    test("a silent session wakes with the message; an older watcher of it leaves quietly", async () => {
+      await mode("now", "alpha");
+      const old = wait("alpha", "w-1");
+      await Bun.sleep(1500);
+      const live = wait("alpha", "w-1");
+      expect((await old.done).code).toBe(0);
+      await reply(at("gh"), "-(to:alpha) the badge — الشارة points at the old repo");
+      const woke = await live.done;
+      expect(woke.code).toBe(2);
+      expect(woke.err).toContain("الشارة points at the old repo");
+      await mode(null, "alpha");
+    }, 30000);
+  });
+
+  test("a specialist that logs work without telling anyone is reminded once", async () => {
+    const say = async (text: string) => (await runHook(TEST_PORT, { cwd: at("gh"), session_id: "forgetful", last_assistant_message: text, stop_hook_active: false })).out;
+    expect(await say("-(note) the workflow uses an old runner")).toContain("Does any of it concern another project?");
+    expect(await say("-(note) and an old cache action")).not.toContain("concern another project");
+  }, 30000);
+
   test("a namesake is never guessed: nothing sent, both folders offered, the path works", async () => {
     const out = await reply(at("gh"), "-(to:twin) a finding");
     expect(out).toContain(join("work", "twin").replace(/\\/g, "/").split("/").pop() as string);
@@ -86,8 +137,7 @@ describe("inbox (E2E)", () => {
 
   test("the page answers a report and changes the role", async () => {
     await reply(at("gh"), "-(to:alpha) second finding");
-    const num = (await inbox("alpha")).incoming[0].num;
-    const post = (url: string, body: unknown) => fetch(`${BASE}${url}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const num = (await inbox("alpha")).incoming.find((m: { kind: string }) => m.kind === "report").num;
     expect((await post(`/api/inbox/alpha/${num}`, { action: "reject" })).status).toBe(400);
     expect((await post(`/api/inbox/alpha/${num}`, { action: "reject", reason: "intended" })).status).toBe(200);
     expect((await post(`/api/inbox/alpha/${num}`, { action: "accept", as: "bug" })).status).toBe(409);
@@ -99,7 +149,6 @@ describe("inbox (E2E)", () => {
   }, 30000);
 
   test("closing without a test run nudges a project, never a specialist", async () => {
-    const post = (url: string, body: unknown) => fetch(`${BASE}${url}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const hintAfterClosing = async (dir: string) => {
       const session_id = `mute-${dir}`;
       const file_path = join(at(dir), "a.ts");

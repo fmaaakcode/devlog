@@ -6,7 +6,7 @@
 // Two layers. The conventional names are always probed: Tauri keeps Rust in
 // `src-tauri/` beside a root package.json, so both lists must merge. The
 // fallback fires only when the root holds NO manifest at all: then the real one
-// sits in a subfolder of any name (D:\kb keeps its package.json in `kb/`), and a
+// sits in a subfolder of any name (one real project keeps its package.json in `core/`), and a
 // fixed list left such a project with zero libraries — every `-(lib)` purpose
 // shown as an orphan. Gated on the empty root so an ordinary repo's
 // examples/ or fixtures/ manifests never leak into its library list.

@@ -1,6 +1,6 @@
 // Forced versions of INDIRECT libraries, read from package.json: npm/bun
 // `overrides`, yarn `resolutions`, pnpm `pnpm.overrides`. A project that pins a
-// vulnerable sub-dependency (D:\kb forced adm-zip/sharp/fast-uri/ip-address)
+// vulnerable sub-dependency (one real project forced adm-zip/sharp/fast-uri/ip-address)
 // declares those names in its manifest, just not under `dependencies` — the
 // scanner read only the two dependency maps, so every `-(lib)` purpose for a
 // forced library was flagged "typo or CDN?" and listed with no match.

@@ -6,13 +6,20 @@
 import { loadData, withData } from "./data";
 import { broadcast } from "./broadcast";
 import { exportStatusMd } from "./export";
-import { acceptMessage, inboxView, markInboxSeen, rejectMessage } from "./inbox";
+import { attributionCwd } from "./hooks";
+import { isRealCwd } from "./path-utils";
+import { claimWatch, holdsWatch, recordWake, wakeText } from "./mail-wait";
+import { getEffectiveConfig } from "./inject";
+import { acceptMessage, inboxView, mailLog, markInboxSeen, rejectMessage } from "./inbox";
 import { currentLang } from "./i18n";
 import { parseRole, setRole } from "./project-role";
 import { resolveProjectFor } from "./project-resolve";
 import { obj, str } from "./validators";
 
 type ApiReq = Bun.BunRequest;
+/** Short on purpose: how long a request can outlive a killed session. */
+const HOLD_MS = 25_000;
+const POLL_MS = 1_000;
 const L = (en: string, ar: string): string => (currentLang() === "ar" ? ar : en);
 
 export function makeInboxRoutes(): Record<string, unknown> {
@@ -33,7 +40,36 @@ export function makeInboxRoutes(): Record<string, unknown> {
           await withData(d => markInboxSeen(d, project, view), { touches: ["meta"] });
           broadcast("inbox", { project });
         }
-        return Response.json({ project, ...view });
+        return Response.json({ project, ...view, mail: mailLog(data, project) });
+      },
+    },
+
+    // One hold of mail-wait.sh. 200 = wake with this text, 202 = ask again,
+    // 204 = nothing to wait for (another setting, or a later reply took over).
+    "/api/inbox/wait": {
+      async GET(req: ApiReq, server: Bun.Server<undefined>) {
+        const q = new URL(req.url).searchParams;
+        const session = q.get("session_id") || "", watch = q.get("watch") || "";
+        const cwd = attributionCwd(req.headers.get("x-devlog-project-dir") || "", q.get("cwd") || "", isRealCwd);
+        const project = resolveProjectFor(await loadData(), cwd).name;
+        const over = new Response(null, { status: 204 });
+        if (!session || !watch) return over;
+        const floor = claimWatch(session, watch, q.get("again") === "1");
+        if (floor === null) return over;
+        server.timeout(req, 0);   // the hold outlives Bun's 10s idle limit
+        for (const end = Date.now() + HOLD_MS; Date.now() < end && !req.signal.aborted; await Bun.sleep(POLL_MS)) {
+          const data = await loadData();
+          if (!data.projects[project] || !holdsWatch(session, watch) || getEffectiveConfig(data, project).mailAlert !== "now") return over;
+          if (!wakeText(data, project, session, floor)) continue;
+          // Decided again under the lock: two sessions of one folder must not both wake.
+          const text = await withData(d => {
+            const t = req.signal.aborted ? "" : wakeText(d, project, session, floor);
+            if (t) recordWake(d, project, session, t);
+            return t;
+          }, { touches: ["meta"] });
+          if (text) { broadcast("inject", { project }); return new Response(text); }
+        }
+        return new Response(null, { status: 202 });
       },
     },
 

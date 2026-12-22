@@ -5,15 +5,16 @@
 
 import { describe, test, expect } from "bun:test";
 import {
-  acceptMessage, handleInboxTag, inboxCounts, inboxView, markInboxSeen, outcomeOf, rejectMessage, resolveTarget, MESSAGES_PER_BATCH,
+  acceptMessage, handleInboxTag, inboxCounts, inboxView, lastNewsAt, mailLog, markInboxSeen, outcomeOf, rejectMessage, resolveTarget, untoldWork, MESSAGES_PER_BATCH,
 } from "../src/inbox";
-import { parseRole } from "../src/project-role";
+import { parseRole, setRole } from "../src/project-role";
 import { openBugs, openSecurity, openTodos, assignNum } from "../src/data";
 import { detectReleaseOpenItems } from "../src/tags-service";
 import { purgeProjectData } from "../src/maintenance";
 import { renameProjectData } from "../src/project-rename";
 import { applyPreservedScan } from "../src/scanner";
-import { inboxLine } from "../src/inject";
+import { claimWatch, holdsWatch, recordWake, WAKES_PER_HOUR, wakeText } from "../src/mail-wait";
+import { buildContext, inboxLine, newMailLine } from "../src/inject";
 import { parseTags, nearMissTags } from "../src/tag-parser";
 import { primerFor } from "../src/primer";
 import { redactSecrets } from "../src/secret-redact";
@@ -201,6 +202,96 @@ describe("the sender learns what happened", () => {
     expect(inboxCounts(d, "helper")).toMatchObject({ reports: 1, news: 1, senders: ["github"] });
     markInboxSeen(d, "helper", await inboxView(d, "helper"));
     expect(inboxCounts(d, "helper")).toMatchObject({ reports: 1, news: 0 });
+  });
+  test("the page's list keeps what was read or answered, on both sides", async () => {
+    const d = world();
+    send(d, "to:helper", "x");
+    send(d, "fyi:helper", "published");
+    acceptMessage(d, "helper", 10, "todo");
+    markInboxSeen(d, "helper", await inboxView(d, "helper"));
+    expect(mailLog(d, "helper").map(m => [m.kind, m.from, m.to, m.incoming, m.outcome?.state])).toEqual([
+      ["fyi", "github", "helper", true, undefined], ["report", "github", "helper", true, "accepted"],
+    ]);
+    expect(mailLog(d, "github").map(m => m.incoming)).toEqual([false, false]);
+    expect(mailLog(d, "router")).toEqual([]);
+  });
+  test("the news dot: news for the receiver, an answer for the sender, never a waiting report", () => {
+    const d = world();
+    send(d, "to:helper", "x");
+    expect([lastNewsAt(d, "helper"), lastNewsAt(d, "github")]).toEqual([null, null]);
+    rejectMessage(d, "helper", 10, "intended");
+    expect(lastNewsAt(d, "helper")).toBeNull();
+    expect(lastNewsAt(d, "github")).toBe(d.messages?.[0].resolvedAt as string);
+    send(d, "fyi:helper", "published");
+    expect(lastNewsAt(d, "helper")).toBe(d.messages?.[1].timestamp as string);
+  });
+  test("waking a silent session: opt-in, once per message for the whole project, capped, and it says to stop", () => {
+    const d = world();
+    const t0 = Date.now() - 60_000;
+    send(d, "to:helper", "build <b>failed</b>");
+    expect(wakeText(d, "helper", "s", t0)).toBe("");       // default: with the next prompt
+    d.injectionConfig = { mailAlert: "now" };
+    expect(wakeText(d, "helper", "s", Date.now() + 5_000)).toBe("");   // older than the wait
+    const text = wakeText(d, "helper", "s", t0);
+    expect(text).toContain("report #10 from github: «build ‹b›failed‹/b›»");
+    expect(text).toContain("STOP");
+    recordWake(d, "helper", "s", text);
+    expect(wakeText(d, "helper", "s", t0)).toBe("");
+    expect(wakeText(d, "helper", "other-session", t0)).toBe("");
+    expect(newMailLine(d, "helper", "s")).toBe("");        // nor again with the next prompt
+    d.injections = Array.from({ length: WAKES_PER_HOUR }, (_, i) => ({ id: `${i}`, project: "helper", type: "MailWake", content: "", chars: 0, session_id: "s", timestamp: new Date(t0 - i * 1000).toISOString() }));
+    expect(wakeText(d, "helper", "s", t0)).toBe("");
+    d.injections.pop();
+    expect(wakeText(d, "helper", "s", t0)).toContain("github");
+  });
+  test("the sender is woken by the answer, with its reason", () => {
+    const d = world();
+    send(d, "to:helper", "x");
+    d.injectionConfig = { mailAlert: "now" };
+    expect(wakeText(d, "github", "g", Date.now() - 60_000)).toBe("");
+    rejectMessage(d, "helper", 10, "intended");
+    expect(wakeText(d, "github", "g", Date.now() - 60_000)).toContain("helper rejected your report #10: «intended»");
+  });
+  test("off = the page only: no line at the start, none with a prompt, no wake", () => {
+    const d = world();
+    d.injections = [{ id: "i", project: "helper", type: "SessionStart", content: "", chars: 0, session_id: "s", timestamp: new Date(Date.now() - 60_000).toISOString() }];
+    send(d, "to:helper", "x");
+    expect(newMailLine(d, "helper", "s")).toContain("github");
+    expect(buildContext(d, "helper", "SessionStart", {})).toContain("Inbox");
+    d.projectInjectionConfigs = { helper: { mailAlert: "off" } };
+    expect(newMailLine(d, "helper", "s")).toBe("");
+    expect(buildContext(d, "helper", "SessionStart", {})).not.toContain("Inbox");
+    expect(wakeText(d, "helper", "s", 1)).toBe("");
+  });
+  test("a later reply's watcher takes the session over; the old one cannot take it back", () => {
+    expect(claimWatch("w1", "a", false, 100)).toBe(100);
+    expect(claimWatch("w1", "a", true, 200)).toBe(100);
+    expect(claimWatch("w1", "b", false, 300)).toBe(100);   // the baseline survives
+    expect(holdsWatch("w1", "a")).toBe(false);
+    expect(claimWatch("w1", "a", true, 400)).toBeNull();
+    expect(claimWatch("w2", "a", true, 500)).toBe(500);    // the server restarted
+  });
+  test("a specialist that told nobody is reminded; an ordinary project never is", () => {
+    const d = world();
+    const work = [{ tag: "note" }];
+    expect(untoldWork(d, "github", work, "s1")).toBe(false);
+    setRole(d, "github", { kind: "specialist" });
+    expect(untoldWork(d, "github", work, "s1")).toBe(true);
+    expect(untoldWork(d, "github", [{ tag: "desc" }], "s1")).toBe(false);
+    send(d, "fyi:helper", "published");
+    for (const m of d.messages || []) m.session_id = "s1";
+    expect(untoldWork(d, "github", work, "s1")).toBe(false);
+    expect(untoldWork(d, "github", work, "s2")).toBe(true);
+  });
+  test("an open session hears only of mail newer than its last injection", () => {
+    const d = world();
+    const injected = (at: number) => { d.injections = [{ id: "i", project: "helper", type: "SessionStart", content: "", chars: 0, session_id: "s", timestamp: new Date(at).toISOString() }]; };
+    send(d, "fyi:helper", "published");
+    expect(newMailLine(d, "helper", "s")).toBe("");      // no baseline: SessionStart says it
+    injected(Date.now() - 60_000);
+    expect(newMailLine(d, "helper", "s")).toContain("github");
+    injected(Date.now() + 60_000);
+    expect(newMailLine(d, "helper", "s")).toBe("");      // already told
   });
 });
 

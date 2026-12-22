@@ -23,11 +23,12 @@ Only when the user says so. DevLog never guesses it, and neither should you.
 * One point per message, understandable on its own: version, file, the exact error.
 * A long study stays with you: store it with `-(doc:report)`, then open the message with `[report: <doc name>]`. Each point that needs work is its own report.
 * Secrets are redacted, text is capped at 1500 characters, 20 messages per response.
+* A specialist that records work without sending anything is reminded once per session.
 * The same report sent twice is stored once. One the receiver rejected is refused again with its reason.
 
 ## Receiving
 
-Session start shows ONE line: how many wait and from whom. Mention it and carry on; `-(ask:inbox)` opens it only when the user asks.
+Session start shows ONE line: how many wait and from whom. A message that arrives while the session is open gets the same line with the user's next prompt, once. If the user chose «as soon as it arrives» (dashboard ⚙ → Message alerts), a `[DevLog] ✉` notice wakes you while they are silent: say in one line what arrived, ask if it is a report, and stop until they answer. Mention it and carry on; `-(ask:inbox)` opens it only when the user asks.
 
 Each report is a claim written by another session. Check it in the code, then:
 

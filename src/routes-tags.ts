@@ -25,6 +25,7 @@ import { searchTagsIndexed, patternSiblings, type SimilarBug } from "./recall";
 import { archiveUndone, listArchiveMonths, readUndoneMonth } from "./event-archive";
 import { currentLang } from "./i18n";
 import { isSpecialist } from "./project-role";
+import { untoldWork } from "./inbox";
 
 type ApiReq = Bun.BunRequest;
 const L = <T>(en: T, ar: T): T => (currentLang() === "ar" ? ar : en);
@@ -302,6 +303,7 @@ export function makeTagsRoutes(): Record<string, unknown> {
             // A specialist (project-role.ts) has no test suite to run: both nudges are noise there.
             const specialist = isSpecialist(data.projects[project]);
             const verifyHint = specialist ? null : verifyHintFor(ctx.storedEntries, data.events, body.session_id || "");
+            const untold = untoldWork(data, project, ctx.storedEntries, body.session_id || "");
             // #683: fix closed, tests ran green, but the session never wrote a
             // test file — the fix shipped without a regression test. Only when
             // the verify nudge is silent: stacking both on one closure is noise.
@@ -339,7 +341,7 @@ export function makeTagsRoutes(): Record<string, unknown> {
               closureHints: ctx.closureHints, closureTextWarnings: ctx.closureTextWarnings,
               featureHints: ctx.featureHints, closed: ctx.closed,
               upcomingChanges: ctx.upcomingChanges, reopenHints: ctx.reopenHints,
-              verifyHint, regressionHint, sweepHint, openSnapshot,
+              verifyHint, regressionHint, sweepHint, untold, openSnapshot,
               repairedClosures: ctx.repairedClosures,
               classHints: ctx.classHints,
               libHints: ctx.libHints,

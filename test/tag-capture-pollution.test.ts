@@ -57,8 +57,8 @@ describe("#692 — a body tag stops at the first paragraph break", () => {
   test("a genuine ADJACENT continuation line survives", () => {
     // The distinction the store supports: real continuations are the next line
     // (a second clause), swallowed replies start their own paragraph.
-    const msg = "-(refactor) غُيّر اسم الحزمة\nوالـbinary صار aljsr.exe";
-    expect(parseTags(msg)[0].content).toBe("غُيّر اسم الحزمة\nوالـbinary صار aljsr.exe");
+    const msg = "-(refactor) غُيّر اسم الحزمة\nوالـbinary صار myapp.exe";
+    expect(parseTags(msg)[0].content).toBe("غُيّر اسم الحزمة\nوالـbinary صار myapp.exe");
   });
 
   test("`about` stops at the paragraph break — reply prose after it is not the description", () => {

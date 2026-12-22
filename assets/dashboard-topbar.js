@@ -38,7 +38,11 @@ export function topbarLeftHtml(p, version) {
             <div class="stats-popup" id="hdr-stats-popup"></div>
         </span>
         <span class="tb-item" id="hdr-sessions" data-action="open-sessions" data-project="${esc(p.name)}" style="display:none"></span>
-        <span class="tb-pill" id="hdr-inbox" data-action="open-inbox" data-project="${esc(p.name)}" title="${tr("inbox.pillTitle")}" style="display:none"></span>`;
+        <span class="stats-btn" id="hdr-inbox" data-action="open-inbox" data-project="${esc(p.name)}">
+            <span id="hdr-inbox-dot" style="width:6px;height:6px;border-radius:50%;display:none"></span>
+            <span>mail</span>
+            <span class="stats-count" id="hdr-inbox-count"></span>
+        </span>`;
 }
 
 /** Live Claude sessions as a count; the PIDs and background processes are on hover. */

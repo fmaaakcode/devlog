@@ -11,6 +11,7 @@ import { setLogFilter, clearInjectionOverride, toggleInjection, showInjectionCon
 // `tr` because `t` is the conventional loop/param name for tags here.
 import { t as tr, toggleLang, applyI18n, locale } from "./dashboard-i18n.js";
 import { NOTIFY_ACTIONS } from "./dashboard-notify.js";
+import { MAIL_ALERT_ACTIONS } from "./dashboard-mail-alert.js";
 import { INBOX_ACTIONS } from "./dashboard-inbox.js";
 // Token resolution for the spots var() can't reach (audit C1).
 import { cssVar } from "./theme.js";
@@ -147,6 +148,7 @@ export const uiPrompt = (message, initial, opts = {}) => uiDialog(message, { tit
 // exactly like the old chain's missing else.
 const ACTIONS = {
     ...NOTIFY_ACTIONS,   // phone notifications panel (dashboard-notify.js)
+    ...MAIL_ALERT_ACTIONS,
     ...INBOX_ACTIONS,    // messages between projects + the folder's role (dashboard-inbox.js)
     "select-project": (el) => selectProject(el.dataset.project),
     "delete-project": (el, e) => { e.stopPropagation(); deleteProject(el.dataset.project); },

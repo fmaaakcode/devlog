@@ -106,10 +106,10 @@ describe("detectPackages (manifest → framework + libraries)", () => {
     });
   });
 
-  test("manifest-less root: a subfolder of ANY name is read (D:\\kb keeps package.json in kb/)", async () => {
+  test("manifest-less root: a subfolder of ANY name is read (a project that keeps package.json in core/)", async () => {
     await withTmp(async dir => {
-      await mkdir(join(dir, "kb"));
-      await writeFile(join(dir, "kb", "package.json"), JSON.stringify({ dependencies: { unpdf: "1.8.1" } }));
+      await mkdir(join(dir, "core"));
+      await writeFile(join(dir, "core", "package.json"), JSON.stringify({ dependencies: { unpdf: "1.8.1" } }));
       await mkdir(join(dir, "node_modules", "x"), { recursive: true });
       await writeFile(join(dir, "node_modules", "x", "package.json"), JSON.stringify({ dependencies: { leaked: "1.0.0" } }));
       const names = (await detectPackages(dir)).libraries.map(l => l.name);
@@ -119,10 +119,10 @@ describe("detectPackages (manifest → framework + libraries)", () => {
 
   test("manifest-less root: the runtime comes from the same subfolder the libraries do", async () => {
     await withTmp(async dir => {
-      await mkdir(join(dir, "kb"));
-      await writeFile(join(dir, "kb", "package.json"), JSON.stringify({ dependencies: { hono: "4.0.0" } }));
-      await writeFile(join(dir, "kb", "bun.lock"), "{}");
-      await writeFile(join(dir, "kb", "index.ts"), "export {};\n");
+      await mkdir(join(dir, "core"));
+      await writeFile(join(dir, "core", "package.json"), JSON.stringify({ dependencies: { hono: "4.0.0" } }));
+      await writeFile(join(dir, "core", "bun.lock"), "{}");
+      await writeFile(join(dir, "core", "index.ts"), "export {};\n");
       const p = await scanFreshProfile(dir);
       expect(p.runtime?.name).toBe("Bun");
     });

@@ -128,9 +128,9 @@ describe("Layer A short-circuits Layer B (container never calls git to fold)", (
 
 describe("convention layer — no-git folds for dot-dirs and conventional subfolders (#529)", () => {
   test("the live incident, step 1: .devlog under a registered no-git parent folds — never minted", () => {
-    const p = projects({ "Grn Gsh": "D:\\Grn Gsh" });
-    expect(resolveProjectFor({ projects: p }, "D:\\Grn Gsh\\.devlog", noGit))
-      .toMatchObject({ name: "Grn Gsh", cwd: "D:\\Grn Gsh" });
+    const p = projects({ "My App": "D:\\My App" });
+    expect(resolveProjectFor({ projects: p }, "D:\\My App\\.devlog", noGit))
+      .toMatchObject({ name: "My App", cwd: "D:\\My App" });
   });
 
   test("a dot-dir anywhere below the parent folds too (.devlog/docs, .github/workflows)", () => {
@@ -152,21 +152,21 @@ describe("convention layer — no-git folds for dot-dirs and conventional subfol
   });
 
   test("the live incident, step 2: src-tauri with no git anywhere folds into its direct parent", () => {
-    const p = projects({ "Grn Gsh": "D:\\Grn Gsh" });
-    expect(resolveProjectFor({ projects: p }, "D:\\Grn Gsh\\src-tauri", noGit))
-      .toMatchObject({ name: "Grn Gsh", cwd: "D:\\Grn Gsh" });
+    const p = projects({ "My App": "D:\\My App" });
+    expect(resolveProjectFor({ projects: p }, "D:\\My App\\src-tauri", noGit))
+      .toMatchObject({ name: "My App", cwd: "D:\\My App" });
   });
 
   test("the cascade is broken: an existing phantom sibling no longer blocks the conventional fold", () => {
-    // Before the fix, the phantom `.devlog` project made Layer A read Grn Gsh as
+    // Before the fix, the phantom `.devlog` project made Layer A read My App as
     // a container, so src-tauri was minted as a second phantom. Convention now
     // outranks the container signal.
     const p = projects({
-      "Grn Gsh": "D:\\Grn Gsh",
-      ".devlog": "D:\\Grn Gsh\\.devlog",   // leftover phantom
+      "My App": "D:\\My App",
+      ".devlog": "D:\\My App\\.devlog",   // leftover phantom
     });
-    expect(resolveProjectFor({ projects: p }, "D:\\Grn Gsh\\src-tauri", noGit))
-      .toMatchObject({ name: "Grn Gsh", cwd: "D:\\Grn Gsh" });
+    expect(resolveProjectFor({ projects: p }, "D:\\My App\\src-tauri", noGit))
+      .toMatchObject({ name: "My App", cwd: "D:\\My App" });
   });
 
   test("an independent project that happens to use a conventional name keeps its own repo identity", () => {

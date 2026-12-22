@@ -161,7 +161,7 @@ export function detectLanguage(files: Record<string, number>): string {
 // merged multi-manifest list (Tauri: package.json + src-tauri/Cargo.toml)
 // keeps each library routable to its OWN registry.
 // `dir` names the subfolder whose manifest declared the library (absent = the
-// root): D:\kb keeps its system in `kb/` and a finished experiment in `slice/`,
+// root): one real project keeps its system in `core/` and a finished experiment in `slice/`,
 // and without the label the experiment's libraries read as the system's.
 type DetectedLib = { name: string; version: string; dev?: boolean; eco: string; dir?: string };
 type DetectResult = { framework: string; libraries: DetectedLib[]; forced?: ForcedLib[] };
@@ -322,7 +322,7 @@ const MANIFESTS: ManifestSpec[] = [
     parse: (text, result) => {
       const pkg = JSON.parse(text);
       const lang = pkg?.project?.language || "";
-      if (lang !== "C++" && lang !== "C" && !/klmny3.local\/schemas\/dependencies/.test(pkg?.$schema || "")) return;
+      if (lang !== "C++" && lang !== "C" && !/\/schemas\/dependencies/.test(pkg?.$schema || "")) return;
       for (const dep of (pkg.dependencies || [])) {
         if (!dep?.name) continue;
         // A library vendored from GitHub is checked against ITS repo (releases
@@ -628,7 +628,7 @@ export async function scanProject(cwd: string, nameFromPath: (p: string) => stri
   const language = detectLanguage(files);
   const pkgInfo = await detectPackages(cwd);
   // Root first; else the first nested manifest folder that declares one — the
-  // same folders detectPackages reads, so a manifest-less root (D:\kb → kb/)
+  // same folders detectPackages reads, so a manifest-less root (code only in core/)
   // doesn't list libraries while reporting no runtime (#1309 sweep).
   let runtime = await detectRuntime(cwd, language);
   for (const sub of nestedManifestDirs(cwd)) {

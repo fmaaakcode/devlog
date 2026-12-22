@@ -1,5 +1,5 @@
 // Forced versions of indirect libraries (manifest-overrides.ts): npm/bun
-// overrides, yarn resolutions, pnpm.overrides — the D:\kb case where four
+// overrides, yarn resolutions, pnpm.overrides — the real case where four
 // pinned sub-dependencies read as "not in manifest".
 
 import { describe, test, expect } from "bun:test";
@@ -19,7 +19,7 @@ describe("overrideTarget — the package a pin lands on", () => {
 });
 
 describe("forcedFromPackageJson", () => {
-  test("npm/bun overrides, flat (the kb manifest)", () => {
+  test("npm/bun overrides, flat (a real manifest)", () => {
     const f = forcedFromPackageJson({ overrides: { "adm-zip": "0.6.1", "ip-address": "10.7.4" } });
     expect(f).toEqual([{ name: "adm-zip", version: "0.6.1", eco: "npm" }, { name: "ip-address", version: "10.7.4", eco: "npm" }]);
   });

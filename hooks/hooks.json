@@ -48,7 +48,8 @@
       {
         "hooks": [
           { "type": "command", "command": "curl -s -X POST \"http://127.0.0.1:${DEVLOG_PORT:-7777}/api/hook\" -H \"Content-Type: application/json\" -H \"X-DevLog-Project-Dir: ${CLAUDE_PROJECT_DIR:-}\" --data-binary @-", "timeout": 10 },
-          { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/parse-tags.sh\"", "timeout": 30 }
+          { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/parse-tags.sh\"", "timeout": 30 },
+          { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/mail-wait.sh\"", "asyncRewake": true, "timeout": 86400 }
         ]
       }
     ],

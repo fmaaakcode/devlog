@@ -9,7 +9,7 @@ import { isScannerTag } from "./scanner-tags";
 import { loadData, openTodos, openBugs, openSecurity, openPlanSteps, closedNums, normalizeTagContent, SECURITY_OPEN_TAGS } from "./data";
 import { tsToMs, orphanCounts, isTombstone, untaggedSessionCounts, partiallyTaggedCounts } from "./maintenance";
 import { fragileFiles } from "./retro";
-import { inboxCounts } from "./inbox";
+import { inboxCounts, lastNewsAt } from "./inbox";
 import type { TagEntry } from "./types";
 import { closedItems } from "./closed-items";
 import { resolveProjectFor } from "./project-resolve";
@@ -95,7 +95,7 @@ export function makeStandardsRoutes(): Record<string, unknown> {
             lastScan: p.lastScan, lastActivity, vulnClass: vulnClassFor(p),
             untagged: untaggedBy.get(name) || 0,
             partial: partialBy.get(name) || 0,
-            role: p.role ?? null, inbox: inboxCounts(data, name).reports,
+            role: p.role ?? null, inbox: inboxCounts(data, name).reports, newsAt: lastNewsAt(data, name),
           };
         });
         // Maintenance counters for the sidebar sweep buttons (#375/#380), from the

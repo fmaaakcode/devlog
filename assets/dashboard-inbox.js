@@ -1,14 +1,14 @@
 // The slot in front of a project's name (language abbreviation, or «specialist»),
-// the inbox pill, and the panel behind them: the reports other projects sent this
-// one — accept / reject — what became of those it sent, and the folder's role.
+// the inbox pill, the bar's «mail» button, and the panel behind them: every message
+// that passed through this project, both ways, and the folder's role.
 // Dashboard face of src/inbox.ts + src/project-role.ts. Reading here never marks
 // anything as read: that belongs to the session (`-(ask:inbox)`).
 // Styles are inline: dashboard.css sits on its size cap.
 
-import { API, esc, langColors, destructiveHeaders, httpErrorText, uiAlert, uiPrompt } from "./dashboard-core.js";
-import { refreshActiveView, summaryInbox } from "./dashboard-data.js";
+import { API, esc, langColors, destructiveHeaders, httpErrorText, localStamp, uiAlert, uiPrompt } from "./dashboard-core.js";
+import { refreshActiveView, summaryInbox, summaryNewsAt } from "./dashboard-data.js";
 import { data, activeProject } from "./dashboard-state.js";
-import { t as tr } from "./dashboard-i18n.js";
+import { t as tr, uiDir } from "./dashboard-i18n.js";
 
 // The usual short names; a language missing here shows its first two letters.
 const ABBR = {
@@ -34,15 +34,26 @@ export function inboxPill(name) {
     return n ? `<span data-action="open-inbox" data-project="${esc(name)}" style="flex-shrink:0;font-size:0.68em;font-weight:700;padding:2px 7px;border-radius:9px;background:var(--gold);color:#161718;cursor:pointer" title="${tr("inbox.pillTitle")}">${tr("inbox.pill", { n })}</span>` : "";
 }
 
-/** The bar's own pill (only while something waits) and the menu entry, which says
- *  what kind of folder this is and opens the panel either way. */
+// When the user last opened each project's list. Kept in the browser on purpose:
+// marking a message read on the server belongs to the session that must read it.
+const seenKey = (name) => `devlog.mailSeen.${name}`;
+const lastSeen = (name) => { try { return localStorage.getItem(seenKey(name)) || ""; } catch { return ""; } };
+const markSeen = (name) => { try { localStorage.setItem(seenKey(name), new Date().toISOString()); } catch { /* private mode: the dot just stays */ } };
+
+/** The bar's «mail» button, speaking its neighbours' language: a gold dot and a
+ *  number while a report waits for an answer, a grey dot for unread news, neither
+ *  otherwise. The menu entry says what kind of folder this is. */
 export function patchInboxButton() {
     const p = data.projects[activeProject];
     const el = document.getElementById("hdr-inbox");
     if (!el || !p) return;
     const n = Number(summaryInbox[activeProject]) || 0;
-    el.textContent = n ? tr("inbox.pill", { n }) : "";
-    el.style.display = n ? "" : "none";
+    const news = (summaryNewsAt[activeProject] || "") > lastSeen(activeProject);
+    const dot = document.getElementById("hdr-inbox-dot");
+    dot.style.display = n || news ? "" : "none";
+    dot.style.background = n ? "var(--gold)" : "var(--text2)";
+    document.getElementById("hdr-inbox-count").textContent = n || "";
+    el.title = tr(n ? "inbox.pillTitle" : news ? "inbox.newsTitle" : "inbox.btnTitle");
     const item = document.getElementById("menuInbox");
     item.dataset.project = p.name;
     item.textContent = `${tr("inbox.menu")}: ${tr(p.role?.kind === "specialist" ? "inbox.specialist" : "inbox.project")}`;
@@ -50,7 +61,6 @@ export function patchInboxButton() {
 
 let open = null;   // { project, view } while the panel is up
 const BTN = 'class="inj-clear-override" style="margin-inline-end:6px;padding:3px 10px;white-space:nowrap"';
-const ROW = 'style="padding:10px 0;border-bottom:1px solid var(--border,#333)"';
 
 function modal() {
     let bg = document.getElementById("inboxModal");
@@ -59,7 +69,7 @@ function modal() {
         bg.id = "inboxModal";
         bg.className = "inj-modal-bg";
         bg.dataset.action = "close-inbox";
-        bg.innerHTML = `<div class="inj-modal" data-action="noop"><div class="inj-header"><span class="inj-title" id="inboxTitle"></span>
+        bg.innerHTML = `<div class="inj-modal" data-action="noop" style="width:min(900px,94vw);max-width:none"><div class="inj-header"><span class="inj-title" id="inboxTitle"></span>
             <button type="button" class="inj-close" data-action="close-inbox">&times;</button></div><div class="inj-body" id="inboxBody" style="display:block"></div></div>`;
         document.body.append(bg);
     }
@@ -76,19 +86,40 @@ function render() {
     const { project, view } = open;
     document.getElementById("inboxTitle").textContent = `${tr("inbox.title")} — ${project}`;
     const role = data.projects[project]?.role;
-    const reports = view.incoming.filter(m => m.kind === "report");
-    const news = view.incoming.filter(m => m.kind === "fyi");
-    const meta = (m, who) => `<div style="font-size:0.8em;color:var(--text2);margin-bottom:4px">${typeof m.num === "number" ? `<span dir="ltr">#${m.num}</span> · ` : ""}${esc(who)} · ${esc(String(m.at || "").slice(0, 10))}</div>`;
-    const text = (m) => `<div dir="auto" style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(m.text)}</div>${m.doc ? `<div style="font-size:0.8em;color:var(--text2)">📄 ${esc(m.doc)}</div>` : ""}`;
     const act = (m, action, as) => `<button ${BTN} data-action="${action}" data-num="${m.num}" data-as="${as || ""}">${tr(as ? `inbox.as.${as}` : "inbox.reject")}</button>`;
-    const section = (key, rows) => rows.length ? `<h4 style="margin:14px 0 0">${tr(key)}</h4>${rows.join("")}` : "";
-    document.getElementById("inboxBody").innerHTML =
-        `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span style="flex:1">${role ? `<b>${tr("inbox.specialist")}</b>${role.desc ? ` — ${esc(role.desc)}` : ""}` : tr("inbox.isProject")}</span>
-            <button ${BTN} data-action="set-role" data-kind="specialist">${tr(role ? "inbox.editDesc" : "inbox.makeSpecialist")}</button>${role ? `<button ${BTN} data-action="set-role" data-kind="project">${tr("inbox.makeProject")}</button>` : ""}</div>`
-        + (view.incoming.length || view.outgoing.length ? "" : `<div class="inj-empty">${tr("inbox.empty")}</div>`)
-        + section("inbox.waiting", reports.map(m => `<div ${ROW}>${meta(m, m.from)}${text(m)}<div style="margin-top:8px">${act(m, "inbox-accept", "bug")}${act(m, "inbox-accept", "todo")}${act(m, "inbox-accept", "security")}${act(m, "inbox-reject")}</div></div>`))
-        + section("inbox.news", news.map(m => `<div ${ROW}>${meta(m, m.from)}${text(m)}</div>`))
-        + section("inbox.sent", view.outgoing.map(m => `<div ${ROW}>${meta(m, m.to)}${text(m)}<div style="margin-top:4px;font-weight:600">${outcomeText(m.outcome)}${m.outcome.detail ? ` — <span dir="auto" style="font-weight:400">${esc(m.outcome.detail)}</span>` : ""}</div></div>`));
+    // The sender comes first and the arrow follows the reading direction.
+    const who = (name) => `<b>${esc(name)}</b>${data.projects[name]?.role?.kind === "specialist" ? ` <span style="font-size:0.7em;border:1px solid var(--gold);color:var(--gold);border-radius:4px;padding:0 4px">${tr("inbox.specialist")}</span>` : ""}`;
+    const arrow = uiDir() === "rtl" ? "←" : "→";
+    const status = (m) => {
+        const s = m.outcome?.state;
+        if (!s) return [tr("inbox.st.news"), "--text2"];
+        if (s === "pending") return [tr(m.incoming ? "inbox.st.yours" : "inbox.st.pending"), "--gold"];
+        return [`${outcomeText(m.outcome)}${s === "accepted" ? ` <span dir="ltr">#${m.num}</span>` : ""}`, s === "accepted" || s === "fixed" ? "--emerald" : "--text2"];
+    };
+    const row = (m) => {
+        const [label, color] = status(m);
+        const yours = m.incoming && m.outcome?.state === "pending";
+        // Native <details>: one click opens the text, and it works from the keyboard.
+        return `<details data-id="${esc(m.id)}" ${yours || opened.has(m.id) ? "open" : ""} style="border-bottom:1px solid var(--border)">
+            <summary style="display:grid;grid-template-columns:auto 3.2em 1fr auto auto;gap:12px;align-items:center;padding:10px 0;cursor:pointer;list-style:none">
+                <span style="white-space:nowrap">${who(m.from)} <span style="color:var(--text2)">${arrow}</span> ${who(m.to)}</span>
+                <span style="font-size:0.85em;color:var(${m.kind === "report" ? "--gold" : "--text2"})">${tr(m.kind === "report" ? "inbox.report" : "inbox.fyi")}</span>
+                <span dir="auto" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text2);min-width:0">${esc(m.text)}</span>
+                <span style="font-size:0.85em;font-weight:600;white-space:nowrap;color:var(${color})">${label}</span>
+                <span dir="ltr" style="font-size:0.8em;color:var(--text2);white-space:nowrap">${esc(localStamp(m.at).slice(5))}</span>
+            </summary>
+            <div style="padding:0 0 12px"><div dir="auto" style="white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7">${esc(m.text)}</div>
+                ${m.doc ? `<div style="font-size:0.85em;color:var(--text2)">📄 ${esc(m.doc)}</div>` : ""}
+                ${m.outcome?.detail ? `<div style="margin-top:6px"><b>${outcomeText(m.outcome)}:</b> <span dir="auto">${esc(m.outcome.detail)}</span></div>` : ""}
+                ${yours ? `<div style="margin-top:8px">${act(m, "inbox-accept", "bug")}${act(m, "inbox-accept", "todo")}${act(m, "inbox-accept", "security")}${act(m, "inbox-reject")}</div>` : ""}</div>
+        </details>`;
+    };
+    // What the user expanded stays expanded when an answer redraws the list.
+    const body = document.getElementById("inboxBody");
+    const opened = new Set([...body.querySelectorAll("details[open]")].map(d => d.dataset.id));
+    body.innerHTML = (view.mail.length ? view.mail.map(row).join("") : `<div class="inj-empty">${tr("inbox.empty")}</div>`)
+        + `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:16px;color:var(--text2)"><span style="flex:1">${role ? `<b>${tr("inbox.specialist")}</b>${role.desc ? ` — ${esc(role.desc)}` : ""}` : tr("inbox.isProject")}</span>
+            <button ${BTN} data-action="set-role" data-kind="specialist">${tr(role ? "inbox.editDesc" : "inbox.makeSpecialist")}</button>${role ? `<button ${BTN} data-action="set-role" data-kind="project">${tr("inbox.makeProject")}</button>` : ""}</div>`;
 }
 
 async function openInbox(project) {
@@ -101,6 +132,8 @@ async function openInbox(project) {
         if (!r.ok) throw new Error(await httpErrorText(r));
         open = { project, view: await r.json() };
         render();
+        markSeen(project);
+        patchInboxButton();
     } catch (e) { body.innerHTML = `<div class="inj-empty">${esc(String(e?.message || e))}</div>`; }
 }
 
