@@ -38,10 +38,12 @@ const SHELL_TOOLS = new Set(["Bash", "PowerShell"]);
 let paths = [];
 if (SHELL_TOOLS.has(toolName)) {
   try {
-    const { shellWriteTargets } = await import("./src/shell-write.ts");
+    const { shellWriteTargets, leadingCd } = await import("./src/shell-write.ts");
     const { resolve, isAbsolute } = await import("node:path");
-    const shellCwd = data.cwd || cwd;
-    paths = shellWriteTargets(data.tool_input?.command || "").targets
+    const command = data.tool_input?.command || "";
+    // `cd <dir>; echo x >> F.md` writes in <dir>, not in the folder it started from.
+    const shellCwd = resolve(data.cwd || cwd, leadingCd(command));
+    paths = shellWriteTargets(command).targets
       .map(t => (isAbsolute(t) ? t : resolve(shellCwd, t)))
       .slice(0, 8);
   } catch { /* fail-open — a detector fault must never wedge a command */ }

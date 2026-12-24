@@ -30,6 +30,15 @@ test("rustc: newest GitHub release older than a week — a 2-day-old one is skip
   const r = await matureToolchain("rustc");
   expect(r.version).toBe("1.99.1");
   expect(r.days).toBe(9);
+  expect(r.fresh).toEqual({ version: "1.100.0", days: 2, wait: 5 });   // announced, with the days left
+});
+
+test("nothing newer than the recommended release: no fresh one", async () => {
+  mock(u => u.includes("registry.npmjs.org") ? {
+    versions: { "1.4.4": {}, "1.4.5": {} }, time: { "1.4.4": daysAgo(40), "1.4.5": daysAgo(12) },
+  } : null);
+  const r = await matureToolchain("Bun");
+  expect([r.version, r.fresh]).toEqual(["1.4.5", undefined]);
 });
 
 test("a tool with no dated history (Node, Go) → nulls, never a guess", async () => {

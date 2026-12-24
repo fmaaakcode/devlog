@@ -74,6 +74,12 @@ describe("routes-scan (extracted group) still mounts + behaves", () => {
   // /api/lib-advice — network-free verdicts only (an unregistered cwd has no
   // ecosystem, and an invalid name is refused before any lookup); the pick
   // logic itself is covered offline in lib-advisor.test.ts.
+  test("GET /api/upgrade-notes: no name → 400; a library the project lacks → not-installed", async () => {
+    expect((await fetch(`${BASE}/api/upgrade-notes`)).status).toBe(400);
+    const r = await fetch(`${BASE}/api/upgrade-notes?name=hono`);
+    expect(await asJson(r)).toMatchObject({ name: "hono", verdict: "not-installed" });
+  });
+
   test("GET /api/lib-advice without names → 400", async () => {
     const r = await fetch(`${BASE}/api/lib-advice`);
     expect(r.status).toBe(400);

@@ -331,13 +331,45 @@ export function shellWriteTargets(cmd: string): ShellWrites {
 
   // Inline-script write APIs — scanned on the ORIGINAL text (they sit inside
   // the very quotes the stripper blanks).
-  const named = inlineApiTargets(src);
+  const script = withoutSearches(src, stripped);
+  const named = inlineApiTargets(script);
   for (const t of named.targets) add(t);
   if (named.sawApi && !named.targets.length) {
-    const cands = candidatePathLiterals(src);
+    const cands = candidatePathLiterals(script);
     if (cands.length) for (const c of cands) targets.add(c); else opaque = true;
   }
   return { targets: [...targets], opaque };
+}
+
+// Commands whose arguments are text to LOOK FOR. `grep "writeFile" src` names a
+// write API without calling one, and used to turn every quoted file name in the
+// same command into a write target (#1448).
+const SEARCHERS = new Set(["grep", "egrep", "fgrep", "rg", "ag", "ack", "findstr", "select-string", "sls"]);
+
+/** `src` with the searching commands blanked, same length. */
+function withoutSearches(src: string, stripped: string): string {
+  let out = src;
+  for (const seg of segments(src, stripped)) {
+    const w = seg.find(t => !/^[A-Za-z_]\w*=/.test(t.stripped) && !WRAPPERS.has(verbOf(t)));
+    if (!w || !SEARCHERS.has(verbOf(w))) continue;
+    const last = seg[seg.length - 1];
+    const end = last.start + last.raw.length;
+    out = out.slice(0, w.start) + " ".repeat(end - w.start) + out.slice(end);
+  }
+  return out;
+}
+
+/** The folder a command moves into before anything else (`cd X && …`), so its
+ *  relative targets resolve there. "" when there is none, when it cannot be read
+ *  literally, or when a later `cd` makes one base wrong for part of the command. */
+export function leadingCd(cmd: string): string {
+  const segs = shellSegments(cmd);
+  const isCd = (s: ShellTok[]) => /^(?:cd|pushd|set-location|sl)$/.test(verbOf(s[0]));
+  if (!segs.length || !isCd(segs[0]) || segs.slice(1).some(isCd)) return "";
+  const args = segs[0].slice(1).filter(t => !isOpt(t));
+  const v = args.length === 1 ? unquote(args[0].raw) : "";
+  if (!v || dynamic(v) || v.startsWith("~")) return "";
+  return v.replace(/^\/([a-zA-Z])(?=\/|$)/, (_m, d: string) => `${d.toUpperCase()}:`);
 }
 
 function psWriter(verb: string, args: Tok[], add: (raw: string) => void): void {

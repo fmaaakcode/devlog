@@ -424,6 +424,12 @@
                 if (!r.ci.length) h += `<div class="stats-row"><span class="stats-key" style="color:var(--text2)">${tr(r.hasWorkflows ? "rtPop.ciNoPin" : "rtPop.noCi")}</span></div>`;
                 for (const c of r.ci) h += row(`${c.tool} · ${c.file}`, c.version, c.tool === r.rt?.name && off(c.version));
                 if (r.mismatch) h += `<div style="margin-top:8px;font-size:0.85em;color:var(--gold)">${tr("rtPop.mismatch")}</div>`;
+                // Newer than what we recommend and not on this machine yet: say so.
+                const fresh = latest?.fresh;
+                if (fresh && (!r.machine || verBehind(r.machine, fresh.version))) {
+                    const day = new Intl.RelativeTimeFormat(uiDir() === 'rtl' ? 'ar-u-nu-latn' : 'en', { numeric: 'auto' });
+                    h += `<div style="margin-top:8px;font-size:0.85em;color:var(--text2)" title="${tr("rtPop.freshWhy")}">${tr("rtPop.fresh", { v: esc(fresh.version), ago: day.format(-fresh.days, 'day'), when: fresh.wait > 2 ? tr("rtPop.inDays", { d: fresh.wait }) : day.format(fresh.wait, 'day') })}</div>`;
+                }
                 if (behind.length) h += `<div style="margin-top:8px;font-size:0.85em;color:var(--gold)">${tr("rtPop.behind", { v: latest.version })}</div>`;
                 document.getElementById('hdr-runtime-popup').innerHTML = h;
             };

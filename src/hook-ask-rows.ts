@@ -16,6 +16,7 @@
 // that a fetch-and-format row would only pretend to cover.
 
 import { PROJECT_ASK_ROWS } from "./hook-ask-project";
+import { UPGRADE_ASK_ROWS } from "./hook-ask-upgrade";
 import { noteAskFailure } from "./hook-asks";
 import type { AskCtx, AskData, AskHit, AskRow } from "./hook-asks";
 import { formatLibAdviceLines, type LibAdviceItem } from "./lib-advice-lines";
@@ -201,6 +202,8 @@ export const ASK_ROWS: AskRow[] = [
       await ctx.blockContinue(`\n[devlog lib-advice]\n${out}${capture}\n`);
     },
   },
+
+  ...UPGRADE_ASK_ROWS,
 
   // ── -(ask:search) <query> — recall from the stored log ────────────────────
   // BM25 over the project's stored tags, so "why did we choose X?" is answered

@@ -59,7 +59,7 @@ export const SINGLE_LINE_TAGS = new Set([
 // stored with a trailing "\n\n-(ask:features)").
 export const COMMAND_TAGS = [
   "ask:open", "ask:closed", "ask:features", "ask:retro", "ask:backfill", "ask:map", "ask:why", "ask:recent", "ask:record",
-  "ask:study", "ask:rules", "ask:lib", "ask:deps", "ask:about", "ask:search", "ask:inbox", "rules:list", "rule:add", "rule:new", "rule:rm",
+  "ask:study", "ask:rules", "ask:lib", "ask:upgrade", "ask:deps", "ask:about", "ask:search", "ask:inbox", "rules:list", "rule:add", "rule:new", "rule:rm",
   "rule:ack", "rule:acks", "audit",
 ] as const;
 

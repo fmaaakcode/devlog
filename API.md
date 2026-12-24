@@ -96,6 +96,7 @@
 
 ## Scan / vuln (`routes-scan.ts`)
 - `/api/vuln/:project` — run a vuln scan (GET)
+- `/api/upgrade-notes` — behind `-(ask:upgrade)` (GET, `?cwd=..&name=lib[@version]`): the stable releases between the project's installed version and the newest, with their notes from GitHub releases / CHANGELOG.md (`upgrade-notes.ts`). Notes are kept in the per-machine store beside the data dir (`cache/releases/`); long ones are also written to `.devlog/upgrades/` in the project. npm only; unread releases come back as `unfetched`, never as empty
 - `/api/lib-advice` — version advisor behind `-(ask:lib)` (GET, `?cwd=..&names=a,b,c`): per name, the newest stable release ≥7 days old that OSV certifies clean (`lib-advisor.ts`); vulnerable matured candidates are stepped past (bounded), unknown names refused exactly (no near-miss guesses), `npm:`/`pypi:`/`crates:`/`go:`/`nuget:` prefix overrides the cwd project's ecosystem (Go: full module path required, short names refused). Read-only — no tags, no profile writes
 - `/api/install-override` — conscious override of a KNOWN-vulnerable pinned install (#630) (POST, `{cwd, pins:[{eco,name,version,text}]}`): the install gate's ack pass-through posts here so the accepted risk lands as an open numbered `security` tag immediately (scanner-format text → the sweep dedupes/supersedes/auto-closes it like its own). Unknown cwd → `ok:false` (fail-open)
 - `/api/check-stale/:project` — manifest-mtime staleness check (POST)
@@ -128,7 +129,7 @@
 
 ## Misc / utility (`routes-misc.ts`)
 - `/api/config` — dashboard feature flags + this machine's Bun version (GET)
-- `/api/toolchain-latest/:tool` — newest mature (≥7 days) release of a runtime tool, `Bun` or `rustc` (GET)
+- `/api/toolchain-latest/:tool` — newest mature (≥7 days) release of a runtime tool, `Bun` or `rustc`, plus `fresh` when a newer one is still inside its first week (GET)
 - `/api/updates` — upstream tool-update info (GET/POST)
 - `/api/event/:id` — delete an event (DELETE)
 - `/api/data/clear` — wipe all data (DELETE, X-Confirm)

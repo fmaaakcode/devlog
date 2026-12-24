@@ -6,7 +6,7 @@
 //   #1038 / #1055 a heredoc rewrite of a load-bearing file produced no target
 //   F-2.74 formatters in write mode were not writes
 import { describe, expect, test } from "bun:test";
-import { shellWriteTargets, stripShellLiterals } from "../src/shell-write";
+import { shellWriteTargets, stripShellLiterals, leadingCd } from "../src/shell-write";
 
 const targets = (cmd: string) => shellWriteTargets(cmd).targets.sort();
 
@@ -145,5 +145,26 @@ describe("shellWriteTargets — reads stay reads", () => {
   test("empty / whitespace command", () => {
     expect(shellWriteTargets("")).toEqual({ targets: [], opaque: false });
     expect(shellWriteTargets("   ")).toEqual({ targets: [], opaque: false });
+  });
+});
+
+describe("a searched word is not a call (#1448)", () => {
+  test("grep for a write API leaves the other quoted names alone", () => {
+    const cmd = "grep -nE 'x|writeFile|atomicWrite' src/a.ts | head; cat > probe.js <<'E'\nconst d = '/' + 'CHANGELOG.md';\nE";
+    expect(shellWriteTargets(cmd)).toEqual({ targets: ["probe.js"], opaque: false });
+    expect(shellWriteTargets("rg \"open(p,'w')\" 'notes.md'")).toEqual({ targets: [], opaque: false });
+  });
+  test("a real write in the same command is still seen", () => {
+    expect(shellWriteTargets("grep writeFile a.ts && bun -e 'Bun.write(\"b.ts\", s)'").targets).toEqual(["b.ts"]);
+    expect(shellWriteTargets("grep x a.ts > out.txt").targets).toEqual(["out.txt"]);
+  });
+});
+
+describe("leadingCd", () => {
+  test("a literal first cd is the base; anything unsure is not", () => {
+    expect(leadingCd('cd "C:/u/.claude/m"; echo hi >> MEMORY.md')).toBe("C:/u/.claude/m");
+    expect(leadingCd("cd /d/app && echo x > a.md")).toBe("D:/app");
+    expect(leadingCd("cd sub\necho x > a.md")).toBe("sub");
+    for (const c of ["echo x > a.md", "cd $D && x", "cd a && x && cd b && y", "cd ~/x && y", "cd", "echo 'cd a'"]) expect(leadingCd(c)).toBe("");
   });
 });

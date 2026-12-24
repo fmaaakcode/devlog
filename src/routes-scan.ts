@@ -6,7 +6,7 @@
 // server.ts's routeDefs.
 
 import { existsSync } from "node:fs";
-import { loadData, withData, normalizeTagContent, assignNum, openSecurity } from "./data";
+import { DATA_DIR, loadData, withData, normalizeTagContent, assignNum, openSecurity } from "./data";
 import { runVulnScan } from "./vuln-scan";
 import { scanFreshProfile, applyPreservedScan } from "./scanner";
 import { generateStackMd, exportStatusMd } from "./export";
@@ -16,6 +16,9 @@ import { resolveProjectFor } from "./project-resolve";
 import { ecoMap } from "./eco-map";
 import { adviseLibraries, parseLibNames, installCmd, defaultEcoFor } from "./lib-advisor";
 import { REGISTRY_CHECK_DISABLED, VULN_CHECK_DISABLED } from "./check-flags";
+import { enumerateDepTree } from "./lockfile-tree";
+import { resolveCacheDir } from "./release-notes-cache";
+import { parseUpgradeArg, prepareUpgrade } from "./upgrade-notes";
 import type { ProjectProfile } from "./types";
 
 type ApiReq = Bun.BunRequest;
@@ -73,6 +76,30 @@ export function makeScanRoutes({ checkAndRescanIfStale }: ScanRouteDeps): Record
             it.suggest ? { ...it, installCmd: installCmd(it.eco, it.name, it.suggest) } : it);
           return Response.json({ project, items, ...(REGISTRY_CHECK_DISABLED ? { disabled: "registry" } : {}) });
         } catch { return Response.json({ error: "Failed" }, { status: 500 }); }
+      },
+    },
+
+    // Release notes between the installed version and the newest (`-(ask:upgrade)`).
+    // Keeps the notes in the shared cache; long ones are also written to
+    // .devlog/upgrades/ inside the asking project. Logic: upgrade-notes.ts.
+    "/api/upgrade-notes": {
+      async GET(req: ApiReq) {
+        try {
+          const url = new URL(req.url);
+          const arg = parseUpgradeArg(url.searchParams.get("name") || "");
+          if (!arg.name) return Response.json({ error: "name required" }, { status: 400 });
+          const data = await loadData();
+          const { name: project } = resolveProjectFor(data, url.searchParams.get("cwd") || "");
+          const proj = data.projects[project];
+          const libraries = (proj?.libraries || [])
+            .map(l => ({ name: l.name, version: l.version, eco: l.eco || ecoMap[proj.language] || "" }))
+            .filter(l => !arg.eco || l.eco === arg.eco);
+          const answer = await prepareUpgrade({
+            projectPath: proj?.path || "", libraries, name: arg.name, target: arg.target,
+            tree: proj?.path ? await enumerateDepTree(proj.path) : [], cacheRoot: resolveCacheDir(DATA_DIR),
+          }, { registryDisabled: REGISTRY_CHECK_DISABLED, osvDisabled: VULN_CHECK_DISABLED });
+          return Response.json({ project, ...answer });
+        } catch (e) { softFail("upgrade-notes", e); return Response.json({ error: "Failed" }, { status: 500 }); }
       },
     },
 

@@ -50,6 +50,11 @@ Write the tag content in the user's language.
   (`go:github.com/jackc/pgx/v5` — short names are refused, never guessed). Ephemeral, never a stored tag. Enforced by
   the PreToolUse install gate: blind `bun add X` is blocked with the advised pin;
   a deliberate pin passes on re-issue (one advisory block).
+- `-(ask:upgrade) <name>[@version]` before UPDATING an existing library, even on a bare
+  "update X": the release notes of every version between the installed one and the
+  newest (npm for now, one library per line). Summarize for the user in four points —
+  🔴 security touching this code · 🟠 what breaks here · 🟢 up to 3 useful features ·
+  ⚪ the rest as a count; unread notes are "unknown", never "safe". Ephemeral.
 - `-(lib) <name> — <غرض من سطر واحد>` after installing: records WHY the library is in
   THIS project (feeds the deps explainer page + `ask:deps`). Re-emit the same name to
   update; latest wins. `-(ask:deps)` pulls the inventory (purpose + official
