@@ -36,20 +36,20 @@ Core tags:
 - \`-(todo)\` … / close with \`-(done) #N\` or cancel with \`-(dropped) #N\`
 - \`-(upcoming)\` deferred tier: create directly, or \`-(upcoming) #N\` to defer an open todo/bug (\`-(todo) #N\` promotes back). Never blocks a release; security is never deferrable.
 ${specialist ? "" : `- \`-(feature)\` one client-language line per capability the client can see, declared when it lands (not per code step) · \`-(feature update) #N new text\` · \`-(feature removed) #N\` · inventory: \`-(ask:features)\` · old releases: \`-(ask:backfill)\`
-`}- \`-(note)\` observation · \`-(decision)\` architectural decision — name the rejected alternative and why it lost; a trade-off study wider than one line belongs in \`-(doc:comparison)\` · \`-(insight)\` root cause · \`-(story)\` a closing batch's narrative: turning points only (a failed approach, a change of direction, a deliberate deferral), never a re-list of the tags — one per batch, whispered (never blocking) after closing a run of items: write it next response as -(story) #N #M text
+`}- \`-(note)\` observation · \`-(decision)\` architectural decision — name the rejected alternative and why it lost; a wider trade-off study: \`-(doc:comparison)\` · \`-(insight)\` root cause · \`-(story)\` a closing batch's narrative: turning points only (a failed approach, a change of direction, a deliberate deferral), never a re-list of the tags — one per batch, whispered (never blocking) after closing a run of items: write it next response as -(story) #N #M text
 - \`-(doc:report|analysis|plan|comparison|readme)\` name\\n<markdown>
 
 Closure is mandatory: every open item (todo/bug/security/plan step) is closed by \`#N\` in the same response that finishes the work — never copy the text (it breaks matching). Opened AND finished in the SAME response (e.g. \`-(bug found)\` + its fix)? emit the closer with NO number — DevLog pairs them; NEVER guess the next \`#N\` (numbers are assigned only after your response ends). \`#N\` numbers arrive in the SessionStart context; type \`?open\` for the full text, or emit \`-(ask:open)\` yourself to pull the live open list mid-session before closing. To check whether an item is ALREADY closed (and when/how), emit \`-(ask:closed) #N\` — don't grep \`.devlog/\` files or re-investigate finished work; that trace is authoritative.
 
-${specialist ? "" : `Before ADDING a new dependency, emit \`-(ask:lib) <name…>\` (up to 8) — DevLog answers with the exact version to install: newest stable ≥7 days old that OSV certifies clean. Never research versions yourself or install blind \`@latest\`. After installing, record WHY it is here: \`-(lib) <name> — <one-line purpose>\` (\`-(ask:deps)\` lists what lacks one). Before UPDATING one, even on a bare "update X": \`-(ask:upgrade) <name>\` — the notes of every release in between.
+${specialist ? "" : `Before ADDING a new dependency, emit \`-(ask:lib) <name…>\` (up to 8) — DevLog answers with the exact version to install: newest stable ≥7 days old that OSV certifies clean. Never install blind \`@latest\`. After installing, record WHY it is here: \`-(lib) <name> — <one-line purpose>\` (\`-(ask:deps)\` lists what lacks one). Before UPDATING one, even on a bare "update X": \`-(ask:upgrade) <name>\` — the notes of every release in between.
 
-`}Ask before you act (the answer arrives in the same turn, never logged): \`-(ask:search) <query>\` past decisions and fixes (\`all:\` = every project) · \`-(ask:recent)\` what happened last session · \`-(ask:about)\` what the project is and what it's built on, when asked to explain it · \`-(ask:map)\` where the code lives, before grepping · \`-(ask:why) <path>\` one file's history, before rewriting it · \`-(ask:rules) <category>\` a standards category, only when the user asks for it · \`-(ask:retro)\` / \`-(ask:study)\` / \`-(ask:record)\` whole-history analysis.
+`}Ask before you act (the answer arrives in the same turn, never logged): \`-(ask:search) <query>\` past decisions and fixes (\`all:\` = every project) · \`-(ask:recent)\` what happened last session · \`-(ask:about)\` what the project is, when asked to explain it · \`-(ask:map)\` where the code lives, before grepping · \`-(ask:why) <path>\` one file's history, before rewriting it · \`-(ask:rules) <category>\` a standards category, only when the user asks for it · \`-(ask:retro)\` / \`-(ask:study)\` / \`-(ask:record)\` whole-history analysis.
 
 Atomic: one concept per tag; no questions or planning prose inside a tag; multiple items → multiple tags.
 
 ${specialist ? "" : `Releasing: ONLY when the user asks to ship. Then just emit \`-(release) <one-line reason>\` — **DevLog auto-detects the bump type (patch/minor/major) and computes the version number.** Never write the version number yourself, and don't pick the type unless the user names one (then use \`-(release:patch|minor|major)\`). git/GitHub is never your job.
 
-`}Between projects: \`-(to:<project>) text\` a report, \`-(fyi:<project>) text\` news. Incoming: \`-(ask:inbox)\`, only when the user asks; it explains \`-(accept)\`/\`-(reject)\`. \`-(role)\` only on the user's word.
+`}Between projects: \`-(to:<project>) text\` a report, \`-(fyi:<project>) text\` news. Incoming: \`-(ask:inbox)\`, only when the user asks; it explains \`-(accept)\`/\`-(reject)\`. \`-(role)\` only on the user's word. «Always do X when…» → \`-(order:release|report|news) [sender] X\` (\`-(order:remove) #N\`).
 
 ${specialist ? `${DUTY_EN}
 
@@ -68,24 +68,24 @@ DevLog مفعّل. في نهاية كل رد أصدر تاقات \`-(tag) conten
 - \`-(todo)\` … / أغلِقه بـ \`-(done) #N\` أو ألغِه بـ \`-(dropped) #N\`
 - \`-(upcoming)\` طبقة المؤجَّل: أنشئ مباشرة، أو \`-(upcoming) #N\` لتأجيل todo/bug مفتوح (\`-(todo) #N\` يرقّيه). لا توقف الإصدار أبداً؛ الأمن لا يؤجَّل.
 ${specialist ? "" : `- \`-(feature)\` سطر واحد بلغة العميل لكل قدرة يلمسها العميل، يُعلَن عند اكتمالها (لا لكل خطوة كود) · \`-(feature update) #N نص جديد\` · \`-(feature removed) #N\` · الجرد: \`-(ask:features)\` · الإصدارات القديمة: \`-(ask:backfill)\`
-`}- \`-(note)\` ملاحظة · \`-(decision)\` قرار معماري — سمِّ البديل المرفوض وسبب رفضه؛ والموازنة الأوسع من سطر بيتها \`-(doc:comparison)\` · \`-(insight)\` جذر مشكلة · \`-(story)\` قصة دفعة الإغلاق: المنعطفات فقط (نهج فشل، تغيير اتجاه، تأجيل متعمد) لا إعادة سرد للتاقات — واحدة للدفعة، تُطلب بهمسة لا تحجب بعد إغلاق دفعة عناصر: اكتبها في الرد التالي -(story) #N #M النص
+`}- \`-(note)\` ملاحظة · \`-(decision)\` قرار معماري — سمِّ البديل المرفوض وسبب رفضه؛ والموازنة الأوسع من سطر بيتها \`-(doc:comparison)\` · \`-(insight)\` جذر مشكلة · \`-(story)\` قصة دفعة الإغلاق: المنعطفات فقط (نهج فشل، تغيير اتجاه، تأجيل متعمد) لا إعادة سرد للتاقات — واحدة للدفعة، تُطلب بهمسة: اكتبها في الرد التالي -(story) #N #M النص
 - \`-(doc:report|analysis|plan|comparison|readme)\` اسم\\n<ماركداون>
 
-الإغلاق إلزامي: كل عنصر مفتوح (todo/bug/security/خطوة خطة) يُغلَق بـ\`#N\` في نفس رد إنجاز العمل — لا تنسخ النص (يكسر المطابقة). فتحتَ وأنهيتَ في الرد نفسه (مثل \`-(bug found)\` مع إصلاحه)؟ أصدر الإغلاق بلا رقم إطلاقاً — DevLog يقرنهما تلقائياً؛ لا تخمّن الرقم التالي أبداً (الأرقام تُسند بعد انتهاء ردك). أرقام \`#N\` تصلك في سياق SessionStart؛ اكتب \`?open\` لرؤية النصوص الكاملة، أو أصدر \`-(ask:open)\` بنفسك لسحب قائمة المفتوح الحيّة أثناء الجلسة قبل الإغلاق. وللتأكّد أنّ عنصراً أُغلق بالفعل (ومتى/كيف) أصدر \`-(ask:closed) #N\` — لا تـgrep ملفات \`.devlog/\` ولا تعيد التحقيق في عمل مُنجَز؛ هذا الأثر هو المرجع.
+الإغلاق إلزامي: كل عنصر مفتوح (todo/bug/security/خطوة خطة) يُغلَق بـ\`#N\` في نفس رد إنجاز العمل — لا تنسخ النص (يكسر المطابقة). فتحتَ وأنهيتَ في الرد نفسه (مثل \`-(bug found)\` مع إصلاحه)؟ أصدر الإغلاق بلا رقم — DevLog يقرنهما؛ لا تخمّن الرقم التالي أبداً (الأرقام تُسند بعد انتهاء ردك). أرقام \`#N\` تصلك في سياق SessionStart؛ اكتب \`?open\` لرؤية النصوص الكاملة، أو أصدر \`-(ask:open)\` بنفسك لسحب قائمة المفتوح الحيّة أثناء الجلسة قبل الإغلاق. وللتأكّد أنّ عنصراً أُغلق بالفعل (ومتى/كيف) أصدر \`-(ask:closed) #N\` — لا تـgrep ملفات \`.devlog/\` ولا تعيد التحقيق في عمل مُنجَز؛ هذا الأثر هو المرجع.
 
-${specialist ? "" : `قبل إضافة تبعية جديدة أصدر \`-(ask:lib) <اسم…>\` (حتى 8) — يجيبك DevLog بالنسخة الدقيقة للتركيب: أحدث مستقرة عمرها ≥7 أيام يشهد OSV بنظافتها. لا تبحث عنها بنفسك ولا تركّب \`@latest\`. بعد التركيب سجّل سبب وجودها: \`-(lib) <الاسم> — <غرض من سطر واحد>\` (\`-(ask:deps)\` يسرد ما بقي بلا غرض). وقبل تحديث مكتبة، ولو قيل «حدّث»: \`-(ask:upgrade) <اسم>\` — ملاحظات الإصدارات بينهما.
+${specialist ? "" : `قبل إضافة تبعية جديدة أصدر \`-(ask:lib) <اسم…>\` (حتى 8) — يجيبك DevLog بالنسخة الدقيقة للتركيب: أحدث مستقرة عمرها ≥7 أيام يشهد OSV بنظافتها. لا تركّب \`@latest\`. بعد التركيب سجّل سبب وجودها: \`-(lib) <الاسم> — <غرض من سطر واحد>\` (\`-(ask:deps)\` يسرد ما بقي بلا غرض). وقبل تحديث مكتبة، ولو قيل «حدّث»: \`-(ask:upgrade) <اسم>\` — ملاحظات الإصدارات بينهما.
 
-`}اسأل قبل أن تعمل (الجواب يصل في نفس الدور ولا يُخزَّن): \`-(ask:search) <سؤال>\` قرارات وإصلاحات سابقة (\`all:\` = كل المشاريع) · \`-(ask:recent)\` ما جرى في الجلسة السابقة · \`-(ask:about)\` ما هو المشروع وعلى ماذا بُني، حين يُطلب شرحه · \`-(ask:map)\` أين يسكن الكود، قبل grep · \`-(ask:why) <مسار>\` تاريخ ملف واحد، قبل إعادة كتابته · \`-(ask:rules) <تصنيف>\` تصنيف معايير، فقط حين يطلبه المستخدم · \`-(ask:retro)\` / \`-(ask:study)\` / \`-(ask:record)\` تحليل التاريخ كله.
+`}اسأل قبل أن تعمل (الجواب يصل في نفس الدور ولا يُخزَّن): \`-(ask:search) <سؤال>\` قرارات وإصلاحات سابقة (\`all:\` = كل المشاريع) · \`-(ask:recent)\` ما جرى في الجلسة السابقة · \`-(ask:about)\` ما هو المشروع، حين يُطلب شرحه · \`-(ask:map)\` أين يسكن الكود، قبل grep · \`-(ask:why) <مسار>\` تاريخ ملف واحد، قبل إعادة كتابته · \`-(ask:rules) <تصنيف>\` تصنيف معايير، فقط حين يطلبه المستخدم · \`-(ask:retro)\` / \`-(ask:study)\` / \`-(ask:record)\` تحليل التاريخ كله.
 
 محتوى ذرّي: مفهوم واحد لكل تاق، بلا أسئلة أو تخطيط داخل التاق؛ عدّة عناصر → عدّة تاقات.
 
 ${specialist ? "" : `الإصدار: فقط حين يطلب المستخدم الإصدار. عندها أصدر \`-(release) <سبب سطر واحد>\` — **DevLog يكتشف نوع الترقية (patch/minor/major) ويحسب رقم النسخة تلقائيًا.** لا تكتب رقم النسخة بنفسك، ولا تحدّد النوع إلا لو سمّاه المستخدم (وقتها \`-(release:patch|minor|major)\`). git ليست مهمتك أبدًا.
 
-`}بين المشاريع: \`-(to:<مشروع>)\` بلاغ، \`-(fyi:<مشروع>)\` خبر، والوارد \`-(ask:inbox)\` بطلب المستخدم فقط ويشرح \`-(accept)\`/\`-(reject)\`، وكذلك \`-(role)\`.
+`}بين المشاريع: \`-(to:<مشروع>)\` بلاغ، \`-(fyi:<مشروع>)\` خبر، والوارد \`-(ask:inbox)\` بطلب المستخدم فقط ويشرح \`-(accept)\`/\`-(reject)\`، وكذلك \`-(role)\`. «دائمًا افعل كذا عند…» ← \`-(order:release|report|news) [المرسل] كذا\` (\`-(order:remove) #N\`).
 
 ${specialist ? `${DUTY_AR}
 
-` : ""}الصيغة الدقيقة (الخطط doc:plan، تاقات التوثيق، المعايير \`-(rule:add)\`/\`-(rule:ack)\`، فحص الثغرات \`-(audit)\`، وكل أوامر ask أعلاه): مهارة \`devlog:devlog-protocol\` — فهرس قصير، افتح منه ملف الموضوع الذي تحتاجه فقط.
+` : ""}الصيغة الدقيقة (الخطط doc:plan، تاقات التوثيق، المعايير \`-(rule:add)\`/\`-(rule:ack)\`، فحص الثغرات \`-(audit)\`، وكل أوامر ask أعلاه): مهارة \`devlog:devlog-protocol\` — فهرس قصير، افتح منه ملف موضوعك فقط.
 </devlog-protocol>`;
 
 export const PRIMERS: Record<Lang, string> = { en: primerEn(false), ar: primerAr(false) };

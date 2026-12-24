@@ -28,6 +28,14 @@ const running = new Map<string, number>();
 const releaser = new Map<string, string>();
 const chained = new Map<string, string>();   // project → version whose steps report for it
 
+const told = new Map<string, string[]>();   // project → who DevLog tells of its release by itself
+/** Who is told of this project's release by a standing order (standing-orders.ts). */
+export const noteTold = (project: string, names: string[]): void => { told.set(project, names); };
+const toldLine = (project: string): string => {
+  const names = told.get(project);
+  return names?.length ? `${L(`DevLog told ${names.join(", ")} by itself, as the user ordered: send nothing, and mention it.`, `أبلغ DevLog بنفسه: ${names.join("، ")}، كما أمر المستخدم. لا ترسل لهم، واذكر ذلك له.`)}\n` : "";
+};
+
 const bare = (v: string): string => v.replace(/^v+/i, "");
 const mine = (project: string, sessionId: string): boolean => (releaser.get(project) || sessionId) === sessionId;
 
@@ -67,7 +75,7 @@ export function followCheck(
     if (rec.status === "released") {
       if (chained.get(project) === bare(rec.version || "")) return;
       push(project, `${L(`[DevLog] ✓ Not an error: release v${bare(rec.version || "")}, which the user asked for, is recorded.`,
-        `[DevLog] ✓ ليس خطأ: الإصدار v${bare(rec.version || "")} الذي طلبه المستخدم سُجّل.`)}\n${STOP_OK()}`, record);
+        `[DevLog] ✓ ليس خطأ: الإصدار v${bare(rec.version || "")} الذي طلبه المستخدم سُجّل.`)}\n${toldLine(project)}${STOP_OK()}`, record);
     } else if (rec.status !== "checking") {
       push(project, `${L("[DevLog] 🛑 The release the user asked for did NOT happen; nothing was recorded.",
         "[DevLog] 🛑 الإصدار الذي طلبه المستخدم لم يتم، ولم يُسجَّل شيء.")}\n${quote(rec.detail || rec.status)}\n${STOP_FAIL()}`, record);
@@ -83,7 +91,7 @@ export function followChain(project: string, version: string, work: Promise<Post
     const failed = rec.steps.find(s => !s.ok);
     if (!failed) {
       push(project, `${L(`[DevLog] ✓ Not an error: release v${v} is recorded and its steps are done (${rec.steps.map(s => s.name).join(", ")}).`,
-        `[DevLog] ✓ ليس خطأ: الإصدار v${v} سُجّل واكتملت خطواته (${rec.steps.map(s => s.name).join("، ")}).`)}\n${STOP_OK()}`);
+        `[DevLog] ✓ ليس خطأ: الإصدار v${v} سُجّل واكتملت خطواته (${rec.steps.map(s => s.name).join("، ")}).`)}\n${toldLine(project)}${STOP_OK()}`);
     } else {
       push(project, `${L(`[DevLog] 🛑 Release v${v} is recorded, but the '${failed.name}' step after it failed.`,
         `[DevLog] 🛑 الإصدار v${v} سُجّل، لكن خطوة «${failed.name}» بعده فشلت.`)}\n${quote(failed.tail)}\n${STOP_FAIL()}`);

@@ -30,7 +30,7 @@ import { FRESHNESS_FILES, watchedDirs, isFreshnessHit, firstChangedSince } from 
 import { parseHookEvent, attributionCwd } from "./hooks";
 import { exportStatusMd, generateStackMd } from "./export";
 import { rebuildChangelogsMigration } from "./changelog-rebuild";
-import { buildContext, getEffectiveConfig, isDynamicTypeEnabled, openSessionNotices, newSecurityAlerts, shownRejectionIds, startNotices, trimInjectionsLog } from "./inject";
+import { buildContext, getEffectiveConfig, isDynamicTypeEnabled, markCarried, openSessionNotices, newSecurityAlerts, shownRejectionIds, startNotices, trimInjectionsLog } from "./inject";
 import { primerFor } from "./primer";
 import { migrateLegacyData } from "./migrate";
 import { applyDescendants, gatherProcessState } from "./sessions";
@@ -283,7 +283,7 @@ async function doInject(body: Record<string, unknown>) {
             const shown = new Set(shownRejectionIds(data, name));
             if (shown.size) data.rejections = data.rejections.filter(r => !shown.has(r.id));
           }
-          broadcast("inject", { project: name, type, chars: content.length });
+          markCarried(data, name, content); broadcast("inject", { project: name, type, chars: content.length });
           additionalContext = content;
         }
       }

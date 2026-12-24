@@ -235,7 +235,7 @@ export function makeTagsRoutes(): Record<string, unknown> {
             }
             const ctx: EntryBatchCtx = {
               data, project, effectiveCwd,
-              sessionId: body.session_id,
+              sessionId: body.session_id, userPrompt: body.user_prompt,
               rawEntries: body.entries || [],
               touchedFiles: sessionTouchedFiles(data, body.session_id, project),
               batchCommands: sessionCommandCount(data, body.session_id, project),
@@ -345,7 +345,7 @@ export function makeTagsRoutes(): Record<string, unknown> {
               repairedClosures: ctx.repairedClosures,
               classHints: ctx.classHints,
               libHints: ctx.libHints,
-              rejections, inboxEvents: ctx.inboxEvents ?? [],
+              rejections, inboxEvents: ctx.inboxEvents ?? [], orderNotices: ctx.orderNotices ?? [],
               ...(ctx.roleSet ? { roleNotice: roleNotice(ctx.roleSet === "project" ? undefined : ctx.roleSet) } : {}),
             });
           });

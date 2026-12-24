@@ -15,7 +15,8 @@ import {
   CLOSER_KINDS, CLOSER_FOR, OPENER_TO_CLOSER, NUMBERED_OPENABLE, singleHashNum, leadingNums, isStepClosed, inflightClosures,
   latestCloserTs, withData,
 } from "./data";
-import { followChain } from "./release-wake";
+import { followChain, noteTold } from "./release-wake";
+import { announceRelease, releaseListeners } from "./standing-orders";
 import { discoverPostRelease, runPostRelease, describePostReleaseFailure, postReleaseDisabled } from "./post-release";import { applyTaskCompletion, applyTaskDrop, extractCheckboxes } from "./doc-store";
 import { writeReleaseHtml, parseVersion, parseVersionMarker, isRealVersion } from "./release-html";
 import { compareSemver, computeNextVersion, readManifestVersion, type VersionReject, type BumpType } from "./version-writer";
@@ -665,10 +666,8 @@ export async function applyRelease(tagEntry: TagEntry, data: DevLogData, project
       console.error("[/api/tags release version-bump] error:", (e as Error)?.message);
     }
   }
-  // Post-release chain (post-release.ts): mirror + build, started here under
-  // the same cwd guard as the bump and NOT awaited — a build can run for
-  // minutes. The outcome wakes the session (release-wake.ts); a failure is also
-  // pushed as a rejection (console-only was the silence #1213 fixed) and stays in doctor.
+  // Post-release chain (post-release.ts): mirror + build, same cwd guard, NOT awaited. Outcome → release-wake.ts; a failure is also a rejection (#1213).
+  noteTold(project, releaseListeners(data, project));
   let postRelease: string[] = [];
   if (projPath && effectiveCwd && pathsEqual(projPath, effectiveCwd) && !postReleaseDisabled()) {
     const steps = discoverPostRelease(projPath);
@@ -676,12 +675,13 @@ export async function applyRelease(tagEntry: TagEntry, data: DevLogData, project
     if (steps.length) {
       followChain(project, version, runPostRelease(projPath, version, { steps, log: line => console.log(`[post-release ${project}] ${line}`) }))
         .then(async rec => {
-          if (rec.ok) return;
+          if (rec.ok) return void await withData(async d => { announceRelease(d, project, version, content); }, { touches: ["projects", "meta"] });
           const detail = describePostReleaseFailure(rec);          await withData(async d => { pushRejection(d, project, "post-release", `v${version}: ${detail}`); }, { touches: ["meta"] });
         })
         .catch(e => console.error(`[post-release ${project}] chain error:`, (e as Error)?.message));
     }
   }
+  if (!postRelease.length) announceRelease(data, project, version, content);
   return { version, bumped, rejected, htmlGenerated, postRelease };
 }
 

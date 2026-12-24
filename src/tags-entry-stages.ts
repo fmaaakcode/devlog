@@ -38,6 +38,7 @@ import { parseLibTag } from "./deps-explain";
 import { detectReopen, PROBLEM_TAGS, type ReopenHint } from "./reopen";
 import { applyUndo } from "./undo";
 import { handleInboxTag, isInboxTag, type InboxEvent } from "./inbox";
+import { affectedBy, announceStanding, handleOrderTag, isOrderTag } from "./standing-orders";
 import { parseRole, setRole } from "./project-role";
 import type { RollbackResult } from "./release-rollback";
 import { parseCloserTail, closerTail, type ParsedCloserTail } from "./failure-class";
@@ -122,6 +123,9 @@ export interface EntryCtx {
   inboxEvents?: InboxEvent[];
   /** `-(role)` applied by this batch: confirmed with what it now asks of the session. */
   roleSet?: ProjectRole | "project";
+  /** Standing orders saved or removed by this batch, and the words that opened the turn. */
+  orderNotices?: string[];
+  userPrompt?: string;
 
   // ── Per-entry cursor, re-initialized by runEntryBatch before each entry ──
   entry: TagInput;
@@ -237,6 +241,21 @@ export const ENTRY_STAGES: EntryStage[] = [
       for (const t of r.opened) {
         ctx.storedEntries.push({ tag: t.tag, content: t.content, id: t.id });
         ctx.batchOpeners.push({ num: t.num as number, tag: t.tag, content: t.content });
+      }
+      return "stop";
+    },
+  },
+  {
+    key: "order",
+    applies: ({ tag }) => isOrderTag(tag),
+    run(ctx) {
+      const r = handleOrderTag(ctx.data, ctx.project, ctx.tag, ctx.content, ctx.userPrompt);
+      if (!r.ok) pushRejection(ctx.data, ctx.project, "order", r.text);
+      else {
+        ctx.orderNotices = [...(ctx.orderNotices || []), r.text];
+        // The writing session has its answer; a removal may have been a release order.
+        const on = ctx.tag === "order:report" || ctx.tag === "order:news" ? "" : "release";
+        announceStanding(affectedBy(ctx.data, ctx.project, on).filter(p => p !== ctx.project));
       }
       return "stop";
     },

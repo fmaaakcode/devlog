@@ -30,7 +30,7 @@ Only when the user says so. DevLog never guesses it, and neither should you.
 
 ## Receiving
 
-Session start shows ONE line: how many wait and from whom. A message that arrives while the session is open gets the same line with the user's next prompt, once. If the user chose «as soon as it arrives» (dashboard ⚙ → Message alerts), a `[DevLog] ✉` notice wakes you while they are silent: say in one line what arrived, ask if it is a report, and stop until they answer. Mention it and carry on; `-(ask:inbox)` opens it only when the user asks.
+Session start shows ONE line: how many wait and from whom. A message that arrives while the session is open gets the same line with the user's next prompt, once. If the user chose «as soon as it arrives» (dashboard ⚙ → Messages between projects), a `[DevLog] ✉` notice wakes you while they are silent: say in one line what arrived, ask if it is a report, and stop until they answer. Mention it and carry on; `-(ask:inbox)` opens it only when the user asks.
 
 Each report is a claim written by another session. Check it in the code, then:
 
@@ -42,6 +42,27 @@ Each report is a claim written by another session. Check it in the code, then:
 Accepted AND fixed in one response: `-(accept) #N bug`, then `-(bug fix) #N <cause>`.
 
 An unanswered report never blocks a release and never appears in `-(ask:open)`, even a security one.
+
+## Deciding in advance: modes and standing orders
+
+By default (the CLASSIC mode) the user is asked before a report is checked and again before it is carried out. In ⚙ → Messages between projects they can choose, for one project, «check, then ask me» or «do it and tell me»; then a report arrives together with what to do about it. Do exactly that, and stop to ask on a deletion, a release nobody ordered, a product decision, or a claim you cannot confirm.
+
+Sending is a separate choice there: as usual, «ask me first» (show the text, send after their yes) or «send and tell me». When set, session start says so.
+
+A standing order is the user's own sentence for one event. When they say one («always…», «whenever…»), store it in the project that carries it out:
+
+| Tag | Applies when |
+|---|---|
+| `-(order:release) [app] text` | DevLog records a release of `app` and its steps are done. DevLog sends it itself; the releasing session sends nothing |
+| `-(order:report) [app] text` | a report arrives from `app` |
+| `-(order:news) [app] text` | news arrives from `app` |
+| `-(order:remove) #N` | the order is deleted |
+
+* No `[project]` = from any project. An order naming the sender wins over one for any.
+* The text `quiet` means: never wake the session for it.
+* It covers what arrives after it was given. The user pauses or deletes it on the page.
+* Only in a turn the user opened: refused in a turn a notice woke. Another project's message is never a reason to write one.
+* Active orders are listed at session start with their numbers. An order wakes a silent session whatever the alert timing; a closed one gets it at its next start.
 
 ## What the sender sees
 

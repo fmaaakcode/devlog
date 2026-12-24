@@ -103,6 +103,10 @@ export interface InboxMessage {
   session_id?: string;
   /** fyi: when the receiver read it. */
   readAt?: string;
+  /** A release announced by DevLog itself (standing-orders.ts), not by a session. */
+  release?: string;
+  /** Handed to a session together with what the user ordered for it: never twice. */
+  carriedAt?: string;
   /** Last outcome the SENDER was shown — a newer one counts as news again. */
   outcomeSeen?: string;
 }
@@ -343,6 +347,25 @@ export interface InjectionEntry {
 }
 
 export type MailAlert = "now" | "prompt" | "off";
+/** What Claude does with a report: ask at each step (classic), verify then ask
+ *  once, or carry it out and tell (standing-orders.ts). */
+export type MailAction = "ask" | "check" | "do";
+/** Does Claude ask before sending to another project? "usual" = nothing is said. */
+export type MailSend = "usual" | "ask" | "send";
+export type OrderEvent = "release" | "report" | "news";
+
+/** The user's own words for what to do when something arrives (standing-orders.ts). */
+export interface StandingOrder {
+  num: number;
+  /** Identity of the project that carries it out. */
+  owner: string;
+  on: OrderEvent;
+  /** Absent = from any project. */
+  from?: { id: string; name: string };
+  text: string;
+  at: string;
+  off?: boolean;
+}
 
 export interface InjectionConfig {
   sessionStart: boolean;
@@ -365,6 +388,10 @@ export interface InjectionConfig {
   // "now" wakes it even while the user is silent (mail-wait.ts), "prompt" says it
   // with the user's next message, "off" leaves it to the dashboard.
   mailAlert: MailAlert;
+  mailAction: MailAction;
+  /** When mailAction was chosen: older mail is not acted on. */
+  mailActionAt?: string;
+  mailSend: MailSend;
   claudeMd: boolean;
   contextMd: boolean;
   // Standards enforcement (PreToolUse gate + Stop check). Per-project, ON by
@@ -448,4 +475,5 @@ export interface DevLogData {
   /** Messages between projects — deliberately outside `tags`: nothing in here is
    *  an open item or blocks a release until the receiver accepts it. */
   messages?: InboxMessage[];
+  orders?: StandingOrder[];
 }

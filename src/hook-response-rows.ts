@@ -48,6 +48,8 @@ export interface TagsResponse {
   inboxEvents?: InboxEvent[];
   /** `-(role)` applied: the ready confirmation text (project-role.ts). */
   roleNotice?: string;
+  /** Standing orders saved or removed (standing-orders.ts), ready text. */
+  orderNotices?: string[];
   openSnapshot?: OpenItemRef[];
   featureHints?: Array<{ kind: string; tag?: string; num?: number; version?: string }>;
   libHints?: Array<{ kind: string; name: string }>;
@@ -365,6 +367,13 @@ export const RESPONSE_ROWS: ResponseRow[] = [
     applies: resp => !!resp.roleNotice,
     text: resp => `\n[devlog role]\n${sure(resp.roleNotice)}\n`,
     logLine: () => "role: confirmed",
+    deliver: "info",
+  },
+  {
+    key: "orderNotices",
+    applies: resp => nonEmpty(resp.orderNotices),
+    text: resp => `\n[devlog orders]\n${sure(resp.orderNotices).join("\n")}\n`,
+    logLine: resp => `orders: ${sure(resp.orderNotices).length} confirmed`,
     deliver: "info",
   },
   // Failure class not in the vocabulary (#998): the closure applied and the

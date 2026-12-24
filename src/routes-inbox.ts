@@ -8,13 +8,13 @@ import { broadcast } from "./broadcast";
 import { exportStatusMd } from "./export";
 import { attributionCwd } from "./hooks";
 import { isRealCwd } from "./path-utils";
-import { claimWatch, holdsWatch, recordWake, wakeText } from "./mail-wait";
+import { claimWatch, holdsWatch, isWatched, recordWake, wakeText } from "./mail-wait";
 import { releasePending, takeReleaseWake } from "./release-wake";
-import { getEffectiveConfig } from "./inject";
 import { acceptMessage, inboxView, mailLog, markInboxSeen, rejectMessage } from "./inbox";
 import { currentLang } from "./i18n";
 import { announceRole, parseRole, setRole } from "./project-role";
 import { resolveProjectFor } from "./project-resolve";
+import { makeOrderRoutes } from "./routes-orders";
 import { obj, str } from "./validators";
 
 type ApiReq = Bun.BunRequest;
@@ -26,6 +26,7 @@ const L = (en: string, ar: string): string => (currentLang() === "ar" ? ar : en)
 
 export function makeInboxRoutes(): Record<string, unknown> {
   return {
+    ...makeOrderRoutes(),
     // `seen=1` (the Stop hook, serving the session) marks news read and answers
     // known. The dashboard never sends it: a person glancing at the page must not
     // hide a message from the session that has yet to read it.
@@ -68,7 +69,7 @@ export function makeInboxRoutes(): Record<string, unknown> {
           if (!data.projects[project] || !holdsWatch(session, watch)) return over;
           const outcome = takeReleaseWake(project, session);
           if (outcome) return new Response(outcome);
-          if (getEffectiveConfig(data, project).mailAlert !== "now") {
+          if (!isWatched(data, project)) {
             // The reply that asked to ship is still being processed by the other
             // Stop hook when this one starts: give it a moment to register.
             if (Date.now() >= settled && !releasePending(project, session)) return over;

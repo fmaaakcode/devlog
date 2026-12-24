@@ -57,6 +57,9 @@ export const DEFAULT_INJECTION_CONFIG: InjectionConfig = {
   describeNudge: true, // nudge for missing desc/about; survives sessionStart off
   upcomingItems: true, // show the «قادمة» awareness line in the open summaries
   mailAlert: "prompt", // waking a silent session spends quota: the user opts in
+  mailAction: "ask", // the classic flow: Claude asks before checking and before doing
+  mailActionAt: "",
+  mailSend: "usual",
   claudeMd: false,
   contextMd: false,
   standardsEnforce: true, // standards enforcement ON by default; opt out per project
@@ -225,6 +228,7 @@ async function readFromDisk(): Promise<DevLogData> {
       migrations: meta.migrations || {},
       processedBatches: meta.processedBatches || [],
       messages: meta.messages || [],
+      orders: meta.orders || [],
     };
   }
   // Legacy fallback + migration. Same armored read as the split stores: a
@@ -249,6 +253,7 @@ async function readFromDisk(): Promise<DevLogData> {
       migrations: raw.migrations || {},
       processedBatches: raw.processedBatches || [],
       messages: raw.messages || [],
+      orders: raw.orders || [],
     };
     await migrateToSplit(data);
     return data;
@@ -260,7 +265,7 @@ async function readFromDisk(): Promise<DevLogData> {
     rejections: [],
     migrations: {},
     processedBatches: [],
-    messages: [],
+    messages: [], orders: [],
   };
 }
 
@@ -315,6 +320,7 @@ function serializeStore(data: DevLogData, k: StoreKey): string {
       migrations: data.migrations || {},
       processedBatches: data.processedBatches || [],
       messages: data.messages || [],
+      orders: data.orders || [],
     });
   }
 }
@@ -683,6 +689,7 @@ export function assignNum(data: DevLogData, project: string): number {
   }
   // A waiting inbox message already owns its number (inbox.ts).
   for (const m of data.messages || []) if (m.to.id === profile.id && (m.num ?? 0) > max) max = m.num as number;
+  for (const o of data.orders || []) if (o.owner === profile.id && o.num > max) max = o.num;
 
   const next = Math.max(profile.nextItemNum ?? 0, max + 1);
   profile.nextItemNum = next + 1;

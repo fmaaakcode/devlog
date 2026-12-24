@@ -235,7 +235,7 @@ Add the rest from `hooks/hooks.json` the same way. The full set is:
 | `PreToolUse` · `Read` | `curl … /api/inject` | file brief before Claude reads a file with history |
 | `PostToolUse`, `Stop`, `Subagent*`, `Task*` | `curl … /api/hook` | event capture (changes, commands, sessions) |
 | `Stop` | `parse-tags.sh` | tag capture + all response guards |
-| `SessionStart`, `Stop` (background, `asyncRewake`) | `mail-wait.sh` | wakes a silent session with the result of a release it asked for, and — only if you choose that in ⚙ → Message alerts — when another project sends a message |
+| `SessionStart`, `Stop` (background, `asyncRewake`) | `mail-wait.sh` | wakes a silent session with the result of a release it asked for, and — only if you choose that in ⚙ → Messages between projects — when another project sends a message, or when a standing order of yours applies |
 
 > **Do not set `"async": true` on `parse-tags.sh`.** Async fires-and-forgets, so nothing can block — the guards would print warnings nobody reads. The 200–500 ms at the end of each turn is the price of real enforcement.
 

@@ -12,6 +12,7 @@ import { resolveProjectFor } from "./project-resolve";
 import { getEffectiveConfig, buildContext } from "./inject";
 import { ENFORCE_MARKER } from "./standards";
 import { appendRuleTelemetry } from "./rule-telemetry";
+import { announceStanding } from "./standing-orders";
 import { obj } from "./validators";
 import { join } from "node:path";
 import { mkdir, writeFile, rm } from "node:fs/promises";
@@ -146,6 +147,22 @@ export function makeInjectRoutes({ doInject, MAX_INJECTIONS_LOG }: InjectRouteDe
             // null = this project follows the global choice again.
             else if (mail === null && project) delete data.projectInjectionConfigs[project]?.mailAlert;
             else if (mail !== undefined) return Response.json({ error: "Invalid" }, { status: 400 });
+
+            // "do" lets another project's report change this one's code, so it is
+            // chosen project by project, never for all of them at once.
+            const action = patch.mailAction as unknown;
+            if (action === "ask" || action === "check" || (action === "do" && project)) {
+              clean.mailAction = action;
+              clean.mailActionAt = new Date().toISOString();
+            } else if (action === null && project) {
+              delete data.projectInjectionConfigs[project]?.mailAction;
+              delete data.projectInjectionConfigs[project]?.mailActionAt;
+            } else if (action !== undefined) return Response.json({ error: "Invalid" }, { status: 400 });
+            const out = patch.mailSend as unknown;
+            if (out === "usual" || out === "ask" || out === "send") clean.mailSend = out;
+            else if (out === null && project) delete data.projectInjectionConfigs[project]?.mailSend;
+            else if (out !== undefined) return Response.json({ error: "Invalid" }, { status: 400 });
+            if (action !== undefined || out !== undefined) announceStanding(project ? [project] : Object.keys(data.projects));
 
             if (project) {
               const existing = data.projectInjectionConfigs[project] || {};

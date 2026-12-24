@@ -29,6 +29,8 @@ import { formatFileStoryContext } from "./file-story";
 import { closedItems } from "./closed-items";
 import { similarClosedBugs, type SimilarBug } from "./recall";
 import { inboxCounts } from "./inbox";
+import { errandText, standingLines, standingNews } from "./standing-orders";
+export { markCarried } from "./standing-orders";
 import { isSpecialist } from "./project-role";
 
 const MAX_BUILT = 5;
@@ -392,13 +394,14 @@ export function sessionBaseline(data: DevLogData, project: string, sessionId: st
 export function startNotices(data: DevLogData, project: string): string[] {
   const c = getEffectiveConfig(data, project);
   const duty = isSpecialist(data.projects[project]) && !c.outdatedLibs && !c.describeNudge ? specialistDuty(currentLang() === "ar") : "";
-  return [duty, c.mailAlert === "off" ? "" : inboxLine(data, project)].filter(Boolean);
+  return [duty, c.mailAlert === "off" ? "" : inboxLine(data, project), ...standingLines(data, project), errandText(data, project)].filter(Boolean);
 }
 
 /** What an already open session is told with its next prompt whatever the reminder
  *  toggle says: mail, and a role changed from the page. Each once. */
 export function openSessionNotices(data: DevLogData, project: string, sessionId: string | undefined): string {
-  return [newMailLine(data, project, sessionId), roleNews(data, project, sessionBaseline(data, project, sessionId))].filter(Boolean).join("\n");
+  const since = sessionBaseline(data, project, sessionId);
+  return [newMailLine(data, project, sessionId), roleNews(data, project, since), standingNews(data, project, since), errandText(data, project)].filter(Boolean).join("\n");
 }
 
 /** A fresh bug paired with the historically closed bugs it resembles. */
@@ -605,6 +608,7 @@ export function buildContext(
   if (isSpecialist(profile)) parts.push(L(`role: specialist${profile.role?.desc ? ` — ${safe(profile.role.desc)}` : ""}`, `الدور: مختص${profile.role?.desc ? ` — ${safe(profile.role.desc)}` : ""}`));
   const inbox = config.mailAlert === "off" ? "" : inboxLine(data, project);
   if (inbox) parts.push(inbox);
+  parts.push(...standingLines(data, project), ...[errandText(data, project)].filter(Boolean));
   // `desc` is by contract a ONE-LINE identity; clip it like the rest so a
   // paragraph pasted into it can't quietly become the biggest line in the block.
   if (profile.description) parts.push(`desc: ${safe(clipLine(profile.description, MAX_DESC_LINE))}`);

@@ -9,6 +9,7 @@ export const ALLOWED_TAGS = [
   "bug found", "bug fix", "bug fix:interim", "security fix", "security",
   "feature update", "feature removed", "feature",
   "lib", "role", "accept", "reject",
+  "order:release", "order:report", "order:news", "order:remove",
   "release", "release:major", "release:minor", "release:patch", "note", "update", "refactor",
   "decision", "insight", "story",
   "security:dep", "security:own",

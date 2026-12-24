@@ -5,7 +5,8 @@
 // request at a time here and exits when this module says so.
 //
 // The limits live on this side, because the woken turn runs with nobody watching:
-//   • only when the user chose `mailAlert: "now"` — a wake spends their quota;
+//   • only when the user chose `mailAlert: "now"`, or said in advance what to do
+//     with this very mail (standing-orders.ts) — a wake spends their quota;
 //   • one wake per message and project. The wake is logged like any injection, so
 //     the same mail is not announced again by the next prompt, nor by a second
 //     session open on the same folder;
@@ -16,6 +17,7 @@
 import { getEffectiveConfig, sessionBaseline, trimInjectionsLog } from "./inject";
 import { currentLang } from "./i18n";
 import { type Arrival, arrivals } from "./inbox";
+import { errands, errandText, hasErrandRules, isQuiet, markCarried } from "./standing-orders";
 import type { DevLogData, InjectionEntry } from "./types";
 
 const L = (en: string, ar: string): string => (currentLang() === "ar" ? ar : en);
@@ -33,13 +35,24 @@ const wakes = (data: DevLogData, project: string): number[] =>
 /** What a waiting session should be woken with, or "" to keep waiting. `floor` is
  *  when it began to wait — the baseline of a session nothing was injected into. */
 export function wakeText(data: DevLogData, project: string, sessionId: string, floor: number, now = Date.now()): string {
-  if (getEffectiveConfig(data, project).mailAlert !== "now") return "";
+  if (!isWatched(data, project)) return "";
   const past = wakes(data, project);
   if (past.filter(t => now - t < HOUR_MS).length >= WAKES_PER_HOUR) return "";
   const since = Math.max(sessionBaseline(data, project, sessionId) || floor, ...past);
-  const mail = arrivals(data, project, since);
-  return mail.length ? compose(mail) : "";
+  const work = errandText(data, project);
+  const acting = new Set(errands(data, project).map(e => e.m.id));
+  const mail = arrivals(data, project, since).filter(a => !acting.has(a.id));
+  if (work) {
+    return [L("[DevLog] ✉ Not an error: this arrived while the user was silent.", "[DevLog] ✉ ليس خطأ: وصل هذا والمستخدم لم يكتب شيئًا الآن."), work,
+      ...(mail.length ? [L("Also arrived — only mention it, do nothing about it:", "ووصل أيضًا، اذكره فقط ولا تعمل به شيئًا:"), ...mail.slice(0, SHOWN).map(describe)] : [])].join("\n");
+  }
+  if (getEffectiveConfig(data, project).mailAlert !== "now" || mail.every(a => isQuiet(data, project, a.id))) return "";
+  return compose(mail);
 }
+
+/** Can anything wake this project's silent sessions? */
+export const isWatched = (data: DevLogData, project: string): boolean =>
+  getEffectiveConfig(data, project).mailAlert === "now" || hasErrandRules(data, project);
 
 function describe(a: Arrival): string {
   const flat = a.text.replace(/\s+/g, " ").replace(/</g, "‹").replace(/>/g, "›").trim();
@@ -71,6 +84,7 @@ export function recordWake(data: DevLogData, project: string, sessionId: string,
     session_id: sessionId, timestamp: new Date().toISOString(),
   };
   data.injections = trimInjectionsLog([...data.injections, entry], cap);
+  markCarried(data, project, content);
 }
 
 // ── Who is waiting ───────────────────────────────────────────────────────────
