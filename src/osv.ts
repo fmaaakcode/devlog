@@ -29,6 +29,7 @@ export interface OsvVuln {
    *  so this is defense in depth for other feeds/mirrors, not a live path. */
   withdrawn?: string;
   summary?: string;
+  details?: string;
   aliases?: string[];
   database_specific?: { severity?: string };
   severity?: Array<{ type?: string; score?: string }>;
@@ -479,6 +480,12 @@ export async function settleGitFix(
   };
 }
 
+/** Every advisory OSV holds for one exact version; null = it did not answer. */
+export async function queryAdvisories(osvEco: string, name: string, version: string, fetchImpl: typeof fetch = fetch): Promise<OsvVuln[] | null> {
+  const j = await postJson<OsvQueryResponse>(OSV_QUERY_URL, { version, package: { name: osvPackageName(osvEco, name), ecosystem: osvEco } }, fetchImpl);
+  return j === null ? null : Array.isArray(j.vulns) ? j.vulns : [];
+}
+
 export async function scanPackages(
   osvEco: string,
   packages: { name: string; version: string }[],
@@ -503,11 +510,11 @@ export async function scanPackages(
       if (!/^\d/.test(p.version)) {
         verdict = { ...UNKNOWN, version: p.version };
       } else {
-        const j = await postJson<OsvQueryResponse>(OSV_QUERY_URL, { version: p.version, package: { name: osvPackageName(osvEco, p.name), ecosystem: osvEco } }, fetchImpl);
+        const j = await queryAdvisories(osvEco, p.name, p.version, fetchImpl);
         if (j === null) consecutiveNulls++; else consecutiveNulls = 0;
         verdict = j === null
           ? { ...UNKNOWN, version: p.version }
-          : summarizeVulns(Array.isArray(j.vulns) ? j.vulns : [], p.name, p.version, ignoreIds);
+          : summarizeVulns(j, p.name, p.version, ignoreIds);
       }
       // Same name queried at two versions: keep the vulnerable verdict (and ITS
       // version) so the map never reports a name clean while one version is hit.

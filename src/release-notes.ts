@@ -3,8 +3,9 @@
 // what breaks or helps a project depends on that project's code, which only
 // Claude reads.
 //
-// Two public sources, in order: GitHub releases, then the CHANGELOG.md in the
-// repository. Many libraries leave the release page as a pointer ("please refer
+// Public sources, in order: GitHub releases (the API, then each release's own
+// page when the hourly quota is out — release-page.ts), then the CHANGELOG.md in
+// the repository. Many libraries leave the release page as a pointer ("please refer
 // to CHANGELOG.md" — Vue, Vite's older lines), so an entry that only points
 // elsewhere is `thin` and the changelog is tried for it.
 //
@@ -14,6 +15,7 @@
 
 import type { VersionEntry } from "./registry";
 import { githubRepoPath } from "./registry";
+import { bareName, datesAgree, isInferred, plainTags, readReleasePages, specificTags } from "./release-page";
 
 export type NoteSource = "release" | "changelog" | "none" | "unfetched";
 
@@ -27,6 +29,10 @@ export interface NoteEntry {
   thin?: boolean;
   /** The body was longer than BODY_CAP and was cut. */
   cut?: boolean;
+  /** `url` is this version's own page, not the repository's general list. */
+  exact?: boolean;
+  /** Found by a bare number in a shared repository: may be a sibling's notes. */
+  inferred?: boolean;
   /** When this entry was read (ISO). */
   at: string;
 }
@@ -42,8 +48,9 @@ const CHANGELOG_CAP = 4 * 1024 * 1024;
 const PAGE_SIZE = 100;
 /** Pages of releases read per library: GitHub allows ~60 anonymous calls an hour. */
 const MAX_PAGES = 3;
-/** Versions then asked for one by one, when pre-releases crowd the pages (Next.js). */
-const MAX_BY_TAG = 20;
+/** Versions then read from their own pages: when pre-releases crowd the list
+ *  (Next.js), or the hourly quota is out. */
+const MAX_BY_PAGE = 40;
 /** Per-branch changelogs followed from a "refer to CHANGELOG.md" link (Vite). */
 const MAX_POINTERS = 3;
 const UA = "devlog-version-check (https://github.com/fmaaakcode/devlog)";
@@ -89,29 +96,22 @@ export function parseRepository(raw: unknown): RepoRef | null {
   return { repo: m[1], directory: safe ? dir : "" };
 }
 
-const bareName = (name: string): string => name.replace(/^@[^/]+\//, "");
-
-/** Tags naming THIS package, for repositories that release several. */
-function specificTags(name: string, v: string): string[] {
-  const b = bareName(name);
-  return [...new Set([name, b])].flatMap(n => [`${n}@${v}`, `${n}@v${v}`, `${n}-v${v}`, `${n}-${v}`, `${n}/v${v}`, `${n}/${v}`]);
-}
-const plainTags = (v: string): string[] => [`v${v}`, v, `v/${v}`, `release-${v}`, `release-v${v}`];
-
 export interface RawRelease { tag_name?: string; body?: string | null; html_url?: string; published_at?: string | null; draft?: boolean }
 
 /** version → its release, for the versions asked about. In a monorepo whose
  *  tags name this package, a bare `v8.2.7` belongs to a DIFFERENT package
- *  (vite's, when asked about plugin-legacy) and must not be borrowed. */
-export function matchReleases(name: string, directory: string, versions: string[], releases: RawRelease[]): Map<string, RawRelease> {
+ *  (vite's, when asked about plugin-legacy) and must not be borrowed; nor is a
+ *  release written before the version existed. */
+export function matchReleases(name: string, directory: string, versions: (string | VersionEntry)[], releases: RawRelease[]): Map<string, RawRelease> {
   const byTag = new Map<string, RawRelease>();
   for (const r of releases) if (r?.tag_name && !r.draft && !byTag.has(r.tag_name)) byTag.set(r.tag_name, r);
   const b = bareName(name);
   const own = [name, b].map(n => new RegExp(`^${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:@|-v?|/v?)\\d`));
   const named = !!directory && [...byTag.keys()].some(t => own.some(re => re.test(t)));
   const out = new Map<string, RawRelease>();
-  for (const v of versions) {
-    const tag = [...specificTags(name, v), ...(named ? [] : plainTags(v))].find(t => byTag.has(t));
+  for (const entry of versions) {
+    const { version: v, date } = typeof entry === "string" ? { version: entry, date: null } : entry;
+    const tag = [...specificTags(name, v), ...(named ? [] : plainTags(v))].find(t => byTag.has(t) && datesAgree(date, byTag.get(t)?.published_at));
     if (tag) out.set(v, byTag.get(tag) as RawRelease);
   }
   return out;
@@ -170,7 +170,6 @@ export async function fetchNotes(
   name: string, ref: RepoRef, versions: VersionEntry[], get: HttpGet, now: Date = new Date(),
 ): Promise<FetchNotesResult> {
   const at = now.toISOString();
-  const wanted = versions.map(v => v.version);
   const problems: FetchNotesResult["problems"] = [];
   const oldest = versions.map(v => v.date || "").filter(Boolean).sort()[0] || "";
   const web = `https://github.com/${ref.repo}`;
@@ -188,37 +187,44 @@ export async function fetchNotes(
       break;
     }
     releases.push(...list as RawRelease[]);
-    matched = matchReleases(name, ref.directory, wanted, releases);
+    matched = matchReleases(name, ref.directory, versions, releases);
     const last = (list[list.length - 1] as RawRelease | undefined)?.published_at || "";
     // A maintained old line can publish out of order, so "older than the oldest
     // wanted" is judged on the page's last entry, not on the first older one.
-    if (matched.size === wanted.length || list.length < PAGE_SIZE || (oldest && last && last < oldest)) { sawAll = true; break; }
-  }
-
-  if (!sawAll && !problems.length) {
-    const missing = wanted.filter(v => !matched.has(v));
-    const named = !!ref.directory && [...matched.values()].some(r => /^@?[a-z].*(?:@|-v?|\/v?)\d/i.test(r.tag_name || "") && !/^(?:v|release)/.test(r.tag_name || ""));
-    const ask = missing.slice(0, MAX_BY_TAG);
-    let failed: HttpOut | null = null;
-    for (let i = 0; i < ask.length && !failed; i += 5) {
-      await Promise.all(ask.slice(i, i + 5).map(async v => {
-        const tag = named ? `${name}@${v}` : `v${v}`;
-        const r = await get(`https://api.github.com/repos/${githubRepoPath(ref.repo)}/releases/tags/${encodeURIComponent(tag)}`);
-        if (r.ok) { try { matched.set(v, JSON.parse(r.text) as RawRelease); } catch { failed = { ok: false, why: "http" }; } }
-        else if (r.why !== "not-found") failed = r;
-      }));
-    }
-    const f = failed as HttpOut | null;
-    if (f && !f.ok) problems.push({ what: "releases", why: f.why, ...(f.retryAt ? { retryAt: f.retryAt } : {}) });
-    else if (missing.length > ask.length) problems.push({ what: "releases", why: "limit" });
-    else sawAll = true;
+    if (matched.size === versions.length || list.length < PAGE_SIZE || (oldest && last && last < oldest)) { sawAll = true; break; }
   }
 
   const notes = new Map<string, NoteEntry>();
+  const add = (v: VersionEntry, text: string, tag: string, url: string): void => {
+    notes.set(v.version, { version: v.version, date: v.date, ...cap(text), url, source: "release", exact: true,
+      ...(isInferred(name, ref, tag) ? { inferred: true } : {}), ...(isThin(text) ? { thin: true } : {}), at });
+  };
+  /** Pages that exist but gave no text: at least their link is exact. */
+  const links = new Map<string, { url: string; inferred?: true }>();
   for (const v of versions) {
     const rel = matched.get(v.version);
-    const body = (rel?.body || "").trim();
-    if (rel && body) notes.set(v.version, { version: v.version, date: v.date, ...cap(body), url: rel.html_url || `${web}/releases`, source: "release", ...(isThin(body) ? { thin: true } : {}), at });
+    if (!rel) continue;
+    const body = (rel.body || "").trim();
+    if (body) add(v, body, rel.tag_name || "", rel.html_url || `${web}/releases`);
+    else if (rel.html_url) links.set(v.version, { url: rel.html_url });
+  }
+
+  // The list did not cover everything: read the versions' own pages, which the
+  // hourly quota does not count. Not when the line itself is down.
+  if (!sawAll && !problems.some(p => p.why === "offline")) {
+    const missing = versions.filter(v => !matched.has(v.version));
+    const ask = missing.slice(0, MAX_BY_PAGE);
+    const { pages, failed } = await readReleasePages(name, ref, ask, get);
+    for (const v of ask) {
+      const p = pages.get(v.version);
+      if (p?.body) add(v, p.body, p.tag, p.url);
+      else if (p) links.set(v.version, { url: p.url, ...(isInferred(name, ref, p.tag) ? { inferred: true } : {}) });
+    }
+    if (missing.every(v => notes.has(v.version))) { problems.length = 0; sawAll = true; }
+    else if (failed) { if (!problems.length) problems.push({ what: "releases", why: failed.why, ...(failed.retryAt ? { retryAt: failed.retryAt } : {}) }); }
+    // A guessed address answering 404 is no proof that nothing was published,
+    // so what is still missing stays "unfetched".
+    else if (!problems.length) problems.push({ what: "releases", why: "limit" });
   }
 
   // The changelog fills what the release page left out or only pointed at.
@@ -226,7 +232,11 @@ export async function fetchNotes(
   let changelogRead = true;
   const tried = new Set<string>();
   if (lacking.length) {
-    const paths = [...new Set([ref.directory ? `${ref.directory}/CHANGELOG.md` : "", "CHANGELOG.md"].filter(Boolean))];
+    // crates.io does not say where in the repository a crate lives, so the usual
+    // two folders are tried: first when the repository has another name.
+    const shared = isInferred(name, ref, "0");
+    const guess = !ref.directory && !name.startsWith("@") ? [`${name}/CHANGELOG.md`, `crates/${name}/CHANGELOG.md`] : [];
+    const paths = [...new Set([ref.directory ? `${ref.directory}/CHANGELOG.md` : "", ...(shared ? [...guess, "CHANGELOG.md"] : ["CHANGELOG.md", ...guess])].filter(Boolean))];
     for (const p of paths) {
       const r = await get(`https://raw.githubusercontent.com/${githubRepoPath(ref.repo)}/HEAD/${p.split("/").map(encodeURIComponent).join("/")}`);
       if (!r.ok) {
@@ -241,7 +251,7 @@ export async function fetchNotes(
         const body = sections.get(v.version);
         if (!body || isThin(body)) continue;
         hit = true;
-        notes.set(v.version, { version: v.version, date: v.date, ...cap(body), url: `${web}/blob/HEAD/${p}`, source: "changelog", at });
+        notes.set(v.version, { version: v.version, date: v.date, ...cap(body), url: `${web}/blob/HEAD/${p}`, source: "changelog", ...(shared && p === "CHANGELOG.md" ? { inferred: true } : {}), at });
       }
       if (hit) break;
     }
@@ -266,9 +276,11 @@ export async function fetchNotes(
 
   for (const v of versions) {
     if (notes.has(v.version)) continue;
-    notes.set(v.version, { version: v.version, date: v.date, body: "", url: `${web}/releases`, source: sawAll && changelogRead ? "none" : "unfetched", at });
+    notes.set(v.version, { version: v.version, date: v.date, body: "", url: `${web}/releases`, ...(links.has(v.version) ? { ...links.get(v.version), exact: true } : {}), source: sawAll && changelogRead ? "none" : "unfetched", at });
   }
-  return { notes, problems };
+  // A source that failed is worth a word only when it left something unread.
+  const complete = [...notes.values()].every(n => n.source !== "unfetched" && !n.thin);
+  return { notes, problems: complete ? [] : problems };
 }
 
 export interface NoteFlags { security: boolean; breaking: boolean }

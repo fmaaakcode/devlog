@@ -81,7 +81,7 @@ Bypass knobs for emergencies: `DEVLOG_RELEASE_GUARD=0`, `DEVLOG_RELEASE_CHECK=0`
 |---|---|
 | **No blind installs** | See the install gate above. Not advice — an actual block |
 | **Version advisor** | Before any new dependency Claude emits `-(ask:lib) <name>` and gets the exact version to install: newest stable at least 7 days old and clean in [OSV.dev](https://osv.dev). No guessing, no `@latest` |
-| **Before an update** | `-(ask:upgrade) <name>` hands Claude the release notes of *every* version between yours and the newest (npm libraries), so "update X" comes back as four points: security that touches your code, what breaks in it, features worth using, and the rest as a count |
+| **Before an update** | `-(ask:upgrade) <name>` hands Claude the release notes of *every* version between yours and the newest (npm and Rust libraries) plus the known vulnerabilities of the one you run, so "update X" comes back as four points: security that touches your code, what breaks in it, features worth using, and the rest as a count |
 | **Vulnerability scan** | The full dependency tree — direct *and* transitive — against OSV.dev, for npm, Rust, Python, Go, PHP, and mixed projects (e.g. Tauri). On demand via `-(audit)`; dismiss inapplicable advisories with `audit.toml` (Rust) or `.devlog/vuln-ignore` |
 | **Same-session alert** | A severe advisory appears for a library installed in *this* session? The warning reaches Claude on the next message, not tomorrow |
 | **Outdated report** | Session start lists libraries that fell behind their official registry (npm, crates.io, PyPI, Go, Packagist) |
