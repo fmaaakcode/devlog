@@ -359,17 +359,22 @@ function withoutSearches(src: string, stripped: string): string {
   return out;
 }
 
+/** Git Bash writes `D:/x` as `/d/x`. Only on Windows: elsewhere `/d/x` is a real
+ *  folder, and converting it points every check at a path that does not exist. */
+export const msysToDrive = (path: string, win = process.platform === "win32"): string =>
+  win ? path.replace(/^\/([a-zA-Z])(?=\/|$)/, (_m, d: string) => `${d.toUpperCase()}:`) : path;
+
 /** The folder a command moves into before anything else (`cd X && …`), so its
  *  relative targets resolve there. "" when there is none, when it cannot be read
  *  literally, or when a later `cd` makes one base wrong for part of the command. */
-export function leadingCd(cmd: string): string {
+export function leadingCd(cmd: string, win?: boolean): string {
   const segs = shellSegments(cmd);
   const isCd = (s: ShellTok[]) => /^(?:cd|pushd|set-location|sl)$/.test(verbOf(s[0]));
   if (!segs.length || !isCd(segs[0]) || segs.slice(1).some(isCd)) return "";
   const args = segs[0].slice(1).filter(t => !isOpt(t));
   const v = args.length === 1 ? unquote(args[0].raw) : "";
   if (!v || dynamic(v) || v.startsWith("~")) return "";
-  return v.replace(/^\/([a-zA-Z])(?=\/|$)/, (_m, d: string) => `${d.toUpperCase()}:`);
+  return msysToDrive(v, win);
 }
 
 function psWriter(verb: string, args: Tok[], add: (raw: string) => void): void {

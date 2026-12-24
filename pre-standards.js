@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// DevLog PreToolUse gate (Write/Edit): the tracking-file gate, the
+// DevLog PreToolUse gate (Write/Edit/shell): the upgrade reminder, the tracking-file gate, the
 // load-bearing-wall (demolition) gate, and the verifiable write-checkers
 // (WRITE_CHECKERS: toolchain edition/version, raw-hex, …). The old teaching/pull
 // half — infer the file's categories and inject their rules on write — was
@@ -26,6 +26,63 @@ const sessionId = data.session_id || "";
 // project dir outranks the payload cwd, which follows the shell's `cd` drift.
 const cwd = process.env.CLAUDE_PROJECT_DIR || data.cwd || "";
 
+const SHELL_TOOLS = new Set(["Bash", "PowerShell"]);
+
+// ── Upgrade reminder ──────────────────────────────────────────────────────────
+// Raising an existing library's version without having pulled its release notes
+// (-(ask:upgrade)): stopped once per library per session, then it passes. Both
+// roads are watched — `cargo update` / `bun add x@newer` and a hand edit of the
+// manifest (Edit, Write, sed). Logic in src/upgrade-gate.ts; fail-open.
+if (process.env.DEVLOG_UPGRADE_GATE !== "0" && sessionId && cwd) {
+  try {
+    const input = data.tool_input || {};
+    const command = SHELL_TOOLS.has(toolName) ? String(input.command || "") : "";
+    // Cheap pre-check: most calls touch neither a package manager nor a manifest.
+    const relevant = command
+      ? /\b(?:cargo|bun|npm|pnpm|yarn)\b|package\.json|cargo\.toml/i.test(command)
+      : /(?:^|[\\/])(?:package\.json|cargo\.toml)$/i.test(String(input.file_path || ""));
+    if (relevant) {
+      const { shellRaises, manifestEco, manifestRaises, reminderText } = await import("./src/upgrade-gate.ts");
+      const { resolve } = await import("node:path");
+      const { readFileSync } = await import("node:fs");
+      const read = p => { try { return readFileSync(p, "utf8"); } catch { return ""; } };
+      let intent = { raises: [], all: [] };
+      if (command) intent = shellRaises(command, cwd, data.cwd || cwd, { read, resolve });
+      else {
+        const before = read(input.file_path);
+        const after = typeof input.content === "string" ? input.content
+          : typeof input.old_string === "string" && before.includes(input.old_string)
+            ? (input.replace_all ? before.replaceAll(input.old_string, () => input.new_string ?? "") : before.replace(input.old_string, () => input.new_string ?? ""))
+            : before;
+        intent.raises = manifestRaises(manifestEco(input.file_path), before, after);
+      }
+      if (intent.raises.length || intent.all.length) {
+        const r = await fetch(`http://127.0.0.1:${process.env.DEVLOG_PORT || "7777"}/api/upgrade-reminder`, {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cwd, ...intent }), signal: AbortSignal.timeout(4000),
+        });
+        const reply = r.ok ? await r.json() : {};
+        const ackDir = join(import.meta.dir, ".devlog", "upgrade-ack");
+        const ackFor = key => join(ackDir, `${sessionId.replace(/[^a-zA-Z0-9_-]/g, "_")}-${Bun.hash(key).toString(36)}.txt`);
+        const keyOf = p => `${cwd}|${p.eco}:${p.name || "*"}`.toLowerCase();
+        const pending = (reply.pending || []).filter(p => !existsSync(ackFor(keyOf(p))));
+        const all = (reply.all || []).filter(a => !existsSync(ackFor(keyOf(a))));
+        if (pending.length || all.length) {
+          await mkdir(ackDir, { recursive: true });
+          for (const p of [...pending, ...all]) await Bun.write(ackFor(keyOf(p)), String(Date.now()));   // ack BEFORE block
+          const ar = (process.env.DEVLOG_LANG || "").trim().toLowerCase().startsWith("ar");
+          try {
+            const { postRuleTelemetry } = await import("./src/telemetry-client.ts");
+            await postRuleTelemetry(`http://127.0.0.1:${process.env.DEVLOG_PORT || "7777"}`, cwd,
+              [...pending, ...all].map(p => ({ gate: "install", action: "fire", rule: `${p.eco}:${p.name || "*"}`, detail: "upgrade-reminder" })));
+          } catch { /* telemetry never changes the outcome */ }
+          process.stderr.write(`${reminderText(pending, all, (en, arText) => (ar ? arText : en))}\n`);
+          process.exit(2);
+        }
+      }
+    }
+  } catch { /* fail-open — a reminder must never wedge a command */ }
+}
+
 // The files this tool call writes. Write/Edit name one; a shell command
 // (#1038 / F-3.46) names the paths its redirects, `sed -i`, tee/cp/mv/rm and
 // inline-script write APIs target — the unified detector in src/shell-write.ts
@@ -34,7 +91,6 @@ const cwd = process.env.CLAUDE_PROJECT_DIR || data.cwd || "";
 // a Write of the absolute path. Capped at 8 so one sprawling command can't run
 // the gate past its timeout. Without this the bypass-permissions mode — which
 // steers the model to heredocs/sed instead of Write/Edit — never fired a gate.
-const SHELL_TOOLS = new Set(["Bash", "PowerShell"]);
 let paths = [];
 if (SHELL_TOOLS.has(toolName)) {
   try {

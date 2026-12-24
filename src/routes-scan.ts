@@ -18,7 +18,7 @@ import { adviseLibraries, parseLibNames, installCmd, defaultEcoFor } from "./lib
 import { REGISTRY_CHECK_DISABLED, VULN_CHECK_DISABLED } from "./check-flags";
 import { enumerateDepTree } from "./lockfile-tree";
 import { resolveCacheDir } from "./release-notes-cache";
-import { parseUpgradeArg, prepareUpgrade } from "./upgrade-notes";
+import { markAsked, parseUpgradeArg, pendingUpgrades, prepareUpgrade, wasAsked } from "./upgrade-notes";
 import type { ProjectProfile } from "./types";
 
 type ApiReq = Bun.BunRequest;
@@ -98,8 +98,33 @@ export function makeScanRoutes({ checkAndRescanIfStale }: ScanRouteDeps): Record
             projectPath: proj?.path || "", libraries, name: arg.name, target: arg.target,
             tree: proj?.path ? await enumerateDepTree(proj.path) : [], cacheRoot: resolveCacheDir(DATA_DIR),
           }, { registryDisabled: REGISTRY_CHECK_DISABLED, osvDisabled: VULN_CHECK_DISABLED });
+          if (project) markAsked(project, answer.eco, answer.name);
           return Response.json({ project, ...answer });
         } catch (e) { softFail("upgrade-notes", e); return Response.json({ error: "Failed" }, { status: 500 }); }
+      },
+    },
+
+    // Which of the raises a tool call would make were never asked about — the
+    // upgrade reminder in pre-standards.js. Reads local data only: no network.
+    "/api/upgrade-reminder": {
+      async POST(req: ApiReq) {
+        try {
+          const body = (await req.json().catch(() => null)) as { cwd?: unknown; raises?: unknown; all?: unknown } | null;
+          const data = await loadData();
+          const { name: project } = resolveProjectFor(data, typeof body?.cwd === "string" ? body.cwd : "");
+          const proj = data.projects[project];
+          if (!proj) return Response.json({ pending: [], all: [] });
+          const libraries = (proj.libraries || []).map(l => ({ name: l.name, version: l.version, eco: l.eco || ecoMap[proj.language] || "" }));
+          const raises = (Array.isArray(body?.raises) ? body.raises : []).slice(0, 50)
+            .map((r: { eco?: unknown; name?: unknown; to?: unknown }) => ({ eco: String(r?.eco ?? ""), name: String(r?.name ?? ""), to: String(r?.to ?? "") }));
+          const pending = raises.length ? pendingUpgrades(project, raises, libraries, proj.path ? await enumerateDepTree(proj.path) : []) : [];
+          // "Everything" is settled once any library of that kind was asked about.
+          const all = (Array.isArray(body?.all) ? body.all.map(String) : []).flatMap(eco => {
+            const names = [...new Set(libraries.filter(l => l.eco === eco).map(l => l.name))];
+            return !names.length || names.some(n => wasAsked(project, eco, n)) ? [] : [{ eco, names: names.slice(0, 8) }];
+          });
+          return Response.json({ pending, all });
+        } catch (e) { softFail("upgrade-reminder", e); return Response.json({ error: "Failed" }, { status: 500 }); }
       },
     },
 

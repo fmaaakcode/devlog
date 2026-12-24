@@ -39,7 +39,8 @@ One library per line; npm and Rust (crates.io). The reply opens with the **known
 
 What you owe the user is **one** short summary for the whole upgrade, in plain words: 🔴 security that touches this code · 🟠 what breaks here, where, and the fix · 🟢 up to 3 features useful here · ⚪ the rest as a count. Then:
 
-- **Something touches the project** → ask which version before changing anything. **Nothing does** → update to the matured pick, run the project's checks, say so.
+- **Ask which version, before changing anything**, when something touches the project, the target is a new line, or any release in between has unknown notes. Otherwise update to the matured pick, run the project's checks, say so.
+- **Forgot to ask?** Raising a direct library (`cargo update`, `bun add x@newer`, editing the manifest) is stopped once per library per session with the line to emit; re-issuing passes. Off: `DEVLOG_UPGRADE_GATE=0`.
 - **A release under a week old is always mentioned** with its remaining days. Recommend it early only when it carries a security fix that touches this code — the matured pick can still have the hole, and OSV may not list it yet.
 - **Notes that could not be read are "unknown"** — never "nothing breaks", never filled in from memory. The reply names each such release and why; open its link yourself, or try `gh release view`, before you summarize.
 - The index marks (security / breaking / new line) are words found in the text: a hint, not a verdict.

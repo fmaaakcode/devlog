@@ -153,7 +153,7 @@ export async function sweepTurnState(dir: string, maxAgeMs = WEEK_MS): Promise<v
  *  demolition-ack) or 10 minutes (install-ack, release-ack — the audit named
  *  three; release-ack is the same shape and sweeps with them), so a 7-day TTL
  *  can never resurrect a block that should have stayed acked. */
-export const ACK_DIRS = ["install-ack", "release-ack", "tracking-ack", "demolition-ack"] as const;
+export const ACK_DIRS = ["install-ack", "release-ack", "tracking-ack", "demolition-ack", "upgrade-ack"] as const;
 
 export async function sweepAckDirs(devlogDir: string, maxAgeMs = WEEK_MS): Promise<void> {
   await Promise.all(ACK_DIRS.map(d => sweepStaleFiles(join(devlogDir, d), maxAgeMs)));

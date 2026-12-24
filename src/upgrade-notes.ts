@@ -158,7 +158,7 @@ export function renderNotes(name: string, from: string, to: string, notes: NoteE
     out.push(`## ${name} ${n.version}${n.date ? ` — ${n.date.slice(0, 10)}` : ""}`);
     if (n.url) out.push(n.inferred ? `${n.url} (address inferred from the number: check that it is about ${name})` : n.url);
     out.push("");
-    const body = n.source === "none" ? "(no release notes found for this version)"
+    const body = n.source === "none" ? "(no notes found under this number — what changed is unknown)"
       : n.source === "unfetched" ? "(the notes of this version could NOT be read — unknown, not empty)"
       : defuse(n.body);
     out.push(...body.split(/\r?\n/));
@@ -172,7 +172,7 @@ export function renderNotes(name: string, from: string, to: string, notes: NoteE
     const start = out.length + 1;
     out.push(`## ${name} ${group.map(n => n.version).join(", ")}`);
     if (group[0].url) out.push(`${group[0].url} (general page: no page of their own was confirmed)`);
-    out.push("", source === "none" ? "(no release notes found for these versions)" : "(the notes of these versions could NOT be read — unknown, not empty)");
+    out.push("", source === "none" ? "(no notes found under these numbers — what changed is unknown)" : "(the notes of these versions could NOT be read — unknown, not empty)");
     for (const n of group) ranges.set(n.version, [start, out.length]);
     out.push("");
   }
@@ -210,12 +210,35 @@ async function writeDoc(projectPath: string, name: string, text: string): Promis
 
 /** What the project really runs: the lockfile's version, not the manifest's
  *  range ("^4.0.0" may be 4.13.27). Oldest copy first. */
-function installedVersions(input: UpgradeInput, eco: string): { v: string; from: "lock" | "spec" }[] {
+export function installedVersions(input: Pick<UpgradeInput, "name" | "libraries" | "tree">, eco: string): { v: string; from: "lock" | "spec" }[] {
   const inTree = input.tree.filter(t => t.name === input.name && t.eco === eco).map(t => t.version);
   return input.libraries.filter(l => l.name === input.name && l.eco === eco).map(l => {
     const locked = pickLocked(l.version, inTree);
     return { v: locked ?? (l.version.match(/\d+(?:\.\d+){0,2}(?:-[\w.]+)?/)?.[0] || ""), from: locked ? "lock" as const : "spec" as const };
   }).filter(r => r.v).sort((a, b) => newerFirst(b.v, a.v));
+}
+
+/** Asks answered lately, so the reminder (upgrade-gate.ts) leaves them alone.
+ *  In memory: after a restart the worst case is one extra reminder. */
+const ASKED_MS = 12 * 3_600_000;
+const asked = new Map<string, number>();
+export const markAsked = (project: string, eco: string, name: string, now = Date.now()): void => { asked.set(`${project}|${eco}:${name}`, now); };
+export const wasAsked = (project: string, eco: string, name: string, now = Date.now()): boolean => now - (asked.get(`${project}|${eco}:${name}`) ?? 0) < ASKED_MS;
+
+export interface PendingUpgrade { eco: string; name: string; installed: string; ask?: string }
+
+/** Of the raises a tool call would make, those of a DIRECT library of the
+ *  project, really above the installed version, and not asked about yet. */
+export function pendingUpgrades(project: string, raises: { eco: string; name: string; to: string }[], libraries: UpgradeInput["libraries"], tree: UpgradeInput["tree"]): PendingUpgrade[] {
+  const out: PendingUpgrade[] = [];
+  for (const r of raises) {
+    if (!ECOS.has(r.eco) || wasAsked(project, r.eco, r.name)) continue;
+    const have = installedVersions({ name: r.name, libraries, tree }, r.eco)[0]?.v;
+    if (!have || (/\d/.test(r.to) && !isVersionBehind(have, r.to.replace(/^\D+/, "")))) continue;
+    const twin = libraries.some(l => l.name === r.name && l.eco !== r.eco && ECOS.has(l.eco));
+    out.push({ eco: r.eco, name: r.name, installed: have, ...(twin ? { ask: `${r.eco === "npm" ? "npm" : "crates"}:${r.name}` } : {}) });
+  }
+  return out;
 }
 
 export async function prepareUpgrade(input: UpgradeInput, deps: Partial<UpgradeDeps> = {}): Promise<UpgradeAnswer> {

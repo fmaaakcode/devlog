@@ -163,7 +163,8 @@ describe("a searched word is not a call (#1448)", () => {
 describe("leadingCd", () => {
   test("a literal first cd is the base; anything unsure is not", () => {
     expect(leadingCd('cd "C:/u/.claude/m"; echo hi >> MEMORY.md')).toBe("C:/u/.claude/m");
-    expect(leadingCd("cd /d/app && echo x > a.md")).toBe("D:/app");
+    expect(leadingCd("cd /d/app && echo x > a.md", true)).toBe("D:/app");
+    expect(leadingCd("cd /d/app && echo x > a.md", false)).toBe("/d/app");   // a real folder off Windows (#1459)
     expect(leadingCd("cd sub\necho x > a.md")).toBe("sub");
     for (const c of ["echo x > a.md", "cd $D && x", "cd a && x && cd b && y", "cd ~/x && y", "cd", "echo 'cd a'"]) expect(leadingCd(c)).toBe("");
   });
