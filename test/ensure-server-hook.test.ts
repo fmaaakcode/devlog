@@ -293,6 +293,29 @@ describe.skipIf(!BASH)("ensure-server.sh plugin-update takeover", () => {
     }
   }, 30000);
 
+  test("a session left on an OLDER version never takes the port back (#1469)", async () => {
+    const port = 17992;
+    const fake = spawnFakeDaemon(port, CACHE_A.replace("1.0.0", "3.10.0"));
+    const selfRoot = makeCacheRoot("3.9.0");
+    try {
+      await waitPing(port);
+      const { code, err } = await runScript({
+        env: { DEVLOG_PORT: String(port), DEVLOG_DEBUG: "1" },
+        args: ["--plugin", "--self-root", msysPath(selfRoot)],
+        payload: JSON.stringify({ hook_event_name: "SessionStart", session_id: "takeover-e2e-older", cwd: PROJECT_ROOT }),
+      });
+      expect(code).toBe(0);
+      expect(err).not.toContain("takeover: stale plugin daemon");
+      // Still alive: the ping answers after the script finished.
+      const r = await fetch(`http://127.0.0.1:${port}/api/ping`, { signal: AbortSignal.timeout(1000) });
+      expect(r.ok).toBe(true);
+    } finally {
+      try { fake.kill(); } catch { /* cleanup */ }
+      await Promise.race([fake.exited, Bun.sleep(2000)]);
+      rmSync(join(selfRoot, "..", "..", "..", "..", ".."), { recursive: true, force: true });
+    }
+  }, 30000);
+
   test("same plugin-cache version already on the port → no kill, no respawn", async () => {
     const port = 17918;
     const selfRoot = makeCacheRoot("3.0.0");

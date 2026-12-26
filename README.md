@@ -206,6 +206,23 @@ That's the whole install. The plugin bundles everything:
 
 Requires [Bun](https://bun.sh/) 1.4.5+ on your `PATH` (the plugin prints the one-line install command if it's missing) and `bash` + `curl` for the hooks (Git for Windows ships both). Update later with `/plugin marketplace update`. Set `DEVLOG_LANG=ar` for Arabic protocol messages.
 
+## Install in Codex CLI
+
+DevLog also runs in [Codex](https://developers.openai.com/codex) from the same repository, with its own hooks file. In a normal terminal (not inside Codex):
+
+```bash
+codex plugin marketplace add fmaaakcode/devlog
+codex plugin add devlog@devlog
+```
+
+Then start a **new** Codex session and choose **Trust all and continue** when it says the hooks need review — until you do, DevLog does not run. Codex asks again after an update that changes the hooks. Only Bun is needed here, not `bash` or `curl`.
+
+- **Same record.** Claude Code and Codex share one server and one log: a task opened in one can be closed in the other. Each tag keeps the name of the model that wrote it.
+- **Works:** the session briefing with the open items, tag capture and its guards, command and file-edit history, and the release, install and write gates.
+- **Not in Codex:** waking a silent session when a message arrives, and the file brief before a read.
+- **Update:** `codex plugin marketplace upgrade devlog`, then start a new session.
+- **Remove:** `codex plugin remove devlog@devlog`, then `codex plugin marketplace remove devlog`. Your data stays.
+
 ## Manual install (from a clone)
 
 ```bash

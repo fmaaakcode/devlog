@@ -1,0 +1,19 @@
+{
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [ { "type": "command", "command": "bun \"${PLUGIN_ROOT}/scripts/codex-hook.ts\" inject", "timeout": 25, "additionalContextLimit": 12000 } ] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [ { "type": "command", "command": "bun \"${PLUGIN_ROOT}/scripts/codex-hook.ts\" inject", "timeout": 25, "additionalContextLimit": 12000 } ] }
+    ],
+    "PreToolUse": [
+      { "matcher": "^(Bash|apply_patch)$", "hooks": [ { "type": "command", "command": "bun \"${PLUGIN_ROOT}/scripts/codex-hook.ts\" gate", "timeout": 30 } ] }
+    ],
+    "PostToolUse": [
+      { "matcher": "^(Bash|apply_patch)$", "hooks": [ { "type": "command", "command": "bun \"${PLUGIN_ROOT}/scripts/codex-hook.ts\" tool", "timeout": 10 } ] }
+    ],
+    "Stop": [
+      { "hooks": [ { "type": "command", "command": "bun \"${PLUGIN_ROOT}/scripts/codex-hook.ts\" stop", "timeout": 40 } ] }
+    ]
+  }
+}

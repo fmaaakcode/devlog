@@ -1,0 +1,19 @@
+{
+  "name": "devlog",
+  "version": "3.93.0",
+  "description": "Project memory for Codex via hooks and tags: rejected decisions, closed bugs with causes, open work — a local dashboard with zero telemetry.",
+  "author": { "name": "fmaaakcode" },
+  "homepage": "https://fmaaakcode.github.io/devlog",
+  "repository": "https://github.com/fmaaakcode/devlog",
+  "license": "MIT",
+  "keywords": ["devlog", "tracking", "dashboard", "hooks", "tags", "codex"],
+  "skills": "./skills/",
+  "hooks": "./hooks/codex-hooks.json",
+  "interface": {
+    "displayName": "DevLog",
+    "shortDescription": "Project memory and a local dashboard",
+    "developerName": "fmaaakcode",
+    "category": "Productivity",
+    "websiteURL": "https://fmaaakcode.github.io/devlog"
+  }
+}

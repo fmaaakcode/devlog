@@ -145,12 +145,23 @@ fi
 # a 3.25.0 daemon answered a 3.26.0 session's `go:` asks with invalid-name, and
 # the #600 foreign-root warning is suppressed for plugin sessions so nothing
 # surfaced. Rule: when BOTH this script's root and the daemon's root live under
-# a plugins cache AND differ, the current install wins — kill the old daemon
-# and fall through to the spawn below. A daemon rooted OUTSIDE a plugins cache
+# a plugins cache AND the daemon's version is OLDER, the current install wins —
+# kill the old daemon and fall through to the spawn below. "Older", not
+# "different" (#1469): a session left open for days on the previous version kept
+# taking the port BACK from the updated one, on every prompt it sent. A daemon rooted OUTSIDE a plugins cache
 # (a dev tree) is never touched: probing it from a plugin hook is the
 # developer's deliberate setup. Path spellings are folded first (#634's lesson:
 # MSYS /c/… vs Windows C:\… vs JSON-escaped C:\\… are the same tree).
 norm_root() { printf '%s' "$1" | tr 'A-Z' 'a-z' | tr '\\' '/' | sed -e 's|//*|/|g' -e 's|^/\([a-z]\)/|\1:/|' -e 's|/*$||'; }
+# older_or_unknown A B — true unless both roots end in x.y.z and A's is not older.
+older_or_unknown() {
+  awk -v a="${1##*/}" -v b="${2##*/}" 'BEGIN {
+    re = "^[0-9]+[.][0-9]+[.][0-9]+$"
+    if (a !~ re || b !~ re) exit 0
+    split(a, x, "."); split(b, y, ".")
+    for (i = 1; i <= 3; i++) if (x[i] + 0 != y[i] + 0) exit !(x[i] + 0 < y[i] + 0)
+    exit 1 }'
+}
 SELF_NORM="$(norm_root "$SELF_DIR")"
 if [ "$ALIVE" = "1" ]; then
   case "$SELF_NORM" in
@@ -162,7 +173,7 @@ if [ "$ALIVE" = "1" ]; then
       dbg "takeover check: self=$SELF_NORM daemon=$DROOT_NORM pid=$DPID"
       case "$DROOT_NORM" in
         */plugins/cache/*)
-          if [ -n "$DPID" ] && [ "$DROOT_NORM" != "$SELF_NORM" ]; then
+          if [ -n "$DPID" ] && [ "$DROOT_NORM" != "$SELF_NORM" ] && older_or_unknown "$DROOT_NORM" "$SELF_NORM"; then
             dbg "takeover: stale plugin daemon (pid=$DPID) — killing and respawning from $SELF_DIR"
             if command -v taskkill >/dev/null 2>&1; then
               taskkill //F //PID "$DPID" >/dev/null 2>&1

@@ -1,0 +1,12 @@
+{
+  "name": "devlog",
+  "interface": { "displayName": "DevLog" },
+  "plugins": [
+    {
+      "name": "devlog",
+      "source": { "source": "local", "path": "./" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Productivity"
+    }
+  ]
+}

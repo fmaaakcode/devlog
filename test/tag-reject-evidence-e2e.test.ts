@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runHook, HOOK_STATE_DIR } from "./_helpers";
 
-const TEST_PORT = 17963;
+const TEST_PORT = 17990;
 const QUEUE_DIR = join(HOOK_STATE_DIR, "tag-queue");
 
 let projDir: string;

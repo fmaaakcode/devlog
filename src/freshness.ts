@@ -132,6 +132,12 @@ export function foreignRootWarning(daemonRoot: string, hookRoot: string): string
     return s.toLowerCase();
   };
   if (norm(daemonRoot) === norm(hookRoot)) return null;
+  // Two plugin installs (an older session, or Codex next to Claude Code): only a
+  // daemon OLDER than the hooks is a defect (#1469). Same or newer serves them.
+  const version = (p: string) => norm(p).match(/\/(\d+\.\d+\.\d+)$/)?.[1];
+  const daemonV = version(daemonRoot), hookV = version(hookRoot);
+  if (isPluginCacheRoot(daemonRoot) && isPluginCacheRoot(hookRoot)
+      && daemonV && hookV && Bun.semver.order(daemonV, hookV) >= 0) return null;
   // Plugin-vs-plugin mismatch gets its own wording: the fix is not "restart
   // from this root" (a dev instruction) but "the old plugin daemon must die" —
   // ensure-server's takeover normally does this automatically; this message is

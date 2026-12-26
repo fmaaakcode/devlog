@@ -2,7 +2,7 @@
  * Auto-bump manifest version when `-(release) vX.Y.Z — ...` arrives.
  * Supported: package.json (JSON), Cargo.toml (TOML — [package] and/or the
  * workspace-wide [workspace.package] version, with Cargo.lock kept in sync for
- * every crate that inherits it), .claude-plugin/plugin.json, pyproject.toml
+ * every crate that inherits it), .claude-plugin + .codex-plugin plugin.json, pyproject.toml
  * ([project] / [tool.poetry]), composer.json (when it carries a version), and for C/C++ a
  * root *.rc VERSIONINFO + dependencies.json (version-writer-cpp.ts).
  * Conservative regex replace — preserves formatting, comments, ordering.
@@ -15,6 +15,9 @@ import { resolveWorkspaceMemberDirs } from "./cargo-workspace";
 import { atomicWriteText } from "./atomic-write";
 import { escapeRegex } from "./regex-escape";
 import { bumpCppManifests, readCppVersions } from "./version-writer-cpp";
+
+/** Agent plugin manifests that carry the project's version: Claude Code, Codex. */
+const PLUGIN_DIRS = [".claude-plugin", ".codex-plugin"] as const;
 
 export interface VersionUpdate {
   file: string;
@@ -178,7 +181,7 @@ export async function readManifestVersion(projectPath: string): Promise<string |
     } catch { /* unreadable/invalid manifest — skip */ }
   };
   await pushJsonVer(join(projectPath, "package.json"));
-  await pushJsonVer(join(projectPath, ".claude-plugin", "plugin.json"));
+  for (const dir of PLUGIN_DIRS) await pushJsonVer(join(projectPath, dir, "plugin.json"));
   const cargo = join(projectPath, "Cargo.toml");
   if (existsSync(cargo)) {
     try {
@@ -449,8 +452,10 @@ async function writeManifestVersions(
   // new version when it's bumped), so a released plugin whose plugin.json stayed
   // behind would never push the update. Generic JSON version bump — same first-
   // "version" match + downgrade guard as package.json.
-  const pluginManifest = join(projectPath, ".claude-plugin", "plugin.json");
-  if (existsSync(pluginManifest)) {
+  // Codex reads its own copy (.codex-plugin) under the same rule.
+  for (const dir of PLUGIN_DIRS) {
+    const pluginManifest = join(projectPath, dir, "plugin.json");
+    if (!existsSync(pluginManifest)) continue;
     try {
       classify(await bumpPackageJson(pluginManifest, version, allowDowngrade));
     } catch (e) { classify(ioError(pluginManifest, e)); }

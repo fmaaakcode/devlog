@@ -57,6 +57,13 @@ describe("foreign-rooted daemon (#600)", () => {
     expect(w!.includes("plugin version") || w!.includes("نسخة إضافة")).toBe(true);
   });
 
+  test("a plugin daemon of the same or a newer version is not a defect (#1469)", () => {
+    const at = (home: string, v: string) => `C:/Users/x/${home}/plugins/cache/devlog/devlog/${v}`;
+    expect(foreignRootWarning(at(".codex", "3.10.0"), at(".claude", "3.10.0"))).toBeNull();
+    expect(foreignRootWarning(at(".claude", "3.10.0"), at(".claude", "3.9.0"))).toBeNull();
+    expect(foreignRootWarning(at(".claude", "3.9.0"), at(".claude", "3.10.0"))).not.toBeNull();
+  });
+
   test("isPluginCacheRoot tells cache paths from dev trees, either slash direction", () => {
     expect(isPluginCacheRoot("C:\\Users\\x\\.claude\\plugins\\cache\\devlog\\devlog\\3.25.0")).toBe(true);
     expect(isPluginCacheRoot("/c/users/x/.claude/plugins/cache/devlog/devlog/3.26.0")).toBe(true);
