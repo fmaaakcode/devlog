@@ -17,6 +17,8 @@ export const INBOX_DICT = {
   "inbox.newsTitle": { en: "Something new to read, no answer needed", ar: "خبر جديد، لا يحتاج ردًا" },
   "inbox.report": { en: "Report", ar: "بلاغ" },
   "inbox.fyi": { en: "News", ar: "خبر" },
+  "inbox.direct": { en: "Direct", ar: "مباشرة" },
+  "inbox.st.direct": { en: "Sent", ar: "أُرسلت" },
   "inbox.st.news": { en: "Delivered", ar: "وصل" },
   "inbox.st.yours": { en: "Needs your answer", ar: "ينتظر ردك" },
   "inbox.empty": { en: "No messages. What projects send each other shows up here.", ar: "لا رسائل. ما ترسله المشاريع لبعضها يظهر هنا." },

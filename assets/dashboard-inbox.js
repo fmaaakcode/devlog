@@ -90,12 +90,13 @@ function render() {
     document.getElementById("inboxTitle").textContent = `${tr("inbox.title")} — ${project}`;
     const role = data.projects[project]?.role;
     const act = (m, action, as) => `<button ${BTN} data-action="${action}" data-num="${m.num}" data-as="${as || ""}">${tr(as ? `inbox.as.${as}` : "inbox.reject")}</button>`;
-    // The sender comes first and the arrow follows the reading direction.
-    const who = (name) => `<b>${esc(name)}</b>${data.projects[name]?.role?.kind === "specialist" ? ` <span style="font-size:0.7em;border:1px solid var(--gold);color:var(--gold);border-radius:4px;padding:0 4px">${tr("inbox.specialist")}</span>` : ""}`;
+    // The sender comes first and the arrow follows the reading direction. <bdi>: two
+    // Latin names in an Arabic line would otherwise swap and reverse the arrow.
+    const who = (name) => `<bdi><b>${esc(name)}</b></bdi>${data.projects[name]?.role?.kind === "specialist" ? ` <span style="font-size:0.7em;border:1px solid var(--gold);color:var(--gold);border-radius:4px;padding:0 4px">${tr("inbox.specialist")}</span>` : ""}`;
     const arrow = uiDir() === "rtl" ? "←" : "→";
     const status = (m) => {
         const s = m.outcome?.state;
-        if (!s) return [tr("inbox.st.news"), "--text2"];
+        if (!s) return [tr(m.kind === "direct" ? "inbox.st.direct" : "inbox.st.news"), "--text2"];
         if (s === "pending") return [tr(m.incoming ? "inbox.st.yours" : "inbox.st.pending"), "--gold"];
         return [`${outcomeText(m.outcome)}${s === "accepted" ? ` <span dir="ltr">#${m.num}</span>` : ""}`, s === "accepted" || s === "fixed" ? "--emerald" : "--text2"];
     };
@@ -104,9 +105,9 @@ function render() {
         const yours = m.incoming && m.outcome?.state === "pending";
         // Native <details>: one click opens the text, and it works from the keyboard.
         return `<details data-id="${esc(m.id)}" ${yours || opened.has(m.id) ? "open" : ""} style="border-bottom:1px solid var(--border)">
-            <summary style="display:grid;grid-template-columns:auto 3.2em 1fr auto auto;gap:12px;align-items:center;padding:10px 0;cursor:pointer;list-style:none">
+            <summary style="display:grid;grid-template-columns:auto 4em 1fr auto auto;gap:12px;align-items:center;padding:10px 0;cursor:pointer;list-style:none">
                 <span style="white-space:nowrap">${who(m.from)} <span style="color:var(--text2)">${arrow}</span> ${who(m.to)}</span>
-                <span style="font-size:0.85em;color:var(${m.kind === "report" ? "--gold" : "--text2"})">${tr(m.kind === "report" ? "inbox.report" : "inbox.fyi")}</span>
+                <span style="font-size:0.85em;color:var(${m.kind === "report" ? "--gold" : "--text2"})">${tr(`inbox.${m.kind}`)}</span>
                 <span dir="auto" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text2);min-width:0">${esc(m.text)}</span>
                 <span style="font-size:0.85em;font-weight:600;white-space:nowrap;color:var(${color})">${label}</span>
                 <span dir="ltr" style="font-size:0.8em;color:var(--text2);white-space:nowrap">${esc(localStamp(m.at).slice(5))}</span>

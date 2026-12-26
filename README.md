@@ -250,7 +250,7 @@ Add the rest from `hooks/hooks.json` the same way. The full set is:
 | `PreToolUse` · `Bash\|PowerShell` | `pre-release-hook.sh`, `pre-install-hook.sh` | release guard, install gate |
 | `PreToolUse` · `Write\|Edit` | `pre-standards.sh` | write gate |
 | `PreToolUse` · `Read` | `curl … /api/inject` | file brief before Claude reads a file with history |
-| `PostToolUse`, `Stop`, `Subagent*`, `Task*` | `curl … /api/hook` | event capture (changes, commands, sessions) |
+| `PostToolUse`, `Stop`, `Subagent*`, `Task*` | `curl … /api/hook` | event capture (changes, commands, sessions, and messages sent with `SendMessage` to another project) |
 | `Stop` | `parse-tags.sh` | tag capture + all response guards |
 | `SessionStart`, `Stop` (background, `asyncRewake`) | `mail-wait.sh` | wakes a silent session with the result of a release it asked for, and — only if you choose that in ⚙ → Messages between projects — when another project sends a message, or when a standing order of yours applies |
 

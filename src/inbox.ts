@@ -236,7 +236,7 @@ export function rejectMessage(data: DevLogData, project: string, num: number, re
   return { event: { kind: "rejected", project: profileById(data, m.from.id)?.[0] || m.from.name, num } };
 }
 
-function trimMessages(data: DevLogData): void {
+export function trimMessages(data: DevLogData): void {
   const settled = (data.messages || []).filter(m => m.status !== "pending" || (m.kind === "fyi" && m.readAt));
   if (settled.length <= MAX_SETTLED) return;
   const drop = new Set(settled.slice(0, settled.length - MAX_SETTLED).map(m => m.id));
@@ -355,7 +355,7 @@ export function arrivals(data: DevLogData, project: string, since: number): Arri
   const nameOf = (end: InboxMessage["from"]) => profileById(data, end.id)?.[0] || end.name;
   for (const m of id ? data.messages || [] : []) {
     if (m.to.id === id && Date.parse(m.timestamp) > since && (m.kind === "report" ? m.status === "pending" : !m.readAt)) {
-      out.push({ id: m.id, kind: m.kind, from: nameOf(m.from), num: m.num, text: m.text, at: m.timestamp });
+      out.push({ id: m.id, kind: m.kind === "report" ? "report" : "fyi", from: nameOf(m.from), num: m.num, text: m.text, at: m.timestamp });
     }
     if (m.from.id === id && m.kind === "report" && m.status !== "pending" && !m.outcomeSeen && Date.parse(m.resolvedAt || "") > since) {
       out.push({ id: m.id, kind: m.status, from: profileById(data, m.to.id)?.[0] || m.to.name, num: m.num, text: m.reason || m.text, at: m.resolvedAt || "" });

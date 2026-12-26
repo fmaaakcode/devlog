@@ -13,6 +13,7 @@ import { applyRelocation, ensureProjectIdentity } from "./project-identity";
 import { scanFreshProfile, applyPreservedScan } from "./scanner";
 import { generateStackMd, exportStatusMd } from "./export";
 import { runVulnScan } from "./vuln-scan";
+import { folderOf, parseDirect, recordDirect, sessionAddresses } from "./direct-messages";
 import { parseHookEvent, attributionCwd, storedCommandText } from "./hooks";
 import { warmAnalysis } from "./routes-stack";
 import { listArchiveMonths, readArchiveMonth } from "./event-archive";
@@ -56,6 +57,17 @@ export function makeEventRoutes({ pushEvent, scheduleRescan, isRealCwd, MANIFEST
           if (cwd && !isRealCwd(cwd)) {
             console.warn(`[/api/hook] ignoring event with non-existent/relative cwd='${cwd}' — no project created, no files written.`);
             return Response.json({ ok: true, skipped: "cwd-invalid" });
+          }
+
+          // A message to another session belongs on the messages page, not in the
+          // event log.
+          if (body.tool_name === "SendMessage") {
+            const msg = parseDirect(body);
+            const folder = msg && folderOf(await sessionAddresses(), msg.to);
+            if (!msg || !folder) return Response.json({ ok: true, recorded: false });
+            const recorded = await withData(d => recordDirect(d, cwd, folder, msg, String(body.session_id || "")), { touches: ["meta", "projects"] });
+            if (recorded) broadcast("inbox", { project: resolveProjectFor(await loadData(), cwd).name });
+            return Response.json({ ok: true, recorded });
           }
 
           // Phase 1 (no lock): decide on a scan and do the disk walk off the

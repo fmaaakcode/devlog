@@ -87,8 +87,9 @@ export interface ProjectRole { kind: "specialist"; desc?: string }
  *  `name`/`path` are what they were at send time, shown if that end is deleted. */
 export interface InboxMessage {
   id: string;
-  /** "report" waits for accept/reject; "fyi" is news and needs no answer. */
-  kind: "report" | "fyi";
+  /** "report" waits for accept/reject; "fyi" is news and needs no answer; "direct"
+   *  is a copy of what one session told another itself (direct-messages.ts). */
+  kind: "report" | "fyi" | "direct";
   from: { id: string; name: string; path: string };
   to: { id: string; name: string };
   text: string;

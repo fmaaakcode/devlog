@@ -67,3 +67,7 @@ A standing order is the user's own sentence for one event. When they say one («
 ## What the sender sees
 
 `-(ask:inbox)` in the sending folder lists what became of each report: waiting, accepted, rejected and why, done and in which version, or dropped. New answers are counted in the session-start line.
+
+## Messages sent with `SendMessage`
+
+A message one Claude Code session sends to another project's session with the built-in `SendMessage` tool also appears on the messages page of both projects, marked «Direct». It is a record for the user: no number, no answer, no alert, no standing order. It says the message was sent, not that it was read. Nothing to do for it.

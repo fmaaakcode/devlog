@@ -8,6 +8,7 @@ import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pidsAlive } from "../src/sessions";
 import type { Subprocess } from "bun";
 import { startServer, stopServer, waitForServer, asJson } from "./_helpers";
 // @ts-expect-error — bun resolves the asset as a genuine ES module at runtime
@@ -279,4 +280,15 @@ describe("#1143 GET /api/sessions attributes each session to a REGISTERED projec
     const j = await asJson<{ items: Array<{ sessionId: string }> }>(await fetch(`${BASE}/api/sessions?project=renamed`));
     expect(j.items.map(s => s.sessionId)).toEqual(["a"]);
   });
+});
+
+test("#1473 liveness is asked of the OS directly: a running and an exited pid", async () => {
+  const child = Bun.spawn([process.execPath, "-e", "0"], { stdout: "ignore", stderr: "ignore" });
+  await child.exited;
+  const alive = pidsAlive([process.pid, child.pid]);
+  expect([...alive]).toEqual([process.pid]);
+  const src = await read("src/sessions.ts");
+  const fn = src.match(/export async function readActiveSessions[\s\S]*?\n\}/)?.[0] ?? "";
+  expect(fn).toContain("pidsAlive(");
+  expect(fn).not.toContain("snapshotAllProcesses");
 });

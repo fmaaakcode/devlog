@@ -39,7 +39,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "Write|Edit|Read|Bash|PowerShell|Agent|EnterPlanMode|ExitPlanMode",
+        "matcher": "Write|Edit|Read|Bash|PowerShell|Agent|EnterPlanMode|ExitPlanMode|SendMessage",
         "hooks": [
           { "type": "command", "command": "curl -s -X POST \"http://127.0.0.1:${DEVLOG_PORT:-7777}/api/hook\" -H \"Content-Type: application/json\" -H \"X-DevLog-Project-Dir: ${CLAUDE_PROJECT_DIR:-}\" --data-binary @-", "timeout": 10 }
         ]

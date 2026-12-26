@@ -9,8 +9,8 @@
 // be far too expensive), the shell's own helper processes are filtered out
 // (SELF_NAMES) so DevLog never lists — or kills — the machinery it used to
 // look, and on macOS/Linux it returns empty instead of spawning a `powershell`
-// that isn't there on every poll. Session LIVENESS is portable: on POSIX it is
-// a signal-0 probe per pid, so /api/sessions works on every OS.
+// that isn't there on every poll. Session LIVENESS is portable: a signal-0
+// probe per pid, so /api/sessions works on every OS and never waits for WMI.
 //
 // The tree math (buildDescendantTree, pruneDescendantsAgainst) is pure and
 // exported for tests, separate from the I/O around it. Note the deliberate
@@ -50,7 +50,7 @@ export async function readActiveSessions(): Promise<ClaudeSession[]> {
       });
     } catch { /* malformed session record → skip this one, keep the rest */ }
   }
-  const aliveSet = await batchCheckAlive(sessions.map(s => s.pid));
+  const aliveSet = pidsAlive(sessions.map(s => s.pid));
   for (const s of sessions) s.alive = aliveSet.has(s.pid);
   return sessions;
 }
@@ -120,24 +120,16 @@ async function snapshotAllProcessesUncached(): Promise<WinProc[]> {
   }
 }
 
-async function batchCheckAlive(pids: number[]): Promise<Set<number>> {
+/** Which of these pids are running. Signal 0 delivers nothing: ESRCH means gone,
+ *  EPERM means alive but owned by someone else. Asked of the OS directly on every
+ *  platform. Windows used to go through the WMI snapshot, whose 4s limit a loaded
+ *  machine exceeds; the empty answer then read as «every session is dead» (#1473). */
+export function pidsAlive(pids: number[]): Set<number> {
   const alive = new Set<number>();
-  if (pids.length === 0) return alive;
-  // The WMI snapshot is Windows-only, so on macOS/Linux every session used to
-  // come back dead and /api/sessions was always empty there (#1143's e2e went
-  // red on both POSIX runners, v3.61.0 release prep). Signal 0 is the portable
-  // liveness probe: it delivers nothing, ESRCH means gone, EPERM means alive
-  // but owned by someone else. The process TREE stays Windows-only.
-  if (process.platform !== "win32") {
-    for (const pid of pids) {
-      try { process.kill(pid, 0); alive.add(pid); }
-      catch (e) { if ((e as NodeJS.ErrnoException).code === "EPERM") alive.add(pid); }
-    }
-    return alive;
+  for (const pid of pids) {
+    try { process.kill(pid, 0); alive.add(pid); }
+    catch (e) { if ((e as NodeJS.ErrnoException).code === "EPERM") alive.add(pid); }
   }
-  const snapshot = await snapshotAllProcesses();
-  const living = new Set(snapshot.map(p => p.pid));
-  for (const pid of pids) if (living.has(pid)) alive.add(pid);
   return alive;
 }
 
