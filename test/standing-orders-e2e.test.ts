@@ -54,7 +54,7 @@ describe("standing orders (E2E)", () => {
   test.skipIf(!BASH)("a release wakes the silent listener with the order, after its steps", async () => {
     const p = Bun.spawn([BASH as string, join(import.meta.dir, "..", "mail-wait.sh").replaceAll("\\", "/")], {
       stdin: new Blob([JSON.stringify({ session_id: "gh-open", hook_event_name: "Stop" })]), stdout: "pipe", stderr: "pipe",
-      env: { ...process.env, DEVLOG_PORT: String(PORT), CLAUDE_PROJECT_DIR: at("gh") },
+      env: { ...process.env, DEVLOG_PORT: String(PORT), CLAUDE_PROJECT_DIR: at("gh"), CLAUDE_CODE_ENTRYPOINT: "cli" },
     });
     const err = new Response(p.stderr).text();
     await Bun.sleep(1000);

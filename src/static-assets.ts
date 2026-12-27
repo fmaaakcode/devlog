@@ -44,6 +44,7 @@ import dashboardMailAlertJs from "../assets/dashboard-mail-alert.js" with { type
 import dashboardCardsJs from "../assets/dashboard-cards.js" with { type: "text" };
 import dashboardInboxJs from "../assets/dashboard-inbox.js" with { type: "text" };
 import pageI18nJs from "../assets/page-i18n.js" with { type: "text" };
+import faviconSvg from "../assets/favicon.svg" with { type: "text" };
 // Binary asset: the "file" loader yields a path (real on disk in dev, virtual
 // in the compiled fs) that Bun.file() can stream either way.
 import dashboardJpeg from "../assets/dashboard.jpeg" with { type: "file" };
@@ -83,5 +84,6 @@ export const STATIC_ASSETS: Record<string, Asset> = {
   "dashboard-cards.js": { text: dashboardCardsJs, mime: "application/javascript; charset=utf-8" },
   "dashboard-inbox.js": { text: dashboardInboxJs, mime: "application/javascript; charset=utf-8" },
   "page-i18n.js": { text: pageI18nJs, mime: "application/javascript; charset=utf-8" },
+  "favicon.svg": { text: faviconSvg, mime: "image/svg+xml" },
   "dashboard.jpeg": { file: dashboardJpeg, mime: "image/jpeg" },
 };

@@ -7,7 +7,7 @@
 import { test, expect } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { STATIC_ASSETS } from "../src/static-assets";
+import { STATIC_ASSETS, STATIC_HTML } from "../src/static-assets";
 
 const ASSETS = join(import.meta.dir, "..", "assets");
 
@@ -31,4 +31,11 @@ test("every /assets/ file an HTML page references is registered in STATIC_ASSETS
     for (const m of src.matchAll(/(?:src|href)="\/assets\/([\w.-]+)"/g)) if (!STATIC_ASSETS[m[1]]) missing.push(`${f} → ${m[1]}`);
   }
   expect(missing).toEqual([]);
+});
+
+test("every page the server serves shows the DevLog tab icon", () => {
+  for (const [name, html] of Object.entries(STATIC_HTML)) {
+    expect(`${name}: ${html.includes('<link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">')}`).toBe(`${name}: true`);
+  }
+  expect(STATIC_ASSETS["favicon.svg"].mime).toBe("image/svg+xml");
 });

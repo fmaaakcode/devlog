@@ -7,6 +7,11 @@
 # picked up on its own. All decisions (the user's setting, once per message, the
 # hourly limit) are the server's — see src/mail-wait.ts:
 #   200 + text → wake · 202 → ask again · anything else → leave
+
+# `claude -p` answers once and exits, but not before its background hooks do:
+# waiting here kept it from ever ending. Nobody is there to wake anyway.
+[ "${CLAUDE_CODE_ENTRYPOINT:-}" = "sdk-cli" ] && exit 0
+
 PORT="${DEVLOG_PORT:-7777}"
 PAYLOAD="$(cat)"
 SID="$(printf '%s' "$PAYLOAD" | sed -n 's/^[^}]*"session_id" *: *"\([A-Za-z0-9_-]*\)".*/\1/p' | head -n 1)"

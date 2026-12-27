@@ -86,10 +86,10 @@ describe("inbox (E2E)", () => {
   }, 60000);
 
   describe.skipIf(!BASH)("mail-wait.sh, as Claude Code runs it", () => {
-    const wait = (dir: string, session: string) => {
+    const wait = (dir: string, session: string, entrypoint = "cli") => {
       const p = Bun.spawn([BASH as string, join(import.meta.dir, "..", "mail-wait.sh").replaceAll("\\", "/")], {
         stdin: new Blob([JSON.stringify({ session_id: session, hook_event_name: "Stop" })]), stdout: "pipe", stderr: "pipe",
-        env: { ...process.env, DEVLOG_PORT: String(TEST_PORT), CLAUDE_PROJECT_DIR: at(dir) },
+        env: { ...process.env, DEVLOG_PORT: String(TEST_PORT), CLAUDE_PROJECT_DIR: at(dir), CLAUDE_CODE_ENTRYPOINT: entrypoint },
       });
       return { p, done: (async () => ({ err: await new Response(p.stderr).text(), code: await p.exited }))() };
     };
@@ -102,6 +102,17 @@ describe("inbox (E2E)", () => {
       expect((await mode(null, "alpha")).status).toBe(200);
       const c = await asJson(await fetch(`${BASE}/api/injection/config?project=alpha`));
       expect([c.effective.mailAlert, c.override]).toEqual(["prompt", {}]);
+    }, 30000);
+
+    test("never holds `claude -p` open, while an open conversation keeps waiting", async () => {
+      await mode("now", "alpha");
+      const open = wait("alpha", "p-open"), print = wait("alpha", "p-print", "sdk-cli");
+      const late = Bun.sleep(8000).then(() => "still waiting");
+      expect(await Promise.race([print.done, late])).toEqual({ err: "", code: 0 });
+      await Bun.sleep(3000);                                     // past the server's grace
+      expect(open.p.exitCode).toBeNull();
+      await mode(null, "alpha");
+      expect((await open.done).code).toBe(0);
     }, 30000);
 
     test("the release this session asked for reports back by itself — green after its steps, red with the reason", async () => {
