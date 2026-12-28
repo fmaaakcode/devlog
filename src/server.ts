@@ -248,7 +248,7 @@ async function doInject(body: Record<string, unknown>) {
             if (cat.length) catalogNames = formatCatalogNames(cat);
           } catch (e) { softFail("doInject.scanCatalog", e); }
         }
-        const built = buildContext(data, name, type, { sessionId, userPrompt, catalogNames, filePath: injFile });
+        const built = buildContext(data, name, type, { sessionId, userPrompt, catalogNames, filePath: injFile, headless: body.entrypoint === "sdk-cli" });
         // Prepend the protocol primer for plugin sessions (SessionStart only).
         // The `plugin` flag comes per-request from the inject hook (?plugin=1),
         // so the primer reaches every plugin session regardless of which one

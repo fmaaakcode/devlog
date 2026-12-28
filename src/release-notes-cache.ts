@@ -60,6 +60,7 @@ const inFlight = new Map<string, Promise<unknown>>();
 export async function gatherNotes(
   root: string, eco: string, name: string, versions: VersionEntry[],
   resolveRef: () => Promise<RepoRef | null>, get: HttpGet, now: Date = new Date(),
+  read: typeof fetchNotes = fetchNotes,
 ): Promise<GatheredNotes> {
   const key = `${root}|${eco}:${name}`;
   const run = (inFlight.get(key) ?? Promise.resolve()).catch(() => undefined).then(async (): Promise<GatheredNotes> => {
@@ -73,7 +74,7 @@ export async function gatherNotes(
       return { notes: versions.map(v => have[v.version]), ref, problems: [], stale: [] };
     }
     ref = (await resolveRef()) ?? ref;
-    const got: FetchNotesResult = ref ? await fetchNotes(name, ref, need, get, now) : { notes: new Map(), problems: [{ what: "repo", why: "not-found" }] };
+    const got: FetchNotesResult = ref ? await read(name, ref, need, get, now) : { notes: new Map(), problems: [{ what: "repo", why: "not-found" }] };
     const stale: string[] = [];
     const fresh: Record<string, NoteEntry> = {};
     const notes = versions.map(v => {

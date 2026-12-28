@@ -81,10 +81,12 @@ export function parseLibNames(raw: string): LibRequest[] {
 export interface LibAdviceItem {
   name: string;
   eco: string;
-  verdict: "ok" | "ok-unverified" | "no-clean" | "no-mature" | "not-found" | "unsupported-eco" | "invalid-name" | "need-full-path" | "registry-disabled";
+  verdict: "ok" | "ok-unverified" | "no-clean" | "no-mature" | "not-found" | "unsupported-eco" | "invalid-name" | "need-full-path" | "registry-disabled" | "language";
   /** The exact version to install (ok / ok-unverified only). */
   suggest?: string;
   suggestAgeDays?: number | null;
+  /** language only: what it is, properly spelled. */
+  label?: string;
   /** Newest stable release, for context when it differs from `suggest`. */
   latest?: string;
   latestAgeDays?: number | null;
@@ -124,6 +126,11 @@ export interface AdvisorDeps {
   /** DEVLOG_VULN_CHECK_DISABLED: no OSV round-trip — picks stay maturity-only
    *  (`ok-unverified`), pins get no vulnerability verdict. */
   osvDisabled?: boolean;
+  /** The language an UNPREFIXED name stands for ("python" → "Python"), or null.
+   *  Registries hold unrelated packages under those names (npm's `python` is a
+   *  2015 leftover), so a bare one is answered, never priced; `npm:node` asks
+   *  for the package on purpose and passes. */
+  language?: (name: string) => string | null;
 }
 
 const OSV_SILENT: PkgVuln = {
@@ -155,6 +162,8 @@ export async function adviseLibraries(
     const eco = req.eco || defaultEco;
     const base: LibAdviceItem = { name: req.name, eco, verdict: "not-found" };
     if (!NAME_RE.test(req.name)) { out.push({ ...base, verdict: "invalid-name" }); continue; }
+    const label = req.eco ? null : deps.language?.(req.name);
+    if (label) { out.push({ ...base, verdict: "language", label }); continue; }
     if (!HISTORY_ECOS.has(eco)) { out.push({ ...base, verdict: "unsupported-eco" }); continue; }
     // Go: the proxy only knows FULL module paths (`github.com/jackc/pgx/v5`) —
     // a short name (`pgx`) is refused explicitly rather than searched-and-

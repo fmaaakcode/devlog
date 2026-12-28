@@ -3,7 +3,7 @@
         import { mountCards } from "./dashboard-cards.js";
         import { fetchSummary, refreshActiveView, currentVerdicts, buildTagsHtml } from "./dashboard-data.js";
         import { getProjectTags, projectFromHash, selectProject, registryUrl } from "./dashboard-project.js";
-        import { extIcons, renderActivePlanCard, renderChangesCard, buildTodosHtml, fragileFilesHtml } from "./dashboard-panels.js";
+        import { extIcons, renderActivePlanCard, renderChangesCard, buildTodosHtml } from "./dashboard-panels.js";
         import { buildDocsHtml, refreshDocsCard } from "./dashboard-docs-card.js";
         import { t as tr, locale, uiDir } from "./dashboard-i18n.js";
         import { cssVar } from "./theme.js";
@@ -325,30 +325,26 @@
                 const m = String(content).match(/^(@?[^\s@]+)@([^\s—]+)/);
                 return m ? { name: m[1], version: m[2], info: vulnResults[m[1]] || null } : null;
             };
-            // Two-line library row used by both "ثغرات مُصلحة" (kind=fix) and
-            // "مكتبات قديمة" (kind=latest). Top line is LTR (English versions);
-            // bottom caption is RTL Arabic so the date isn't mistaken for a
-            // discovery date — the label makes intent explicit.
-            const libRow = (content, kind, opts) => {
-                const accent = opts.accent;          // CSS var, e.g. var(--gold)
-                const iconChar = opts.icon;          // ↻ / ✓
-                const strike = opts.strike || false; // line-through current ver
-                const opacity = opts.opacity || 1;
+            // Two-line library row for "مكتبات قديمة". Top line is LTR (English
+            // versions); bottom caption is RTL Arabic so the date isn't mistaken
+            // for a discovery date — the label makes intent explicit.
+            const libRow = (content) => {
+                const accent = 'var(--gold)', iconChar = '&#8635;';
                 const parsed = parsePkg(content);
                 if (!parsed) {
-                    return `<div dir="ltr" style="display:flex;align-items:center;gap:6px;padding:3px 0;font-size:0.72em;opacity:${opacity}">
+                    return `<div dir="ltr" style="display:flex;align-items:center;gap:6px;padding:3px 0;font-size:0.72em">
                         <span style="color:${accent};flex-shrink:0">${iconChar}</span>
                         <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:${accent}">${esc(content)}</span>
                     </div>`;
                 }
                 const v = parsed.info;
-                const target = v ? (kind === 'fix' ? (v.fixVersion || v.latestVersion) : v.latestVersion) : '';
-                const dateStr = v ? (kind === 'fix' ? v.fixReleaseDate : v.latestReleaseDate) : '';
-                const days = v ? (kind === 'fix' ? v.daysSinceFix : v.daysSinceLatest) : null;
+                const target = v ? v.latestVersion : '';
+                const dateStr = v ? v.latestReleaseDate : '';
+                const days = v ? v.daysSinceLatest : null;
                 const firstAge = v && typeof v.daysSinceFirstNewer === 'number' ? v.daysSinceFirstNewer : days; // oldest newer release: ⏳ only when ALL newer ones are <7d
-                const isFresh = kind === 'latest' && typeof firstAge === 'number' && firstAge < 7;
-                const behindPart = kind === 'latest' && v?.behind > 1 && typeof firstAge === 'number' ? tr("sec.behindPart", { n: v.behind, d: firstAge }) : '';
-                const dateLabel = kind === 'fix' ? tr("sec.fixReleased") : tr("sec.latestReleased");
+                const isFresh = typeof firstAge === 'number' && firstAge < 7;
+                const behindPart = v?.behind > 1 && typeof firstAge === 'number' ? tr("sec.behindPart", { n: v.behind, d: firstAge }) : '';
+                const dateLabel = tr("sec.latestReleased");
                 // toISOString THROWS on an unparsable date — one «unknown» from a
                 // registry took down the whole security card and project view
                 // (#1155). An invalid stamp simply shows no date.
@@ -358,16 +354,15 @@
                     ? `<div dir="${uiDir()}" style="margin-inline-start:22px;color:${isFresh ? 'var(--gold)' : 'var(--text2)'};font-size:0.85em;padding-top:1px">
                           ${isFresh ? '⏳ ' : ''}${esc(behindPart)}${esc(dateLabel)}${typeof days === 'number' ? tr("sec.daysAgoPart", { d: days }) : ''}${datePart ? ` · ${esc(datePart)}` : ''}
                        </div>` : '';
-                const verStyle = strike ? 'text-decoration:line-through;color:var(--text2)' : `color:${accent}`;
                 const url = registryUrl(project?.language, parsed.name);
                 const nameEl = url
                     ? `<a href="${esc(url)}" target="_blank" rel="noopener" title="${tr("lib.openVerify")}" style="color:${accent};font-weight:600;text-decoration:none;cursor:pointer">${esc(parsed.name)}</a>`
                     : `<span style="color:${accent};font-weight:600">${esc(parsed.name)}</span>`;
-                return `<div style="padding:5px 0;font-size:0.72em;opacity:${opacity}">
+                return `<div style="padding:5px 0;font-size:0.72em">
                     <div dir="ltr" style="display:flex;align-items:center;gap:6px;white-space:nowrap;overflow:hidden">
                         <span style="color:${accent};flex-shrink:0">${iconChar}</span>
                         ${nameEl}
-                        <span style="${verStyle}">${esc(parsed.version)}</span>
+                        <span style="color:${accent}">${esc(parsed.version)}</span>
                         ${target ? `<span style="color:var(--text2)">→</span><span style="color:${accent}">${esc(target)}</span>` : ''}
                     </div>
                     ${caption}
@@ -393,13 +388,7 @@
             // here — an item the user parked must not read as pressing red debt.
             const isUpcoming = b => (v ? upcomingIds.has(b.id) : !!b.upcoming);
             const openSec = securityTags.filter(s => !secClosed(s));
-            const closedSec = securityTags.filter(secClosed);
             const openBugs = bugFounds.filter(b => !bugClosed(b) && !isUpcoming(b));
-            const closedBugs = bugFounds.filter(bugClosed);
-
-            if (securityTags.length + openBugs.length + closedBugs.length === 0 && outdatedTags.length === 0) {
-                return `<div style="color:var(--text2);font-size:0.75em;padding:10px;text-align:center">${tr("sec.none")}</div>`;
-            }
 
             let h = '';
 
@@ -438,9 +427,9 @@
                     </div>`;
                 }
             }
-            // Order rule (user directive 2026-07-06): everything OPEN/actionable
-            // first — open security, open bugs, then the outdated libraries —
-            // and the CLOSED (historic) lists always sit at the bottom.
+            // Order: open security, open bugs, then the outdated libraries. Closed
+            // items are not listed here (user decision 2026-12-27): the tags card
+            // holds them and the stats strip counts them.
             if (outdatedTags.length > 0) {
                 // Supply-chain safety: when latest is very fresh (< 7 days),
                 // libRow renders the gold ⏳ warning. Recent npm/crates
@@ -449,26 +438,10 @@
                 // were the attack vector.
                 h += `<div style="font-size:0.7em;color:var(--text2);margin:8px 0 4px">${tr("sec.outdatedLibs")}</div>`;
                 for (const o of outdatedTags) {
-                    h += libRow(o.content, 'latest', { accent: 'var(--gold)', icon: '&#8635;' });
+                    h += libRow(o.content);
                 }
             }
-            h += fragileFilesHtml();   // «الأكثر كسرًا» (#557) — قبل قوائم المُغلق التاريخية
-            if (closedSec.length > 0) {
-                h += `<div style="font-size:0.7em;color:var(--text2);margin:8px 0 4px;border-top:1px solid var(--border);padding-top:8px">${tr("sec.fixedVulns")}</div>`;
-                for (const s of closedSec) {
-                    h += libRow(s.content, 'fix', { accent: 'var(--emerald)', icon: '&#10003;', strike: true, opacity: 0.6 });
-                }
-            }
-            if (closedBugs.length > 0) {
-                h += `<div style="font-size:0.7em;color:var(--text2);margin:8px 0 4px">${tr("sec.fixedBugs")}</div>`;
-                for (const b of closedBugs) {
-                    h += `<div style="display:flex;align-items:center;gap:6px;padding:3px 0;font-size:0.72em;opacity:0.6">
-                        <span style="color:var(--emerald)">&#10003;</span>
-                        <span style="flex:1;text-decoration:line-through;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(b.content)}</span>
-                    </div>`;
-                }
-            }
-            return h;
+            return h || `<div style="color:var(--text2);font-size:0.75em;padding:10px;text-align:center">${tr("sec.none")}</div>`;
         }
 
         // ===== Filters =====
@@ -502,6 +475,7 @@
             preToolUseRead:   { label: "PreToolUse(Read)", get sub() { return tr("inj.subPreRead"); },       dynamic: true },
             outdatedLibs:     { get label() { return tr("inj.outdatedLabel"); }, get sub() { return tr("inj.outdatedSub"); }, dynamic: true },
             describeNudge:    { get label() { return tr("inj.descLabel"); },     get sub() { return tr("inj.descSub"); },     dynamic: true },
+            toolchainNews:    { get label() { return tr("inj.toolchainLabel"); }, get sub() { return tr("inj.toolchainSub"); }, dynamic: true },
             upcomingItems:    { get label() { return tr("inj.upcomingLabel"); }, get sub() { return tr("inj.upcomingSub"); }, dynamic: true },
             claudeMd:         { label: "CLAUDE.md",        get sub() { return tr("inj.claudeMdSub"); },      dynamic: false },
             contextMd:        { label: ".devlog/context.md", get sub() { return tr("inj.contextMdSub"); },   dynamic: false },
@@ -630,7 +604,7 @@
                 ? `<div class="inj-override-note">${tr("inj.overrideNote")} <button class="inj-clear-override" data-action="clear-injection-override">${tr("inj.clearOverride")}</button></div>`
                 : "";
 
-            const dynamicRows = ["sessionStart","userPromptSubmit","preToolUseRead","outdatedLibs","describeNudge","upcomingItems"].map(k => {
+            const dynamicRows = ["sessionStart","userPromptSubmit","preToolUseRead","outdatedLibs","describeNudge","toolchainNews","upcomingItems"].map(k => {
                 const m = injTypeMeta[k];
                 return `<div class="inj-toggle-row">
                     <div>

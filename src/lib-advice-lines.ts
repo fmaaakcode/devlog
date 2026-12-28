@@ -18,6 +18,7 @@ export interface LibAdviceItem {
   notices?: number;
   noticeNote?: string;
   deprecated?: boolean;
+  label?: string;
 }
 
 export function formatLibAdviceLines(items: LibAdviceItem[], L: (en: string, ar: string) => string): string[] {
@@ -58,6 +59,8 @@ export function formatLibAdviceLines(items: LibAdviceItem[], L: (en: string, ar:
           : `  ${it.name} — ${L("could not detect this project's ecosystem — prefix the name and re-ask: npm:/pypi:/crates:/go:/nuget:", "لم أتعرّف على نظام هذا المشروع — أضِف بادئة للاسم وأعد السؤال: npm:/pypi:/crates:/go:/nuget:")}`;
       case "need-full-path":
         return `  ${it.name} — ${L("Go needs the FULL module path (e.g. go:github.com/jackc/pgx/v5) — the proxy knows no short names, and guessing one is typo-squatting territory. Re-ask with the import path.", "Go يتطلب مسار الوحدة الكامل (مثل go:github.com/jackc/pgx/v5) — البروكسي لا يعرف الأسماء القصيرة، وتخمينها باب typo-squatting. أعد السؤال بمسار الاستيراد.")}`;
+      case "language":
+        return `  ${it.name} — ${L(`${it.label} is a language/runtime, not a library: nothing to add. What changed in it: -(ask:upgrade) ${it.name}. If you really mean the package of that name, say so with a prefix, e.g. npm:${it.name}`, `${it.label} لغة أو أداة تشغيل وليست مكتبة: لا شيء يُضاف. لمعرفة الجديد فيها: -(ask:upgrade) ${it.name}. وإن قصدت الحزمة التي تحمل هذا الاسم فاكتبها ببادئة، مثل npm:${it.name}`)}`;
       case "invalid-name":
         return `  ${it.name} — ${L("invalid package name — refused", "اسم حزمة غير صالح — مرفوض")}`;
       case "registry-disabled":

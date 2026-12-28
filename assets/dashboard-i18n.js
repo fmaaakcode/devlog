@@ -190,7 +190,7 @@ export const DICT = {
   "err.renderProject": { en: "The server answered, but rendering \"{name}\" failed: {msg}", ar: "أجاب الخادم لكن تعذّر عرض \"{name}\": {msg}" },
   "err.badHash": { en: "The #project= link in the address bar is malformed and was ignored", ar: "رابط #project= في شريط العنوان مشوَّه وتم تجاهله" },
   "sess.loadFail": { en: "Failed to load sessions & processes: {msg}", ar: "فشل تحميل الجلسات والعمليات: {msg}" },
-  "models.loadFail": { en: "Failed to load model performance: {msg}", ar: "فشل تحميل أداء النماذج: {msg}" },
+  "models.loadFail": { en: "Failed to load work quality: {msg}", ar: "فشل تحميل جودة العمل: {msg}" },
   "inj.saveFail": { en: "Saving the injection setting failed: {msg}", ar: "فشل حفظ إعداد الحقن: {msg}" },
   "scan.failed": { en: "Rescan failed: {msg}", ar: "فشلت إعادة المسح: {msg}" },
   "stack.saveFail": { en: "Layout not saved: {msg}", ar: "لم يُحفظ الترتيب: {msg}" },
@@ -221,7 +221,6 @@ export const DICT = {
   "sec.fragileOpen": { en: " — {n} of them still open", ar: " — منها {n} ما زال مفتوحًا" },
   "sec.none": { en: "No security issues", ar: "لا توجد مشاكل أمنية" },
   "card.security": { en: "SECURITY & BUGS", ar: "الأمان والأخطاء" },
-  "sec.fixReleased": { en: "fix released", ar: "صدر الفيكس" },
   "sec.latestReleased": { en: "newest version released", ar: "صدر أحدث إصدار" },
   "sec.behindPart": { en: "{n} releases behind · first newer {d} days ago · ", ar: "متأخر {n} إصدارات · أول إصدار أحدث منذ {d} يوم · " },
   "sec.daysAgoPart": { en: " {d} days ago", ar: " منذ {d} يوم" },
@@ -233,8 +232,6 @@ export const DICT = {
   "sec.openVulns": { en: "Open vulnerabilities", ar: "ثغرات مفتوحة" },
   "sec.openBugs": { en: "Open bugs", ar: "أخطاء مفتوحة" },
   "sec.outdatedLibs": { en: "Outdated libraries", ar: "مكتبات قديمة" },
-  "sec.fixedVulns": { en: "Fixed vulnerabilities", ar: "ثغرات مُصلحة" },
-  "sec.fixedBugs": { en: "Fixed bugs", ar: "أخطاء مُصلحة" },
 
   // ===== tasks card =====
   "todos.emptyUpcoming": {
@@ -271,7 +268,7 @@ export const DICT = {
   "sess.refreshFail": { en: "Failed to refresh processes: {msg}", ar: "فشل تحديث العمليات: {msg}" },
 
   // ===== model stats =====
-  "models.title": { en: "Model performance: {name} 🤖", ar: "أداء النماذج: {name} 🤖" },
+  "models.title": { en: "Work quality: {name} 📊", ar: "جودة العمل: {name} 📊" },
   "models.explainer": {
     en: "From the project's actual log: every tag is attributed to the model that wrote it (since v3.30.0). \"Regressed\" = its fix was later reopened ⟲ · \"No test\" = fixes that touched no test file, out of those judgeable.",
     ar: "من سجل المشروع الفعلي: كل تاق منسوب للنموذج الذي كتبه (منذ v3.30.0). «انتكس» = إصلاحه عاد وانفتح ⟲ · «بلا اختبار» = إصلاحات لم تلمس ملف اختبار من أصل القابل للحكم.",
@@ -439,10 +436,10 @@ export const DICT = {
     en: "Client-facing status report: capabilities, latest release and reliability — counts only, no internals or security details",
     ar: "تقرير حالة موجّه للعميل: قدرات النظام وآخر إصدار والاعتمادية — أعداد فقط بلا تفاصيل داخلية أو أمنية",
   },
-  "hdr.modelStats": { en: "Model stats", ar: "أداء النماذج" },
+  "hdr.modelStats": { en: "Work quality", ar: "جودة العمل" },
   "hdr.modelStatsTitle": {
-    en: "Model performance from your actual log: who opened reports and who fixed them, whose fixes regressed, and who shipped a fix without a test",
-    ar: "أداء النماذج من سجلك الفعلي: من فتح البلاغات ومن أصلحها، إصلاحات من انتكست، ومن شحن إصلاحًا بلا اختبار",
+    en: "From your actual log: which model fixed what, whose fixes regressed, who shipped a fix without a test, and which files break most",
+    ar: "من سجلك الفعلي: أي نموذج أصلح ماذا، إصلاحات من انتكست، من شحن إصلاحًا بلا اختبار، وأي الملفات أكثر كسرًا",
   },
   "hdr.sessionsTitle": { en: "Active Claude sessions", ar: "جلسات Claude النشطة" },
   "rtPop.engine": { en: "Engine", ar: "المحرك" },
@@ -499,6 +496,11 @@ export const DICT = {
   "inj.descSub": {
     en: "Nudge Claude to add a missing desc/about. Works even with session-start injection off",
     ar: "تنبيه كلود لإضافة desc/about الناقصَين. يعمل حتى مع إطفاء «حقن البداية»",
+  },
+  "inj.toolchainLabel": { en: "New Rust / Bun release", ar: "إصدار جديد من Rust أو Bun" },
+  "inj.toolchainSub": {
+    en: "Tell Claude once per release, so it compares the release notes with this project",
+    ar: "إخبار كلود مرة واحدة لكل إصدار، ليقارن ملاحظاته بهذا المشروع",
   },
   "inj.upcomingLabel": { en: "Upcoming line", ar: "سطر القادمة" },
   "inj.upcomingSub": {

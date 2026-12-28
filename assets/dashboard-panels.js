@@ -27,9 +27,9 @@
         // card and reset every card's scroll, reading as a full reload).
         // «الأكثر كسرًا» (#557): أعلى الملفات تكرارًا في بلاغات bug/security —
         // من حكم الخادم (verdicts.fragile) لا من مرآة عدّ في الواجهة، فلا انحراف
-        // عن سطر retro المشتق من نفس المجموعة. يسكن هنا لا في tree-ws لأن سقف
-        // ميزانية tree-ws مجمّد؛ بطاقة الأمان تستدعيه سطرًا واحدًا.
-        export function fragileFilesHtml() {
+        // عن سطر retro المشتق من نفس المجموعة. تاريخ لا بند مفتوح، فمكانه نافذة
+        // «جودة العمل» لا بطاقة الأمان (قرار المستخدم 2026-12-27).
+        function fragileFilesHtml() {
             const { v } = currentVerdicts();
             const list = v?.fragile || [];
             if (!list.length) return '';
@@ -213,7 +213,7 @@
             modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
         }
 
-        // «أداء النماذج» (#695 follow-up): scorecard modal — من فتح، من أصلح،
+        // «جودة العمل» — كانت «أداء النماذج» (#695 follow-up): scorecard modal — من فتح، من أصلح،
         // إصلاحات مين انتكست (⟲)، ومين شحن إصلاحًا بلا اختبار. نافذة عند الطلب
         // لا بطاقة دائمة: البيانات صغيرة (نماذج معدودة) وجمهورها لحظة قرار.
         export async function openModelStatsPanel(projectName) {
@@ -261,6 +261,7 @@
                         <tbody>${rows}</tbody>
                     </table>` : `<div style="color:${loadError ? 'var(--pink)' : 'var(--text2)'};font-size:0.9em;padding:12px 0">${loadError ? esc(tr("models.loadFail", { msg: loadError })) : tr("models.empty")}</div>`}
                     ${res?.unattributed ? `<div style="color:var(--text2);font-size:0.75em;margin-top:12px">${tr("models.unattributed", { n: res.unattributed })}</div>` : ''}
+                    ${fragileFilesHtml()}
                 </div>`;
             modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
         }

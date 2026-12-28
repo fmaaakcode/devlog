@@ -76,7 +76,7 @@ PAYLOAD="$(cat)"
 # project attribution — the payload cwd follows the shell's persistent `cd` and
 # used to mint phantom subfolder projects. Empty when run outside a hook.
 inject() {
-  printf '%s' "$PAYLOAD" | curl -s -X POST "http://127.0.0.1:$PORT/api/inject$QUERY" -H "Content-Type: application/json" -H "X-DevLog-Hook-Root: $DIR" -H "X-DevLog-Project-Dir: ${CLAUDE_PROJECT_DIR:-}" --data-binary @-
+  printf '%s' "$PAYLOAD" | curl -s -X POST "http://127.0.0.1:$PORT/api/inject$QUERY" -H "Content-Type: application/json" -H "X-DevLog-Hook-Root: $DIR" -H "X-DevLog-Project-Dir: ${CLAUDE_PROJECT_DIR:-}" -H "X-DevLog-Entrypoint: ${CLAUDE_CODE_ENTRYPOINT:-}" --data-binary @-
 }
 
 # Off switch: set DEVLOG_AUTOSTART_OFF=1 in your environment to skip the

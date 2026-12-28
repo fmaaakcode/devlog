@@ -19,6 +19,8 @@ import { REGISTRY_CHECK_DISABLED, VULN_CHECK_DISABLED } from "./check-flags";
 import { enumerateDepTree } from "./lockfile-tree";
 import { resolveCacheDir } from "./release-notes-cache";
 import { markAsked, parseUpgradeArg, pendingUpgrades, prepareUpgrade, wasAsked } from "./upgrade-notes";
+import { coversLatest, prepareToolchain, toolchainLabel, toolchainName } from "./toolchain-notes";
+import { markReviewed, reviewedVersion } from "./toolchain-news";
 import type { ProjectProfile } from "./types";
 
 type ApiReq = Bun.BunRequest;
@@ -71,7 +73,9 @@ export function makeScanRoutes({ checkAndRescanIfStale }: ScanRouteDeps): Record
           const defaultEco = defaultEcoFor(data.projects[project], ecoMap);
           // Same kill switches as the scan/audit routes (audit 2026-08-18): the
           // advisor is the one outbound path the flags used to miss.
-          const flags = { registryDisabled: REGISTRY_CHECK_DISABLED, osvDisabled: VULN_CHECK_DISABLED };
+          // A project that already has a library of that name means the library.
+          const own = new Set((data.projects[project]?.libraries || []).map(l => l.name));
+          const flags = { registryDisabled: REGISTRY_CHECK_DISABLED, osvDisabled: VULN_CHECK_DISABLED, language: (n: string) => own.has(n) ? null : toolchainLabel(n) };
           const items = (await adviseLibraries(defaultEco, requests, flags)).map(it =>
             it.suggest ? { ...it, installCmd: installCmd(it.eco, it.name, it.suggest) } : it);
           return Response.json({ project, items, ...(REGISTRY_CHECK_DISABLED ? { disabled: "registry" } : {}) });
@@ -94,6 +98,16 @@ export function makeScanRoutes({ checkAndRescanIfStale }: ScanRouteDeps): Record
           const libraries = (proj?.libraries || [])
             .map(l => ({ name: l.name, version: l.version, eco: l.eco || ecoMap[proj.language] || "" }))
             .filter(l => !arg.eco || l.eco === arg.eco);
+          // `rust` / `bun` is the language itself, unless a library here has that name.
+          const tool = arg.eco || libraries.some(l => l.name === arg.name) ? null : toolchainName(arg.name);
+          if (tool) {
+            const a = await prepareToolchain({
+              projectPath: proj?.path || "", profile: proj, name: tool, target: arg.target,
+              cacheRoot: resolveCacheDir(DATA_DIR), reviewed: project ? reviewedVersion(project, tool) : undefined,
+            }, { registryDisabled: REGISTRY_CHECK_DISABLED });
+            if (project && a.latest && coversLatest(a)) await markReviewed(project, tool, a.latest);
+            return Response.json({ project, ...a });
+          }
           const answer = await prepareUpgrade({
             projectPath: proj?.path || "", libraries, name: arg.name, target: arg.target,
             tree: proj?.path ? await enumerateDepTree(proj.path) : [], cacheRoot: resolveCacheDir(DATA_DIR),

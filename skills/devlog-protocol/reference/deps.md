@@ -20,6 +20,7 @@ Before **adding a new dependency**, ask DevLog instead of researching versions y
 | `-(ask:lib) astro zod` | The exact version to install for each name (up to 8) |
 | `-(ask:lib) crates:serde pypi:requests` | Prefix overrides the project's ecosystem (`npm:`/`pypi:`/`crates:`/`go:`/`nuget:`) |
 | `-(ask:lib) go:github.com/jackc/pgx/v5` | Go takes the FULL module path (the import path) — short names are refused, never guessed. A full path routes to Go even without the prefix |
+| `-(ask:lib) npm:node` | A bare `node`, `rust`, `python`… is answered as the language it is; the prefix says you mean the package |
 
 The suggestion is the newest **stable** release **≥7 days old** (the dependency-maturity rule) that **OSV certifies clean** — vulnerable candidates are stepped past with the reason shown. Guarantees: never a pre-release, never a version younger than 7 days, never a knowingly vulnerable version (a package with no clean matured release is reported, not recommended), and never a near-miss name guess — an unknown name is refused (typo-squatting). If OSV doesn't answer, the maturity pick is flagged as carrying no security certificate. Then install with the returned command — don't substitute blind `@latest`.
 
@@ -35,7 +36,11 @@ The suggestion is the newest **stable** release **≥7 days old** (the dependenc
 | `-(ask:upgrade) hono@5.0.3` | Stop at a named version |
 | `-(ask:upgrade) crates:uuid` | Pick the ecosystem when both npm and Rust have the name here |
 
-One library per line; npm and Rust (crates.io). The reply opens with the **known vulnerabilities of the installed version** (OSV): notes do not always say that a fix was a security fix, so compare each one with the code. The notes come from GitHub releases — read from each release's own page when the hourly API quota is out — then the repository's CHANGELOG.md. A link marked *inferred* was found by number alone in a repository holding several libraries: check that its text is about yours. Short ones arrive in the reply; long ones are written to `.devlog/upgrades/<library>.md` with a line range per release — read all of it, in parts. They are stored once per machine (`~/.devlog/cache/releases/`), so a second project fetches nothing.
+| `-(ask:upgrade) rust` · `-(ask:upgrade) bun` | The language itself: every release since the minimum the project declares (`rust-version`, `engines.bun`), or since this machine's version when it declares none. `rust@1.100.0` stops there |
+
+**The language.** When a new Rust or Bun comes out, the session start says so once per release per project: answer the user's request first, then pull it and sum up what matters *in this code* — name a feature only with the place that gains from it, and "nothing here" is a fine answer. Using a feature newer than the declared minimum means raising that minimum: the user's choice, never yours. Off: the project's injection settings, "New Rust / Bun release". Other languages (Node, Go, Python…) are answered with the address of their official notes.
+
+**Libraries.** One per line; npm and Rust (crates.io). The reply opens with the **known vulnerabilities of the installed version** (OSV): notes do not always say that a fix was a security fix, so compare each one with the code. The notes come from GitHub releases — read from each release's own page when the hourly API quota is out — then the repository's CHANGELOG.md. A link marked *inferred* was found by number alone in a repository holding several libraries: check that its text is about yours. Short ones arrive in the reply; long ones are written to `.devlog/upgrades/<library>.md` with a line range per release — read all of it, in parts. They are stored once per machine (`~/.devlog/cache/releases/`), so a second project fetches nothing.
 
 What you owe the user is **one** short summary for the whole upgrade, in plain words: 🔴 security that touches this code · 🟠 what breaks here, where, and the fix · 🟢 up to 3 features useful here · ⚪ the rest as a count. Then:
 

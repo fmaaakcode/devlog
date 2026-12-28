@@ -199,7 +199,7 @@ async function registryRepo(eco: string, name: string, get: HttpGet, onLink: (ur
 
 /** Write the document where Claude can read it. The folder ignores itself in
  *  git: these files are derived and rewritten on every ask. */
-async function writeDoc(projectPath: string, name: string, text: string): Promise<string> {
+export async function writeDoc(projectPath: string, name: string, text: string): Promise<string> {
   const dir = join(projectPath, ".devlog", "upgrades");
   await mkdir(dir, { recursive: true });
   await writeFile(join(dir, ".gitignore"), "*\n");

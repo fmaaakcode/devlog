@@ -55,6 +55,7 @@ export const DEFAULT_INJECTION_CONFIG: InjectionConfig = {
   preToolUseRead: true,
   outdatedLibs: true, // surface outdated libs at SessionStart; opt out per project
   describeNudge: true, // nudge for missing desc/about; survives sessionStart off
+  toolchainNews: true, // a new Rust/Bun release, once per release per project
   upcomingItems: true, // show the «قادمة» awareness line in the open summaries
   mailAlert: "prompt", // waking a silent session spends quota: the user opts in
   mailAction: "ask", // the classic flow: Claude asks before checking and before doing

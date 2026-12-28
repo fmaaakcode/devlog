@@ -55,6 +55,7 @@ Write the tag content in the user's language.
   newest (npm and Rust, one library per line). Summarize for the user in four points —
   🔴 security touching this code · 🟠 what breaks here · 🟢 up to 3 useful features ·
   ⚪ the rest as a count; unread notes are "unknown", never "safe". Ephemeral.
+  `rust` / `bun` = the language itself, since the minimum the project declares.
 - `-(lib) <name> — <غرض من سطر واحد>` after installing: records WHY the library is in
   THIS project (feeds the deps explainer page + `ask:deps`). Re-emit the same name to
   update; latest wins. `-(ask:deps)` pulls the inventory (purpose + official

@@ -382,6 +382,9 @@ export interface InjectionConfig {
   // description-less forever. Self-silencing: each nudge disappears once its
   // field is set; `about` waits for ≥3 builds before nagging.
   describeNudge: boolean;
+  // One session-start line when a new Rust/Bun came out and was not yet compared
+  // with this project (toolchain-news.ts). Off = no line and no lookup for it.
+  toolchainNews: boolean;
   // Show the «قادمة» (upcoming) awareness line in the SessionStart /
   // UserPromptSubmit summaries. Off = upcoming items stay dashboard-only.
   upcomingItems: boolean;

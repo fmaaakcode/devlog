@@ -13,6 +13,8 @@ import { getEffectiveConfig, buildContext } from "./inject";
 import { ENFORCE_MARKER } from "./standards";
 import { appendRuleTelemetry } from "./rule-telemetry";
 import { announceStanding } from "./standing-orders";
+import { refreshToolchainNews } from "./toolchain-news";
+import { softFail } from "./soft-fail";
 import { obj } from "./validators";
 import { join } from "node:path";
 import { mkdir, writeFile, rm } from "node:fs/promises";
@@ -29,6 +31,17 @@ export interface InjectRouteDeps {
   // because it wires many server-local scan/migrate helpers; forwarded here.
   doInject: (body: InjectBody) => Promise<Response>;
   MAX_INJECTIONS_LOG: number;
+}
+
+/** Before a session opens: is there a newer Rust/Bun than the last one known?
+ *  Bounded (toolchain-news.ts), and no lookup at all when the project opted out. */
+async function learnToolchainNews(body: InjectBody): Promise<void> {
+  if (body.hook_event_name !== "SessionStart" || body.entrypoint === "sdk-cli") return;
+  try {
+    const data = await loadData();
+    const { name } = resolveProjectFor(data, String(body.project_dir || body.cwd || ""));
+    if (getEffectiveConfig(data, name).toolchainNews) await refreshToolchainNews(data.projects[name]);
+  } catch (e) { softFail("learnToolchainNews", e); }
 }
 
 /** Build the injection route group. Spread into server.ts's routeDefs. */
@@ -61,6 +74,8 @@ export function makeInjectRoutes({ doInject, MAX_INJECTIONS_LOG }: InjectRouteDe
         body.plugin = url.searchParams.get("plugin") === "1";
         body.hook_root = req.headers.get("x-devlog-hook-root") || "";
         body.project_dir = req.headers.get("x-devlog-project-dir") || "";
+        body.entrypoint = req.headers.get("x-devlog-entrypoint") || "";
+        await learnToolchainNews(body);
         return doInject(body);
       },
     },
@@ -139,7 +154,7 @@ export function makeInjectRoutes({ doInject, MAX_INJECTIONS_LOG }: InjectRouteDe
           return await withData(async (data) => {
             const project = body.project;
             const patch = body.config || {};
-            const allowed: (keyof InjectionConfig)[] = ["sessionStart", "userPromptSubmit", "preToolUseRead", "outdatedLibs", "describeNudge", "upcomingItems", "claudeMd", "contextMd", "standardsEnforce"];
+            const allowed: (keyof InjectionConfig)[] = ["sessionStart", "userPromptSubmit", "preToolUseRead", "outdatedLibs", "describeNudge", "toolchainNews", "upcomingItems", "claudeMd", "contextMd", "standardsEnforce"];
             const clean: Partial<InjectionConfig> = {};
             for (const k of allowed) if (k in patch) Object.assign(clean, { [k]: !!patch[k] });
             const mail = patch.mailAlert as unknown;

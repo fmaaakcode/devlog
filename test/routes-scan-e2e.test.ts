@@ -4,6 +4,7 @@
 // the real subprocess server — the check-stale 200 proves the injected dep is
 // wired — to verify the extracted routes still mount + behave.
 
+import { formatLibAdviceLines } from "../src/lib-advice-lines";
 import { test, expect, describe, beforeAll, afterAll } from "bun:test";
 import { asJson, scrubbedEnv } from "./_helpers";
 import { spawn, type Subprocess } from "bun";
@@ -83,6 +84,17 @@ describe("routes-scan (extracted group) still mounts + behaves", () => {
   test("GET /api/lib-advice without names → 400", async () => {
     const r = await fetch(`${BASE}/api/lib-advice`);
     expect(r.status).toBe(400);
+  });
+
+  test("GET /api/lib-advice: a language is named as one, not priced as a package; a prefix still means the package", async () => {
+    const { items } = await asJson(await fetch(`${BASE}/api/lib-advice?names=${encodeURIComponent("python rustc go:node")}`));
+    expect(items[0]).toMatchObject({ name: "python", verdict: "language", label: "Python" });
+    expect(items[0].suggest).toBeUndefined();
+    expect(items[1]).toMatchObject({ verdict: "language", label: "Rust" });
+    expect(items[2].verdict).toBe("need-full-path");
+    const [line] = formatLibAdviceLines(items, en => en);
+    expect(line).toContain("not a library");
+    expect(line).toContain("npm:python");
   });
 
   test("GET /api/lib-advice: no project eco → unsupported-eco; bad charset → invalid-name", async () => {

@@ -32,6 +32,7 @@ import { inboxCounts } from "./inbox";
 import { errandText, standingLines, standingNews } from "./standing-orders";
 export { markCarried } from "./standing-orders";
 import { isSpecialist } from "./project-role";
+import { toolchainNewsLine } from "./toolchain-news";
 
 const MAX_BUILT = 5;
 
@@ -458,7 +459,7 @@ export function buildContext(
   data: DevLogData,
   project: string,
   type: string = "SessionStart",
-  ctx: { sessionId?: string; userPrompt?: string; catalogNames?: string; filePath?: string } = {},
+  ctx: { sessionId?: string; userPrompt?: string; catalogNames?: string; filePath?: string; headless?: boolean } = {},
 ): string {
   const profile = data.projects[project];
   if (!profile) return "";
@@ -582,12 +583,14 @@ export function buildContext(
   // rides its own gate in doInject, separate from `sessionStart`).
   const config = getEffectiveConfig(data, project);
   const outSec = outdatedSection(profile, config);
+  // Not for `claude -p`: its one answer belongs to whoever scripted it.
+  const news = config.toolchainNews && !ctx.headless ? [toolchainNewsLine(project, profile, L)].filter(Boolean) : [];
   if (!config.sessionStart) {
     // Summary off, but the independent blocks still ride their own gates:
     // outdated-libs and the desc/about nudge. Emit a standalone envelope when
     // either has content so a project with the summary disabled can never stay
     // description-less forever.
-    const standalone = [...startNotices(data, project), ...outSec];
+    const standalone = [...startNotices(data, project), ...news, ...outSec];
     if (config.describeNudge) {
       standalone.push(...describeNudgeLines(profile, data.tags.filter(t => t.project === project)));
     }
@@ -608,7 +611,7 @@ export function buildContext(
   if (isSpecialist(profile)) parts.push(L(`role: specialist${profile.role?.desc ? ` — ${safe(profile.role.desc)}` : ""}`, `الدور: مختص${profile.role?.desc ? ` — ${safe(profile.role.desc)}` : ""}`));
   const inbox = config.mailAlert === "off" ? "" : inboxLine(data, project);
   if (inbox) parts.push(inbox);
-  parts.push(...standingLines(data, project), ...[errandText(data, project)].filter(Boolean));
+  parts.push(...standingLines(data, project), ...[errandText(data, project)].filter(Boolean), ...news);
   // `desc` is by contract a ONE-LINE identity; clip it like the rest so a
   // paragraph pasted into it can't quietly become the biggest line in the block.
   if (profile.description) parts.push(`desc: ${safe(clipLine(profile.description, MAX_DESC_LINE))}`);

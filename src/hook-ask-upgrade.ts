@@ -6,6 +6,7 @@
 // 2026-12-24): one four-point summary for the whole upgrade, a release younger
 // than a week is always shown, and unread notes are "unknown", never "safe".
 
+import { formatToolchain } from "./hook-ask-toolchain";
 import type { AskData, AskRow } from "./hook-asks";
 
 type Ver = AskData;
@@ -84,6 +85,7 @@ function gaps(d: AskData, vs: Ver[], L: Tr): string[] {
 }
 
 export function formatUpgrade(d: AskData, L: Tr): string {
+  if (d.kind === "toolchain") return formatToolchain(d, L, (x, tr) => gaps(x, x.versions || [], tr));
   const also = d.alsoEco ? [L(`  The same name is also a ${ECO_LABEL[d.alsoEco] ?? d.alsoEco} library here: -(ask:upgrade) ${ECO_LABEL[d.alsoEco] ?? d.alsoEco}:${d.name}`, `  الاسم نفسه مكتبة ${ECO_LABEL[d.alsoEco] ?? d.alsoEco} هنا أيضًا: -(ask:upgrade) ${ECO_LABEL[d.alsoEco] ?? d.alsoEco}:${d.name}`)] : [];
   if (d.verdict !== "ok") return [refusal(d, L), ...(d.holesStatus ? holeLines(d, L) : []), ...also].join("\n");
   const vs: Ver[] = d.versions || [];

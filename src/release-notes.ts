@@ -291,6 +291,6 @@ export function noteFlags(body: string): NoteFlags {
   const t = body.replace(/\b(?:no|without(?: any)?|zero)\s+(?:known\s+)?breaking[ -]changes?/gi, "");
   return {
     security: /\bGHSA-[\w-]{4,}|\bCVE-\d{4}-\d+|\bsecurity (?:fix|issue|advisor|patch|release|vulnerab)|\bvulnerabilit/i.test(t),
-    breaking: /\bbreaking[ -]changes?\b|\bBREAKING\b|^#+\s*major changes\b|\bmigration guide\b|^\s*[-*]\s*(?:\*\*)?\w+(?:\([^)]*\))?!:/im.test(t),
+    breaking: /\bbreaking[ -]changes?\b|\bBREAKING\b|^#+\s*(?:major changes|compatibility notes)\b|\bmigration guide\b|^\s*[-*]\s*(?:\*\*)?\w+(?:\([^)]*\))?!:/im.test(t),
   };
 }
