@@ -10,7 +10,8 @@
 import type { DevLogData } from "./types";
 import { appendDoc, writeDoc } from "./doc-store";
 import { pathsEqual } from "./path-utils";
-import { pushRejection, registerPlan } from "./tags-service";
+import { pushRejection } from "./tags-service";
+import { registerPlan } from "./plan-sync";
 import { currentLang } from "./i18n";
 
 const L = <T>(en: T, ar: T): T => (currentLang() === "ar" ? ar : en);
@@ -42,8 +43,15 @@ export async function handleDocTag(
     // doc:plan with checkboxes → register/update a PlanEntry so the dashboard's
     // plan tracker and -(done)/-(dropped) wiring work against the same source of
     // truth as the rendered .md/.html.
-    if (result.type === "plan" && result.steps.length > 0) {
+    // A plan already tracked is updated even when the new body has no checkboxes:
+    // skipping it left the removed steps open forever, with no line to tick.
+    if (result.type === "plan" && (result.steps.length > 0 || data.plans.some(p => pathsEqual(p.file_path, result.mdPath)))) {
       registerPlan(data, project, result.slug, result.steps, result.mdPath);
+    }
+    if (result.recovered !== undefined) {
+      pushRejection(data, project, "doc-index-recovered", L(
+        `The document WAS written. The project's document list (.devlog/docs/index.json) was damaged: DevLog kept a copy beside it and rebuilt the list from the documents (${result.recovered} found). Tell the user.`,
+        `المستند كُتب. قائمة مستندات المشروع (‎.devlog/docs/index.json) كانت تالفة: احتفظ DevLog بنسخة منها بجانبها وأعاد بناءها من المستندات نفسها (وُجد ${result.recovered}). أخبر المستخدم.`));
     }
   } catch (e) {
     // Body over MAX_DOC_BYTES, `doc:update` on a name that does not exist, a

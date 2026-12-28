@@ -20,9 +20,9 @@ import {
 import { pathsEqual } from "./path-utils";
 import { handleDocTag } from "./doc-tag";
 import {
-  enforceAtomicContent, resolveClosureNumber, diagnoseClosureMismatch,
+  enforceAtomicContent, resolveClosureTarget, splitClosureRun, type ClosureTarget, diagnoseClosureMismatch,
   diagnoseClosureTextDivergence, confirmClosure, applyRelease, resolveReleaseIntent,
-  detectReleaseDowngrade, detectReleaseOpenItems, detectReleaseIntentConflict, syncPlanSteps, pairSameResponseClosure, pushRejection,
+  detectReleaseDowngrade, detectReleaseOpenItems, detectReleaseIntentConflict, pairSameResponseClosure, pushRejection,
   type ClosureMismatch, type ClosureTextDivergence, type ClosureConfirm, type BatchOpener,
   type ReleaseDowngrade, type ReleaseBlocked, type ReleaseIntent, type ReleaseIntentConflict,
 } from "./tags-service";
@@ -42,7 +42,8 @@ import { affectedBy, announceStanding, handleOrderTag, isOrderTag } from "./stan
 import { parseRole, setRole } from "./project-role";
 import type { RollbackResult } from "./release-rollback";
 import { parseCloserTail, closerTail, type ParsedCloserTail } from "./failure-class";
-import { leadingNums, singleHashNum } from "./open-items";
+import { closerNums, leadingNums, singleHashNum } from "./open-items";
+import { PLAN_STEP_STAGE } from "./plan-step-stage";
 import type { DevLogData, ProjectRole, TagEntry } from "./types";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -65,9 +66,6 @@ export interface EntryCtx {
   project: string;
   effectiveCwd: string;
   sessionId?: string;
-  /** RAW body.entries — the open-items release guard subtracts in-flight
-   *  closures from the WHOLE batch, not just the entries that survived. */
-  rawEntries: TagInput[];
   /** Position memory (#486): files this session touched since its previous
    *  batch — computed once, stamped on every tag stored below. */
   touchedFiles: string[];
@@ -133,7 +131,7 @@ export interface EntryCtx {
   tag: string;
   content: string;
   pairedThisEntry: boolean;
-  /** #998: what the closer wrote after `#N`, captured BEFORE resolveClosureNumber
+  /** #998: what the closer wrote after `#N`, captured BEFORE closure-resolve
    *  replaces the content with the opener's text. Stamped on the stored entry. */
   closerTail: ParsedCloserTail | null;
   /** #1019: this entry is a closer that resolved by NUMBER to an open item. Its
@@ -142,10 +140,16 @@ export interface EntryCtx {
    *  «✓ أُغلق» echo was already pushed. A number targets one open item; it is
    *  never a duplicate of anything. */
   numberedClosure: boolean;
+  /** The open item or plan step this closer's `#N` names. Carried to the plan
+   *  sync and stored as `closes`, so nothing downstream re-finds it by text. */
+  closureTarget: ClosureTarget | null;
+  /** One number out of a `#1 #2 <tail>` run: the tail speaks for the whole run,
+   *  so comparing it with each item's own text would accuse the wrong ones. */
+  fromRun: boolean;
 }
 
 /** What the handler hands runEntryBatch: everything but the per-entry cursor. */
-export type EntryBatchCtx = Omit<EntryCtx, "entry" | "rawContent" | "tag" | "content" | "pairedThisEntry" | "closerTail" | "numberedClosure">;
+export type EntryBatchCtx = Omit<EntryCtx, "entry" | "rawContent" | "tag" | "content" | "pairedThisEntry" | "closerTail" | "numberedClosure" | "closureTarget" | "fromRun">;
 
 export interface EntryStage {
   /** The pipeline move this row performs (documentation + tracing). */
@@ -403,7 +407,7 @@ export const ENTRY_STAGES: EntryStage[] = [
     applies: () => true,
     run(ctx) {
       const { tag, data, project } = ctx;
-      const divergence = ctx.pairedThisEntry ? null : diagnoseClosureTextDivergence(tag, ctx.content, data, project);
+      const divergence = ctx.pairedThisEntry || ctx.fromRun ? null : diagnoseClosureTextDivergence(tag, ctx.content, data, project);
       if (divergence) ctx.closureTextWarnings.push(divergence);
       // Positive closure confirmation (#228): capture {num, text} from a
       // valid `#N` closure (pre-resolution num, post-resolution opener text)
@@ -420,8 +424,10 @@ export const ENTRY_STAGES: EntryStage[] = [
           ctx.classHints.push({ num: n, word: parsed.unknownClass });
         }
       }
-      ctx.content = resolveClosureNumber(tag, ctx.content, data, project);
-      const closeConfirm = confirmClosure(tag, preResolve, ctx.content);
+      ctx.closureTarget = resolveClosureTarget(tag, ctx.content, data, project);
+      if (ctx.closureTarget) ctx.content = ctx.closureTarget.text;
+      // Confirmed only when something open was really found: «✓ closed» is a fact.
+      const closeConfirm = ctx.closureTarget ? confirmClosure(tag, preResolve, ctx.content) : null;
       if (closeConfirm) {
         ctx.numberedClosure = true;
         ctx.closed.push(closeConfirm);
@@ -578,9 +584,11 @@ export const ENTRY_STAGES: EntryStage[] = [
       // to store the release / bump the manifest while any work item is
       // open. In-process, so unlike the hook it can't fail open; counts
       // un-numbered items too. DEVLOG_RELEASE_GUARD=0 opts out (parity
-      // with both hooks). In-flight closures in THIS batch are subtracted.
+      // with both hooks). Nothing is subtracted for this batch: the release runs
+      // LAST, so its closures and deferrals are already applied. Counting them
+      // from the raw text released over an item whose closer had just failed.
       if (process.env.DEVLOG_RELEASE_GUARD !== "0") {
-        const blocked = detectReleaseOpenItems(data, project, ctx.rawEntries as Concrete[]);
+        const blocked = detectReleaseOpenItems(data, project, []);
         if (blocked) {
           ctx.releaseBlocked = blocked;
           console.warn(`[/api/tags release] blocked: ${blocked.openItems.length} open item(s) (project=${project})`);
@@ -628,49 +636,7 @@ export const ENTRY_STAGES: EntryStage[] = [
       }
     },
   },
-  // -(done)/-(dropped) → close matching plan step(s). Runs BEFORE the
-  // store: a bare `Pn` bulk-close is expanded into one closure per
-  // closed step — each stored as the step's resolved text and echoed
-  // with its #N — so the log never records an opaque phase literal
-  // («done P1» ×4 in the SNIP audit read as nothing; directive
-  // 2026-07-27: every stored closure reads by its item, like `#N`).
-  {
-    key: "plan-step-closure",
-    applies: ({ tag }) => tag === "done" || tag === "dropped",
-    async run(ctx) {
-      const { entry, tag, data, project } = ctx;
-      const expansion = await syncPlanSteps(tag, ctx.content, data, project);
-      if (!expansion) return;
-      if (!expansion.steps.length) {
-        // Bare phase with nothing open: storing the literal would be
-        // pure junk — skip it and tell Claude instead of staying silent.
-        pushRejection(data, project, "empty-phase", L(
-          `\`-(${tag}) ${expansion.phase}\` — no open steps in that phase (wrong code, or already closed). Nothing stored.`,
-          `\`-(${tag}) ${expansion.phase}\` — لا خطوات مفتوحة في هذا الطور (رمز خاطئ أو أُغلق سابقاً). لم يُخزَّن شيء.`));
-        return "stop";
-      }
-      for (const s of expansion.steps) {
-        const stepEntry: TagEntry = {
-          id: crypto.randomUUID(),
-          project,
-          tag,
-          content: s.text,
-          session_id: ctx.sessionId,
-          timestamp: new Date().toISOString(),
-        };
-        if (typeof entry.model === "string" && entry.model.trim()) stepEntry.model = entry.model.trim().slice(0, 80);
-        if (typeof entry.context === "string" && entry.context.trim()) stepEntry.context = entry.context.trim().slice(0, 2000);
-        if (ctx.touchedFiles.length) stepEntry.files = ctx.touchedFiles;
-        data.tags.push(stepEntry);
-        ctx.storedEntries.push({ tag, content: s.text, id: stepEntry.id });
-        if (typeof s.num === "number") {
-          ctx.closed.push({ num: s.num, text: s.text.slice(0, 100) });
-          ctx.closedInBatch.add(s.num);
-        }
-      }
-      return "stop";
-    },
-  },
+  PLAN_STEP_STAGE,
   // The terminal stage: everything that survived the gates is stored, and a
   // release additionally applies (version bump, HTML, changelog).
   {
@@ -686,6 +652,7 @@ export const ENTRY_STAGES: EntryStage[] = [
         session_id: ctx.sessionId,
         timestamp: new Date().toISOString(),
       };
+      if (ctx.closureTarget) tagEntry.closes = [ctx.closureTarget.num];
       if (entry.breaking) tagEntry.breaking = true;
       // Attribution (#695): who (which model) emitted this tag. Length-capped
       // like any hook-supplied string; absent stays absent (never "unknown").
@@ -727,7 +694,7 @@ export const ENTRY_STAGES: EntryStage[] = [
               const files = new Set<string>();
               for (const t of data.tags) {
                 if (t.project !== project || !t.files?.length) continue;
-                const about = typeof t.num === "number" ? [t.num] : CLOSER_KINDS[t.tag] ? leadingNums(t.content) : [];
+                const about = typeof t.num === "number" ? [t.num] : CLOSER_KINDS[t.tag] ? closerNums(t) : [];
                 if (about.some(n => known.includes(n))) for (const f of t.files) files.add(f);
               }
               if (files.size) tagEntry.files = [...files];
@@ -773,8 +740,13 @@ export const ENTRY_STAGES: EntryStage[] = [
  *  hook-response-rows.ts): the cursor fields are set before any stage reads them. */
 export async function runEntryBatch(batch: TagInput[], shared: EntryBatchCtx): Promise<void> {
   const ctx = shared as EntryCtx;
-  for (const entry of batch) {
+  const entries = batch.flatMap(e => {
+    const parts = splitClosureRun(e);
+    return parts.map(entry => ({ entry, fromRun: parts.length > 1 }));
+  });
+  for (const { entry, fromRun } of entries) {
     ctx.entry = entry;
+    ctx.fromRun = fromRun;
     // rawContent and tag are (re-)derived by their stages — the release-intent
     // stage may rewrite the entry before they lock in.
     ctx.rawContent = "";
@@ -783,6 +755,7 @@ export async function runEntryBatch(batch: TagInput[], shared: EntryBatchCtx): P
     ctx.pairedThisEntry = false;
     ctx.closerTail = null;
     ctx.numberedClosure = false;
+    ctx.closureTarget = null;
     for (const stage of ENTRY_STAGES) {
       if (!stage.applies(ctx)) continue;
       if (await stage.run(ctx) === "stop") break;

@@ -264,6 +264,17 @@ function claimFallback(
   return fallback;
 }
 
+// The registered folder may have been replaced by ANOTHER project's folder. Its
+// marker says so, but only a project whose own folder is gone has really moved
+// here; anything else (a copy, an id nobody knows) stays an exact path match.
+function movedOver(projects: ProjectsMap, name: string, cwd: string, probe: IdentityProbe): ResolvedProject | null {
+  const id = probe.readId(cwd);
+  if (!id || projects[name]?.id === id) return null;
+  const owner = Object.entries(projects).find(([n, p]) => n !== name && p?.id === id);
+  if (!owner || (owner[1].path && probe.exists(owner[1].path))) return null;
+  return { name: owner[0], cwd, registered: true, relocatedFrom: owner[1].path || "" };
+}
+
 export function resolveProjectFor(
   data: { projects: ProjectsMap; tags?: TagRefs },
   cwd: string,
@@ -279,7 +290,7 @@ export function resolveProjectFor(
   for (const [n, p] of Object.entries(data.projects)) {
     const ppath = p?.path;
     if (!ppath) continue;
-    if (pathsEqual(ppath, cwd)) return { name: n, cwd: ppath, registered: true };   // exact match wins
+    if (pathsEqual(ppath, cwd)) return movedOver(data.projects, n, cwd, probe) ?? { name: n, cwd: ppath, registered: true };   // exact match wins
     if (isPathInside(ppath, cwd)) {
       const len = normalizePath(ppath).length;
       if (len > bestLen) { bestLen = len; candidate = { name: n, cwd: ppath, registered: true }; }

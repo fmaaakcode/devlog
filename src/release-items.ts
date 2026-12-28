@@ -43,7 +43,10 @@ export function pairFixes(fixTags: TagEntry[], allProjectTags: TagEntry[], root:
     const nums = leadingNums(content);
     let opener: TagEntry | undefined;
     let cure = "";
-    if (nums.length === 1) {
+    if (t.closes) {
+      opener = openers.find(o => o.num === t.closes?.[0]);
+      cure = (t.cause || "").trim();
+    } else if (nums.length === 1) {
       opener = openers.find(o => o.num === nums[0]);
       cure = content.replace(/^(?:\s*#\d+)+[\s,،:—–-]*/, "").trim();
     } else {

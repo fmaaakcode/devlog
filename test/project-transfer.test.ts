@@ -44,6 +44,32 @@ function mkBundle(project: string, over: Partial<TransferBundle> = {}): Transfer
   };
 }
 
+describe("plan steps that share their text", () => {
+  const plan = (id: string, steps: Array<[number, string, boolean?]>, text = "Run tests"): PlanEntry => ({
+    id, project: "p", title: "Check", file_path: "D:/fake/p/.devlog/docs/check.md", timestamp: "", updatedAt: "",
+    steps: steps.map(([num, phase, completed]) => ({ num, phase, text, completed: !!completed })) }) as PlanEntry;
+  const run = (local: PlanEntry, theirs: PlanEntry, tags: TagEntry[] = []) => {
+    const data = mkData({ projects: { p: mkProfile("p", { nextItemNum: 50 }) }, plans: [local] });
+    const bundle = mkBundle("p", { plans: [theirs], tags });
+    applyImportBundle(data, bundle);
+    const once = JSON.stringify(data.plans);
+    applyImportBundle(data, bundle);
+    expect(JSON.stringify(data.plans)).toBe(once);   // importing again adds nothing
+    return data;
+  };
+  const view = (d: DevLogData) => d.plans[0].steps.map(s => [s.num, s.phase, s.completed]);
+
+  test("a twin missing here is added, in its own phase and state", () => {
+    const d = run(plan("a", [[1, "P1", true], [2, "P2"]]), plan("b", [[7, "P1"], [8, "P2"], [9, "P3", true]], "run  tests"));
+    expect(view(d)).toEqual([[1, "P1", true], [2, "P2", false], [50, "P3", true]]);
+  });
+  test("a closer that names the second twin keeps naming the second", () => {
+    const closer = tag("c", "p", "done", "Run tests", { closes: [8] });
+    const d = run(plan("a", [[1, "P1"], [2, "P2"]]), plan("b", [[7, "P1"], [8, "P2", true]]), [closer]);
+    expect(d.tags[0].closes).toEqual([2]);
+  });
+});
+
 describe("validateBundle", () => {
   test("rejects wrong kind, bad schema version, missing pieces", () => {
     expect(validateBundle(null)).toContain("JSON object");

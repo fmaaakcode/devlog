@@ -7,7 +7,7 @@
 import { loadData, withData } from "./data";
 import { broadcast } from "./broadcast";
 import { parsePlanMarkdown } from "./plans";
-import { registerPlan } from "./tags-service";
+import { registerPlan } from "./plan-sync";
 import { resolveProjectFor } from "./project-resolve";
 import { exportStatusMd } from "./export";
 import { pathsEqual } from "./path-utils";

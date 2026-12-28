@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { applyUpcoming, applyTodoPromotion } from "../src/upcoming";
 import { openPlanSteps } from "../src/open-items";
-import { registerPlan } from "../src/tags-service";
+import { registerPlan } from "../src/plan-sync";
 import type { DevLogData, PlanEntry } from "../src/types";
 
 const PROJ = "p";

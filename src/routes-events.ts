@@ -7,7 +7,7 @@
 // isRealCwd, MANIFEST_FILES) stay in server.ts and are injected via deps; the rest
 // are shared imports. Spread into server.ts's routeDefs.
 
-import { loadData, withData, isStepClosed } from "./data";
+import { loadData, withData } from "./data";
 import { resolveProjectFor } from "./project-resolve";
 import { applyRelocation, ensureProjectIdentity } from "./project-identity";
 import { scanFreshProfile, applyPreservedScan } from "./scanner";
@@ -136,20 +136,6 @@ export function makeEventRoutes({ pushEvent, scheduleRescan, isRealCwd, MANIFEST
             // project path — the same key /api/file-weight reads — not the raw
             // cwd, which can be a subfolder and would warm a dead cache entry.
             if (entry.event === "SessionStart") warmPath = data.projects[name]?.path || "";
-
-            // Auto-mark plan steps as completed
-            if (entry.event === "TaskCompleted" && entry.description) {
-              const desc = entry.description.toLowerCase();
-              for (const plan of data.plans.filter(p => p.project === name)) {
-                for (const step of plan.steps) {
-                  if (!isStepClosed(step) && desc.includes(step.text.toLowerCase().slice(0, 20))) {
-                    step.completed = true;
-                    plan.updatedAt = new Date().toISOString();
-                    statusDirty = true;
-                  }
-                }
-              }
-            }
 
             // Auto-rescan if manifest changed, file created, or file deleted (debounced)
             const changedFile = normalizeSlashes(entry.file_path).split("/").pop() || "";

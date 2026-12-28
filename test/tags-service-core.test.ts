@@ -10,10 +10,11 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  registerPlan, enforceAtomicContent, resolveClosureNumber,
+  enforceAtomicContent, resolveClosureNumber,
   detectReleaseDowngrade, resolveReleaseIntent, detectReleaseOpenItems,
-  applyRelease, syncPlanSteps,
+  applyRelease,
 } from "../src/tags-service";
+import { registerPlan, syncPlanSteps } from "../src/plan-sync";
 import { handleDocTag } from "../src/doc-tag";
 import type { DevLogData, TagEntry, PlanStep, PlanEntry, ProjectProfile } from "../src/types";
 

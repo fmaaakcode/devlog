@@ -2,7 +2,7 @@
 // project profile — never events. /api/hook used to rebuild it on EVERY tool
 // call: ~150ms under the global lock on a 4,000-tag project, for a file whose
 // inputs had not changed. Against the real subprocess server: a plain tool
-// call leaves the mirror alone; a scan and a ticked plan step still refresh it.
+// call leaves the mirror alone; a scan still refreshes it.
 
 import { test, expect, beforeAll, afterAll } from "bun:test";
 import type { Subprocess } from "bun";
@@ -69,9 +69,15 @@ test("a rescan refreshes the mirror; a plain tool call afterwards does not rewri
   expect(existsSync(status())).toBe(false);
 });
 
-test("a TaskCompleted that ticks a plan step refreshes the mirror", async () => {
-  expect(existsSync(status())).toBe(false);
-  const r = await hook({ hook_event_name: "TaskCompleted", tool_input: { subject: "Publish the docs site to pages" } });
-  expect(r.status).toBe(200);
-  expect(existsSync(status())).toBe(true);
+// A plan step closes by an explicit `-(done)`, never by a finished task whose
+// name resembles it: the first 20 characters used to be enough, for every step.
+test("a finished Claude task closes no plan step", async () => {
+  const subject = "Publish the docs site to pages";
+  const plans = async () => JSON.stringify((await (await fetch(`${BASE}/api/data`)).json() as { plans: unknown }).plans);
+  const before = await plans();
+  expect(before).toContain("publish the docs site");
+  for (const body of [{ tool_input: { subject } }, { task_id: "1", task_subject: subject }]) {
+    expect((await hook({ hook_event_name: "TaskCompleted", ...body })).status).toBe(200);
+  }
+  expect(await plans()).toBe(before);
 });

@@ -16,6 +16,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteText } from "./atomic-write";
 import type { VersionReject, VersionUpdate } from "./version-writer";
+import type { BumpRecord } from "./types";
 
 type Compare = (a: string, b: string) => number;
 type RcEncoding = "utf8" | "utf8-bom" | "utf16le" | "utf16le-bom";
@@ -125,6 +126,31 @@ function depsProjectVersion(raw: string): string | null {
 // first `}` so a dependency's own version can never be picked up.
 const DEPS_VERSION_RE = /("project"\s*:\s*\{[^}]*?"version"\s*:\s*")([^"]+)(")/;
 
+/** `project.version` in dependencies.json and where its text starts. */
+export function depsVersion(raw: string): { from: string; start: number } | null {
+  const m = depsProjectVersion(raw) ? raw.match(DEPS_VERSION_RE) : null;
+  return m?.index === undefined ? null : { from: m[2], start: m.index + m[1].length };
+}
+
+// X.Y.Z only: the 4th (build) part of an .rc is not the release's.
+const core = (v: string): string => v.replace(/^v/i, "").split(/[.+-]/).slice(0, 3).join(".");
+const sameCore = (a: string, b: string): boolean => core(a) === core(b);
+
+/** Put every version spot back to what the release recorded; null when the file
+ *  no longer holds the released version, or its spots are not the same set. */
+export function restoreRcText(text: string, r: BumpRecord): string | null {
+  const scan = scanRc(text, () => 0);
+  const parts = r.parts ?? {};
+  if (scan.kind !== "ok" || Object.keys(parts).length !== scan.spots.length) return null;
+  if (!scan.spots.every(s => sameCore(s.nums.join("."), r.to))) return null;
+  let out = text;
+  const spots = scan.spots.map((s, i) => ({ s, nums: parts[String(i)].split(".").map(Number) }));
+  for (const { s, nums } of spots.sort((a, b) => b.s.start - a.s.start)) {
+    out = `${out.slice(0, s.start)}${s.render(nums)}${out.slice(s.start + s.len)}`;
+  }
+  return out;
+}
+
 /** Versions the C/C++ manifests currently carry (for the next-version math). */
 export async function readCppVersions(projectPath: string, compare: Compare): Promise<string[]> {
   const found: string[] = [];
@@ -145,7 +171,7 @@ export async function readCppVersions(projectPath: string, compare: Compare): Pr
 }
 
 /** Bump every C/C++ version spot; one entry per file touched or refused. */
-export async function bumpCppManifests(projectPath: string, version: string, compare: Compare, allowDowngrade: boolean):
+export async function bumpCppManifests(projectPath: string, version: string, compare: Compare, allowDowngrade: boolean, onlyFrom?: string):
   Promise<Array<VersionUpdate | VersionReject>> {
   const out: Array<VersionUpdate | VersionReject> = [];
   const ioError = (file: string, e: unknown): VersionReject =>
@@ -153,11 +179,14 @@ export async function bumpCppManifests(projectPath: string, version: string, com
   for (const f of await rootRcFiles(projectPath)) {
     try {
       const { text, enc } = decodeRc(await readFile(f));
+      const before = scanRc(text, compare);
+      if (onlyFrom && (before.kind !== "ok" || !sameCore(before.version, onlyFrom))) continue;
       const r = bumpRcText(text, version, compare, allowDowngrade);
       if (!r) continue;
       if ("reject" in r) { out.push({ file: f, current: r.current, attempted: version, reason: r.reject }); continue; }
       await atomicWriteText(f, encodeRc(r.text, enc));
-      out.push({ file: f, from: r.from, to: version });
+      const spots = before.kind === "ok" ? before.spots : [];
+      out.push({ file: f, from: r.from, to: version, parts: Object.fromEntries(spots.map((s, i) => [String(i), s.nums.join(".")])) });
     } catch (e) { out.push(ioError(f, e)); }
   }
   const deps = join(projectPath, "dependencies.json");
@@ -166,7 +195,7 @@ export async function bumpCppManifests(projectPath: string, version: string, com
       const raw = await readFile(deps, "utf8");
       const from = depsProjectVersion(raw);
       const m = from ? raw.match(DEPS_VERSION_RE) : null;
-      if (from && m && m[2].split("+")[0] !== version.split("+")[0]) {
+      if (from && m && m[2].split("+")[0] !== version.split("+")[0] && (!onlyFrom || m[2] === onlyFrom)) {
         if (!allowDowngrade && compare(version, from) < 0) {
           out.push({ file: deps, current: from, attempted: version, reason: "downgrade" });
         } else {

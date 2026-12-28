@@ -24,6 +24,7 @@
 import type { DevLogData } from "./types";
 import { singleHashNum } from "./data";
 import { applyTaskDrop } from "./doc-store";
+import { stepRef } from "./plan-sync";
 import { archiveUndone } from "./event-archive";
 import { pushRejection } from "./tags-service";
 import { currentLang } from "./i18n";
@@ -105,10 +106,11 @@ export async function applyUndo(content: string, data: DevLogData, project: stri
           `رُفض \`-(undo) #${num}\`: تعذّرت أرشفة خطوة الخطة، وDevLog لا يحذف صفًّا لا يستطيع الاحتفاظ بنسخة منه.`));
         return { outcome: "archive-failed", rollback: null };
       }
+      const ref = stepRef(plan, step);   // before the splice: twins are told apart by position
       plan.steps.splice(stepIdx, 1);
       const projectPath = data.projects[project]?.path;
-      if (projectPath && plan.file_path) {
-        try { await applyTaskDrop(projectPath, project, plan.file_path, step.text); }
+      if (projectPath && plan.file_path && !step.dropped) {   // a dropped step has no line left
+        try { await applyTaskDrop(projectPath, project, plan.file_path, ref); }
         catch (e) { console.error("[/api/tags undo plan-step] error:", (e as Error)?.message); }
       }
       plan.updatedAt = new Date().toISOString();

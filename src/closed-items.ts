@@ -1,7 +1,7 @@
 import type { DevLogData, TagEntry } from "./types";
 import {
   openTodos, openBugs, openSecurity, openPlanSteps,
-  closedNums, normalizeTagContent, CLOSER_FOR, CLOSER_KINDS, leadingNums, isStepClosed,
+  closedNums, normalizeTagContent, CLOSER_FOR, CLOSER_KINDS, closerNums, isStepClosed,
 } from "./data";
 
 // Inverse of the open-item resolver (data.ts): which numbered items are NOW
@@ -62,7 +62,7 @@ const tsOf = (t: { timestamp?: string }): number => +new Date(t.timestamp || 0) 
 
 /**
  * Index every closer once, grouped by the opener-set it can close and keyed by
- * BOTH normalized text (every closer, oldest first) and each leading `#N` (the
+ * BOTH normalized text (text closers and older history, oldest first) and each leading `#N` (the
  * most recent). Turns closer lookup from a full scan per opener —
  * O(openers × closers) — into a short per-text list (#407).
  */
@@ -73,10 +73,12 @@ function buildCloserIndex(tags: TagEntry[]): Map<string, CloserIndex> {
     for (const g of closerGroups(t.tag)) {
       let e = idx.get(g);
       if (!e) { e = { byText: new Map(), byNum: new Map() }; idx.set(g, e); }
-      const norm = normalizeTagContent(t.content);
-      const list = e.byText.get(norm);
-      if (list) list.push(t); else e.byText.set(norm, [t]);
-      for (const n of leadingNums(t.content)) e.byNum.set(n, newer(e.byNum.get(n), t));
+      if (!t.closes) {   // a closer that recorded its numbers is never paired by text
+        const norm = normalizeTagContent(t.content);
+        const list = e.byText.get(norm);
+        if (list) list.push(t); else e.byText.set(norm, [t]);
+      }
+      for (const n of closerNums(t)) e.byNum.set(n, newer(e.byNum.get(n), t));
     }
   }
   for (const e of idx.values()) for (const list of e.byText.values()) list.sort((a, b) => tsOf(a) - tsOf(b));

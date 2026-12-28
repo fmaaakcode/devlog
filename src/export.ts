@@ -23,7 +23,7 @@ import { mkdir, appendFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { DevLogData, TagEntry } from "./types";
 import { projectName, normalizeTagContent, openTodos, openBugs, openSecurity, SECURITY_OPEN_TAGS } from "./data";
-import { leadingNums } from "./open-items";
+import { closerNums } from "./open-items";
 import { changelogLine, changelogHeader } from "./changelog-rebuild";
 import { suggestBumpSince } from "./tags-service";
 import { computeNextVersion } from "./version-writer";
@@ -157,8 +157,8 @@ export async function exportStatusMd(projectPath: string, data: DevLogData, proj
   const droppedTexts = new Set<string>();
   for (const d of tags) {
     if (d.tag !== "dropped") continue;
-    const nums = leadingNums(d.content);
-    if (nums.length) for (const n of nums) droppedNums.add(n);
+    const nums = closerNums(d);
+    if (d.closes || nums.length) for (const n of nums) droppedNums.add(n);
     else droppedTexts.add(normalizeTagContent(d.content));
   }
   const isDropped = (t: TagEntry) => (typeof t.num === "number" && droppedNums.has(t.num)) || droppedTexts.has(normalizeTagContent(t.content));

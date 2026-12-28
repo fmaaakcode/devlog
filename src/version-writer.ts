@@ -23,6 +23,26 @@ export interface VersionUpdate {
   file: string;
   from: string;
   to: string;
+  /** Files holding several versions: what each one was (BumpRecord.parts). */
+  parts?: Record<string, string>;
+}
+
+/** The top-level string `"version"` of a JSON manifest, or null. Depth-aware: the
+ *  first `"version"` in the text may belong to a nested object
+ *  (`"config": { "version": … }`) and is not the project's. */
+export function jsonVersion(raw: string): { from: string; start: number } | null {
+  let depth = 0;
+  for (const m of raw.matchAll(/"(?:[^"\\]|\\.)*"|[{}[\]]/g)) {
+    const t = m[0];
+    if (t === "{" || t === "[") depth++;
+    else if (t === "}" || t === "]") depth--;
+    else if (depth === 1 && t === '"version"') {
+      const at = m.index + t.length;
+      const v = raw.slice(at).match(/^(\s*:\s*")([^"]+)"/);
+      if (v) return { from: v[2], start: at + v[1].length };
+    }
+  }
+  return null;
 }
 
 // A manifest we could not (or refused to) write, surfaced so Claude/the user
@@ -157,7 +177,7 @@ interface BlockVersion {
 // ([package] or [workspace.package]), bounded before the next section so a
 // dependency's version can never be picked up. An inherited version
 // (`version.workspace = true`) has no quoted literal → null.
-function findBlockVersion(raw: string, section: string): BlockVersion | null {
+export function findBlockVersion(raw: string, section: string): BlockVersion | null {
   const idx = raw.indexOf(section);
   if (idx < 0) return null;
   const after = raw.slice(idx);
@@ -229,20 +249,16 @@ const atomicWrite = atomicWriteText;
 const sameIgnoringBuildMeta = (a: string, b: string): boolean =>
   a.split("+")[0] === b.split("+")[0];
 
-async function bumpPackageJson(filePath: string, newVersion: string, allowDowngrade = false): Promise<VersionUpdate | VersionReject | null> {
+async function bumpPackageJson(filePath: string, newVersion: string, allowDowngrade = false, onlyFrom?: string): Promise<VersionUpdate | VersionReject | null> {
   const raw = await readFile(filePath, "utf8");
-  // Matches the FIRST "version" key in the file — the regex has NO depth
-  // awareness. Safe while the root version precedes any nested object holding
-  // its own "version" (package.json convention; .claude-plugin/plugin.json
-  // today). A manifest that breaks that ordering gets its nested field bumped.
-  const m = raw.match(/("version"\s*:\s*")([^"]+)(")/);
+  const m = jsonVersion(raw);
   // No string "version" key (a `"private": true` monorepo root, a numeric or
   // empty value): the manifest exists but nothing here is bumpable. A bare
   // null here made the hook print "no manifest to bump" while the manifest
   // sat right there (#1126) — the same silent skip Cargo lost in #623.
   if (!m) return { file: filePath, current: "", attempted: newVersion, reason: "unsupported-layout" };
-  const from = m[2];
-  if (sameIgnoringBuildMeta(from, newVersion)) return null;
+  const from = m.from;
+  if (sameIgnoringBuildMeta(from, newVersion) || (onlyFrom && from !== onlyFrom)) return null;
   // Guard against a silent downgrade: only the equality check existed before,
   // so a typo'd release (v1.0.0 after v2.7.0) overwrote the newer manifest.
   // `allowDowngrade` is set by the release-rollback path, where restoring the
@@ -250,26 +266,25 @@ async function bumpPackageJson(filePath: string, newVersion: string, allowDowngr
   if (!allowDowngrade && compareSemver(newVersion, from) < 0) {
     return { file: filePath, current: from, attempted: newVersion, reason: "downgrade" };
   }
-  const updated = raw.replace(m[0], `${m[1]}${newVersion}${m[3]}`);
-  await atomicWrite(filePath, updated);
+  await atomicWrite(filePath, `${raw.slice(0, m.start)}${newVersion}${raw.slice(m.start + from.length)}`);
   return { file: filePath, from, to: newVersion };
 }
 
 // pyproject.toml: PEP 621 [project] and/or Poetry's [tool.poetry]. A project
 // whose version is `dynamic` (setuptools-scm, hatch-vcs) or absent owns its
 // version in git tags — nothing to write, and not an error: null, not a reject.
-async function bumpPyproject(filePath: string, newVersion: string, allowDowngrade = false): Promise<VersionUpdate | VersionReject | null> {
-  return bumpTomlVersion(filePath, ["[project]", "[tool.poetry]"], newVersion, allowDowngrade, false);
+async function bumpPyproject(filePath: string, newVersion: string, allowDowngrade = false, onlyFrom?: string): Promise<VersionUpdate | VersionReject | null> {
+  return bumpTomlVersion(filePath, ["[project]", "[tool.poetry]"], newVersion, allowDowngrade, false, onlyFrom);
 }
 
-async function bumpCargoToml(filePath: string, newVersion: string, allowDowngrade = false): Promise<VersionUpdate | VersionReject | null> {
-  return bumpTomlVersion(filePath, ["[package]", "[workspace.package]"], newVersion, allowDowngrade, true);
+async function bumpCargoToml(filePath: string, newVersion: string, allowDowngrade = false, onlyFrom?: string): Promise<VersionUpdate | VersionReject | null> {
+  return bumpTomlVersion(filePath, ["[package]", "[workspace.package]"], newVersion, allowDowngrade, true, onlyFrom);
 }
 
 // The literal `version = "…"` of every listed TOML section moves together
 // (all or none), each lookup bounded to its own section.
 async function bumpTomlVersion(
-  filePath: string, sections: string[], newVersion: string, allowDowngrade: boolean, rejectWhenAbsent: boolean,
+  filePath: string, sections: string[], newVersion: string, allowDowngrade: boolean, rejectWhenAbsent: boolean, onlyFrom?: string,
 ): Promise<VersionUpdate | VersionReject | null> {
   const raw = await readFile(filePath, "utf8");
   // A plain crate versions itself in [package]; a workspace versions its
@@ -278,7 +293,7 @@ async function bumpTomlVersion(
   // version so the root crate and its workspace never drift apart. Dependency
   // versions (in [dependencies*] tables) are never touched — both lookups are
   // bounded to their own block.
-  const targets = sections.map((sec) => findBlockVersion(raw, sec)).filter((t): t is BlockVersion => t !== null);
+  const targets = sections.flatMap((section) => { const b = findBlockVersion(raw, section); return b ? [{ ...b, section }] : []; });
   if (!targets.length) {
     if (!rejectWhenAbsent) return null;
     // Cargo.toml exists but nothing here is bumpable — a virtual workspace
@@ -288,7 +303,7 @@ async function bumpTomlVersion(
     return { file: filePath, current: "", attempted: newVersion, reason: "unsupported-layout" };
   }
   const primary = targets[0];
-  const edits = targets.filter((t) => !sameIgnoringBuildMeta(t.from, newVersion));
+  const edits = targets.filter((t) => !sameIgnoringBuildMeta(t.from, newVersion) && (!onlyFrom || t.from === onlyFrom));
   if (!edits.length) return null;
   if (!allowDowngrade && compareSemver(newVersion, primary.from) < 0) {
     return { file: filePath, current: primary.from, attempted: newVersion, reason: "downgrade" };
@@ -310,7 +325,7 @@ async function bumpTomlVersion(
     updated = `${updated.slice(0, t.start)}${t.prefix}${newVersion}${t.suffix}${updated.slice(t.start + t.len)}`;
   }
   await atomicWrite(filePath, updated);
-  return { file: filePath, from: reportFrom, to: newVersion };
+  return { file: filePath, from: reportFrom, to: newVersion, parts: Object.fromEntries(edits.map((t) => [t.section, t.from])) };
 }
 
 // Extract the crate name from a Cargo.toml's [package] section — needed to find
@@ -332,15 +347,17 @@ function cargoPackageName(cargoRaw: string): string | null {
 // first build with "the lock file needs to be updated". This rewrites JUST that one
 // version line — no dependency is touched and cargo never has to run — keeping the
 // lock in sync. Pure (exported for tests). Null when the crate entry is absent or
-// already matches.
-export function syncCargoLockContent(raw: string, packageName: string, newVersion: string): { content: string; from: string } | null {
+// already matches. A registry/git dependency may share the crate's name: its entry
+// carries a `source`, ours never does. `onlyFrom` limits the write to an entry
+// still at that version.
+export function syncCargoLockContent(raw: string, packageName: string, newVersion: string, onlyFrom?: string): { content: string; from: string } | null {
   const esc = escapeRegex(packageName);
   // Cargo emits `[[package]]\nname = "…"\nversion = "…"` in that fixed order.
-  const re = new RegExp(`(\\[\\[package\\]\\]\\s*\\nname\\s*=\\s*"${esc}"\\s*\\nversion\\s*=\\s*")([^"]+)(")`);
+  const re = new RegExp(`(\\[\\[package\\]\\]\\s*\\nname\\s*=\\s*"${esc}"\\s*\\nversion\\s*=\\s*")([^"]+)(")(?!\\s*\\nsource\\s*=)`);
   const m = raw.match(re);
   if (!m) return null;
   const from = m[2];
-  if (sameIgnoringBuildMeta(from, newVersion)) return null;
+  if (sameIgnoringBuildMeta(from, newVersion) || (onlyFrom && from !== onlyFrom)) return null;
   return { content: raw.replace(m[0], `${m[1]}${newVersion}${m[3]}`), from };
 }
 
@@ -356,7 +373,7 @@ function inheritsWorkspaceVersion(cargoRaw: string): boolean {
   return /\nversion\s*(?:\.workspace\s*=\s*true|=\s*\{[^}\n]*workspace\s*=\s*true)/.test(block);
 }
 
-async function syncCargoLock(projectPath: string, newVersion: string): Promise<VersionUpdate | null> {
+async function syncCargoLock(projectPath: string, newVersion: string, onlyFrom?: string): Promise<VersionUpdate | null> {
   const lockPath = join(projectPath, "Cargo.lock");
   const cargoPath = join(projectPath, "Cargo.toml");
   if (!existsSync(lockPath) || !existsSync(cargoPath)) return null;
@@ -380,16 +397,18 @@ async function syncCargoLock(projectPath: string, newVersion: string): Promise<V
   if (!names.length) return null;
   let content = await readFile(lockPath, "utf8");
   let firstFrom: string | null = null;
+  const parts: Record<string, string> = {};
   for (const name of names) {
-    const res = syncCargoLockContent(content, name, newVersion);
+    const res = syncCargoLockContent(content, name, newVersion, onlyFrom);
     if (res) {
       content = res.content;
+      parts[name] = res.from;
       firstFrom = firstFrom ?? res.from;
     }
   }
   if (firstFrom === null) return null;
   await atomicWrite(lockPath, content);
-  return { file: lockPath, from: firstFrom, to: newVersion };
+  return { file: lockPath, from: firstFrom, to: newVersion, parts };
 }
 
 // The one manifest-writing sequence both public entry points share:
@@ -405,6 +424,7 @@ async function writeManifestVersions(
   allowDowngrade: boolean,
   rejected: VersionReject[] | null,
   label: string,
+  onlyFrom?: string,
 ): Promise<VersionUpdate[]> {
   const out: VersionUpdate[] = [];
   const classify = (r: VersionUpdate | VersionReject | null) => {
@@ -429,19 +449,19 @@ async function writeManifestVersions(
   const pkg = join(projectPath, "package.json");
   if (existsSync(pkg)) {
     try {
-      classify(await bumpPackageJson(pkg, version, allowDowngrade));
+      classify(await bumpPackageJson(pkg, version, allowDowngrade, onlyFrom));
     } catch (e) { classify(ioError(pkg, e)); }
   }
   const cargo = join(projectPath, "Cargo.toml");
   if (existsSync(cargo)) {
     try {
-      const r = await bumpCargoToml(cargo, version, allowDowngrade);
+      const r = await bumpCargoToml(cargo, version, allowDowngrade, onlyFrom);
       classify(r);
       // After a real Cargo.toml write, sync the crate's own line in Cargo.lock so
       // `cargo build --locked` doesn't fail on the first CI build after release.
       if (r && !("reason" in r)) {
         try {
-          const lockUpdate = await syncCargoLock(projectPath, version);
+          const lockUpdate = await syncCargoLock(projectPath, version, onlyFrom);
           if (lockUpdate) out.push(lockUpdate);
         } catch (e) { classify(ioError(join(projectPath, "Cargo.lock"), e)); }
       }
@@ -457,13 +477,13 @@ async function writeManifestVersions(
     const pluginManifest = join(projectPath, dir, "plugin.json");
     if (!existsSync(pluginManifest)) continue;
     try {
-      classify(await bumpPackageJson(pluginManifest, version, allowDowngrade));
+      classify(await bumpPackageJson(pluginManifest, version, allowDowngrade, onlyFrom));
     } catch (e) { classify(ioError(pluginManifest, e)); }
   }
   const pyproject = join(projectPath, "pyproject.toml");
   if (existsSync(pyproject)) {
     try {
-      classify(await bumpPyproject(pyproject, version, allowDowngrade));
+      classify(await bumpPyproject(pyproject, version, allowDowngrade, onlyFrom));
     } catch (e) { classify(ioError(pyproject, e)); }
   }
   // composer.json: bumped only when it carries a top-level version — Composer
@@ -472,12 +492,12 @@ async function writeManifestVersions(
   if (existsSync(composer)) {
     try {
       if (typeof JSON.parse(await readFile(composer, "utf8"))?.version === "string") {
-        classify(await bumpPackageJson(composer, version, allowDowngrade));
+        classify(await bumpPackageJson(composer, version, allowDowngrade, onlyFrom));
       }
     } catch (e) { classify(ioError(composer, e)); }
   }
   // C/C++ projects: resource .rc + dependencies.json (version-writer-cpp.ts).
-  for (const r of await bumpCppManifests(projectPath, version, compareSemver, allowDowngrade)) classify(r);
+  for (const r of await bumpCppManifests(projectPath, version, compareSemver, allowDowngrade, onlyFrom)) classify(r);
   return out;
 }
 
@@ -498,7 +518,9 @@ export async function bumpManifests(
  * Restore manifests to a specific version, bypassing the downgrade guard. Used
  * by the release-rollback path (#234), where setting the manifest back to the
  * previous release IS an intentional downgrade. Returns the files updated.
+ * For releases recorded before `TagEntry.bumped` existed: `onlyFrom` (the
+ * undone release's version) keeps it off every file no longer at that release.
  */
-export async function restoreManifestVersion(projectPath: string, version: string): Promise<VersionUpdate[]> {
-  return writeManifestVersions(projectPath, version, true, null, "restore ");
+export async function restoreManifestVersion(projectPath: string, version: string, onlyFrom?: string): Promise<VersionUpdate[]> {
+  return writeManifestVersions(projectPath, version, true, null, "restore ", onlyFrom);
 }

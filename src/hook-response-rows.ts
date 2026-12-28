@@ -29,7 +29,7 @@ export interface TagsResponse {
   releaseUnverified?: { verdict: StampVerdict; root: string };
   /** The daemon took the release check over (release-autocheck.ts). */
   releaseChecking?: { root: string; status: string; checks: string[]; attempt: number } | null;
-  rollback?: { version: string; restoredTo?: string; htmlDeleted?: boolean; indexRebuilt?: boolean };
+  rollback?: { version: string; restoredTo?: string; manifestsRestored?: string[]; manifestsKept?: string[]; leftAsIs?: boolean; htmlDeleted?: boolean; indexRebuilt?: boolean };
   closed?: Array<{ num: number; text: string }>;
   repairedClosures?: Array<{ from: number | null; num: number }>;
   reopenHints?: Array<{ reportNum: number; num: number; closedAt?: string; text: string; via?: "marker" | "identical" }>;
@@ -243,8 +243,14 @@ export const RESPONSE_ROWS: ResponseRow[] = [
     applies: resp => !!resp.rollback,
     text(resp, { L }) {
       const rb = sure(resp.rollback);
+      const many = rb.manifestsRestored?.length ?? 0, kept = rb.manifestsKept?.length ?? 0;
       const manifest = rb.restoredTo
-        ? L(`manifest restored to ${rb.restoredTo}`, `استُرجِع المانيفست إلى ${rb.restoredTo}`)
+        ? (many > 1
+          ? L(`${many} version files restored, each to what it held before`, `استُرجِعت ${many} ملفات نسخة، كلٌّ إلى ما كان عليه`)
+          : L(`manifest restored to ${rb.restoredTo}`, `استُرجِع المانيفست إلى ${rb.restoredTo}`))
+          + (kept ? L(` (${kept} left as is — changed since)`, ` (${kept} بقي كما هو — تغيّر بعد الإصدار)`) : "")
+        : rb.leftAsIs
+        ? L("manifest left as is — its version changed after that release", "المانيفست بقي كما هو — نسخته تغيّرت بعد ذلك الإصدار")
         : L("manifest not restored (no prior reference) — check manually if needed",
             "لم يُسترجَع المانيفست (لا مرجع سابق) — تحقّق يدوياً إن لزم");
       return `\n[devlog rollback]\n${L(`↩ Release ${rb.version} removed`, `↩ أُزيل الإصدار ${rb.version}`)}: ${manifest}` +

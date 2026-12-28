@@ -26,6 +26,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { pathsEqual } from "./path-utils";
 import { migrateMemoryDir, rewriteDescendantPaths } from "./project-rename";
+import { rehomePlans } from "./project-heal";
 import type { DevLogData, ProjectProfile } from "./types";
 
 export const IDENTITY_FILE = "project.json";
@@ -118,9 +119,14 @@ export async function applyRelocation(
 ): Promise<boolean> {
   const p = data.projects[r.name];
   if (r.relocatedFrom === undefined || !p || !pathsEqual(p.path || "", r.relocatedFrom)) return false;
+  // Another project registered at this very folder: the folder now carries THIS
+  // project's marker, so the other one is no longer here. It keeps its history
+  // with no path, and its own marker finds it again wherever it went.
+  for (const o of Object.values(data.projects)) if (o !== p && pathsEqual(o.path || "", r.cwd)) o.path = "";
   p.path = r.cwd;
   delete p.disconnectedSince;
   const moved = r.relocatedFrom ? rewriteDescendantPaths(data, r.relocatedFrom, r.cwd) : [];
+  for (const n of [r.name, ...moved.map(m => m.name)]) rehomePlans(data, n);
   console.warn(`[identity] project '${r.name}' moved ${r.relocatedFrom || "(no path)"} → ${r.cwd}`);
   for (const [from, to] of [[r.relocatedFrom, r.cwd], ...moved.map(m => [m.oldPath, m.newPath])]) {
     if (from) await migrateMemoryDir(from, to).catch(() => { /* best-effort: cards stay at the old slug */ });

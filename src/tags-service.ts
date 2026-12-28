@@ -7,20 +7,20 @@
 // PURE REFACTOR — no behavior change. The regression-qa-integration suite
 // (dedup / undo / closure) is the safety net and passes unmodified.
 
-import { readFile } from "node:fs/promises";
 import { SINGLE_LINE_TAGS } from "./tag-parser";
-import type { DevLogData, PlanStep, TagEntry } from "./types";
+import type { DevLogData, TagEntry } from "./types";
 import {
-  normalizeTagContent, assignNum, openTodos, openBugs, openSecurity, openPlanSteps,
-  CLOSER_KINDS, CLOSER_FOR, OPENER_TO_CLOSER, NUMBERED_OPENABLE, singleHashNum, leadingNums, isStepClosed, inflightClosures,
-  latestCloserTs, withData,
+  openTodos, openBugs, openSecurity, openPlanSteps,
+  CLOSER_KINDS, OPENER_TO_CLOSER, NUMBERED_OPENABLE, singleHashNum, leadingNums, isStepClosed, inflightClosures,
+  withData,
 } from "./data";
 import { followChain, noteTold } from "./release-wake";
 import { announceRelease, releaseListeners } from "./standing-orders";
-import { discoverPostRelease, runPostRelease, describePostReleaseFailure, postReleaseDisabled } from "./post-release";import { applyTaskCompletion, applyTaskDrop, extractCheckboxes } from "./doc-store";
+import { discoverPostRelease, runPostRelease, describePostReleaseFailure, postReleaseDisabled } from "./post-release";
 import { writeReleaseHtml, parseVersion, parseVersionMarker, isRealVersion } from "./release-html";
 import { compareSemver, computeNextVersion, readManifestVersion, type VersionReject, type BumpType } from "./version-writer";
-import { pathsEqual } from "./path-utils";
+import { relative } from "node:path";
+import { normalizeSlashes, pathsEqual } from "./path-utils";
 
 // Undo (the three `-(undo)` modes + the archive-before-delete contract) lives in
 // ./undo.ts — extracted for the file-size budget when #584 landed. It imports
@@ -34,60 +34,7 @@ export function pushRejection(data: DevLogData, project: string, reason: string,
   if (data.rejections.length > 20) data.rejections = data.rejections.slice(-20);
 }
 
-// ── Plan registration (shared by /api/plan and the doc:plan branch) ──────────
-export type RegisterPlanResult = { ok: true } | { skipped: "different-owner"; owner: string };
-
-/**
- * Upsert a PlanEntry keyed by file_path: preserve completion + `num` for steps
- * that already existed, number new ones, and refresh title/steps/updatedAt.
- * Returns `skipped` if a plan with that file_path belongs to another project.
- */
-export function registerPlan(
-  data: DevLogData,
-  project: string,
-  title: string,
-  steps: PlanStep[],
-  filePath: string,
-): RegisterPlanResult {
-  // Spelling-insensitive: the two producers feed this key independently — the
-  // FileChanged hook passes the payload's path verbatim (may arrive
-  // forward-slashed or case-drifted) while doc-store builds a Windows-canonical
-  // one. A raw string match minted a DUPLICATE plan with fresh #N numbers.
-  const ownerIdx = data.plans.findIndex(p => pathsEqual(p.file_path, filePath));
-  if (ownerIdx >= 0) {
-    const owner = data.plans[ownerIdx];
-    if (owner.project !== project) return { skipped: "different-owner", owner: owner.project };
-    const oldSteps = owner.steps;
-    for (const step of steps) {
-      const match = oldSteps.find(s => s.text === step.text);
-      if (match?.completed) step.completed = true;
-      // The .md knows [x]/[ ] only — `dropped` / step-level `upcoming` (#806) must survive a re-register.
-      if (match?.dropped) step.dropped = true;
-      if (match?.upcoming) step.upcoming = true;
-      if (match?.num) step.num = match.num;
-      else if (data.projects[project]) step.num = assignNum(data, project);
-    }
-    owner.title = title;
-    owner.steps = steps;
-    owner.updatedAt = new Date().toISOString();
-  } else {
-    if (data.projects[project]) {
-      for (const step of steps) {
-        if (!step.num) step.num = assignNum(data, project);
-      }
-    }
-    data.plans.push({
-      id: crypto.randomUUID(),
-      project,
-      title,
-      steps,
-      file_path: filePath,
-      timestamp: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    });
-  }
-  return { ok: true };
-}
+// Plan registration and plan-step closing live in ./plan-sync.ts.
 
 // ── Atomic-content enforcement ────────────────────────────────────────────--
 // One source with the parser (#486/#487 duplicate): the same tags the parser
@@ -145,39 +92,48 @@ function singleClosureNum(content: string): number | null {
   return nums.length === 1 ? nums[0] : null;
 }
 
+/** What a numbered closer aims at: one open item or one open plan step. */
+export interface ClosureTarget { num: number; kind: "item" | "step"; text: string }
+
 /**
- * `-(done) #5` / `-(bug fix) 12` / `-(done) #5 <tail>` → rewrite content to the
- * open item's text so all downstream matching (dedup, plan sync, export) uses
- * one code path. Falls back to an open plan-step lookup for done/dropped.
- * Returns content unchanged if the tag isn't a closer or the content doesn't
- * carry a single target number (text / `Pn` / multi-number closures).
+ * The single OPEN thing a `#N` closer closes, or null (not a closer, no single
+ * number, wrong verb for the type, nothing open under that number). Asked of the
+ * same open* resolvers every other surface reads, so "resolvable" and "open"
+ * cannot disagree. The number stays the identity from here on: it is stored on
+ * the closer (`TagEntry.closes`) and is what the plan sync acts on.
  */
+export function resolveClosureTarget(tag: string, content: string, data: DevLogData, project: string): ClosureTarget | null {
+  const openers = CLOSER_KINDS[tag];
+  const num = openers ? singleClosureNum(content) : null;
+  if (num === null) return null;
+  const tags = data.tags.filter(t => t.project === project);
+  const item = [...openTodos(tags), ...openBugs(tags), ...openSecurity(tags)]
+    .find(t => t.num === num && openers.includes(t.tag));
+  if (item) return { num, kind: "item", text: item.content };
+  if (tag !== "done" && tag !== "dropped") return null;
+  const step = openPlanSteps(data, project).find(s => s.num === num);
+  return step ? { num, kind: "step", text: step.text } : null;
+}
+
+/** The text a closer is STORED with: its target's own words, so the log reads by
+ *  item. Unchanged when the content names no single open target. */
 export function resolveClosureNumber(tag: string, content: string, data: DevLogData, project: string): string {
-  const closerOpeners = CLOSER_KINDS[tag];
-  if (!closerOpeners) return content;
-  const num = singleClosureNum(content);
-  if (num === null) return content;
-  // Order-aware like open-items (#743): a closer only shadows openers at or
-  // before its own timestamp, so a re-reported item after its fix stays
-  // resolvable by its fresh number instead of being born closed.
-  // Shadow set per OPENER type from CLOSER_FOR, never hand-written: the old list
-  // knew `dropped` as a todo closer only and `bug fix:interim` as nothing (#1002).
-  const projTags = data.tags.filter(t => t.project === project);
-  const closedAtFor = new Map(closerOpeners.map(o => [o, latestCloserTs(projTags, CLOSER_FOR[o] ?? [])] as const));
-  const found = projTags.find(t => {
-    if (typeof t.num !== "number" || t.num !== num || !closerOpeners.includes(t.tag)) return false;
-    const ts = closedAtFor.get(t.tag)?.get(normalizeTagContent(t.content));
-    return ts === undefined || ts < (t.timestamp || "");
-  });
-  if (found) return found.content;
-  if (tag === "done" || tag === "dropped") {
-    for (const plan of data.plans) {
-      if (plan.project !== project) continue;
-      const step = plan.steps.find(s => s.num === num && !isStepClosed(s));
-      if (step) return step.text;
-    }
-  }
-  return content;
+  return resolveClosureTarget(tag, content, data, project)?.text ?? content;
+}
+
+/**
+ * `-(done) #1 #2 <tail>` → one closer per number, each with the tail. A run used
+ * to be stored as its literal `#1 #2`: the items left the open list while their
+ * plan steps and checkboxes stayed open, and nothing said which numbers failed.
+ * Anything else comes back as is.
+ */
+export function splitClosureRun<T extends { tag?: string; content?: string }>(entry: T): T[] {
+  if (!entry.tag || !CLOSER_KINDS[entry.tag]) return [entry];
+  const content = (entry.content || "").trim();
+  const nums = [...new Set(leadingNums(content))];
+  if (nums.length < 2) return [entry];
+  const tail = content.replace(/^(?:\s*#\d+)+/, "");
+  return nums.map(n => ({ ...entry, content: `#${n}${tail}` }));
 }
 
 // ── Positive closure confirmation (#228) ─────────────────────────────────────
@@ -654,7 +610,10 @@ export async function applyRelease(tagEntry: TagEntry, data: DevLogData, project
       bumped = await bumpManifests(projPath, content, rej);
       // Remember the version we bumped FROM so a future rollback can restore it
       // even with no earlier release tag to fall back on (QA #2).
-      if (bumped.length) tagEntry.prevVersion = bumped[0].from;
+      if (bumped.length) {
+        tagEntry.prevVersion = bumped[0].from;
+        tagEntry.bumped = bumped.map(u => ({ ...u, file: normalizeSlashes(relative(projPath, u.file)) }));
+      }
       for (const r of rej) rejected.push({ file: r.file, current: r.current, attempted: r.attempted, reason: r.reason, ...(r.error ? { error: r.error } : {}) });
       if (bumped.length) {
         console.log(`[/api/tags release] bumped: ${bumped.map(u => `${u.file} ${u.from}→${u.to}`).join(", ")}`);
@@ -685,115 +644,3 @@ export async function applyRelease(tagEntry: TagEntry, data: DevLogData, project
   return { version, bumped, rejected, htmlGenerated, postRelease };
 }
 
-// ── Plan-step sync for -(done) / -(dropped) ───────────────────────────────--
-/** Steps a bare-phase closure actually closed, for per-step expansion. */
-export interface PhaseExpansion { phase: string; steps: Array<{ num?: number; text: string }> }
-
-/**
- * Close steps in any plan for this project. Mode 1: exact (normalized) text
- * match closes a single step. Mode 2: a lone `Pn`/`Pn.m` phase code closes
- * every open step with that phase. `done` checks the box; `dropped` removes the
- * step. doc:plan steps round-trip to their .md; native ~/.claude/plans steps
- * are updated in memory only (no checkbox file).
- *
- * A BARE phase code (the content is nothing but `Pn`) returns the steps it
- * closed so the caller stores one resolved closure per step instead of the
- * literal — a stored «done P1» tells the log/recall nothing (SNIP audit,
- * directive 2026-07-27: every stored closure reads by its item, like `#N`).
- * Prose that merely mentions a phase keeps its own text; a non-phase closure
- * returns null.
- */
-export async function syncPlanSteps(tag: string, content: string, data: DevLogData, project: string): Promise<PhaseExpansion | null> {
-  const projectPath = data.projects[project]?.path;
-  if (!projectPath) return null;
-  const barePhase = /^P\d+(?:\.\d+)?$/.test(content.trim());
-  const phaseClosed: PhaseExpansion["steps"] = [];
-  const norm = (s: string) =>
-    s.replace(/`[^`\n]*`/g, " ").replace(/`/g, "").replace(/\s+/g, " ").trim().toLowerCase();
-
-  const phaseMatches = content.match(/\bP\d+(?:\.\d+)?\b/g) || [];
-  const phaseCode = phaseMatches.length === 1 ? phaseMatches[0] : null;
-  if (phaseMatches.length > 1) {
-    pushRejection(data, project, "ambiguous-phase",
-      `\`-(${tag}) ${content.slice(0, 80)}\` — multiple phase tokens (${phaseMatches.join(", ")}). Use exactly one.`);
-  }
-
-  let textMatched = false;
-  for (const plan of data.plans) {
-    if (plan.project !== project) continue;
-    if (!plan.file_path) continue;
-    // Separator-agnostic: the stored path's spelling follows whichever producer
-    // registered it (payload paths may be forward-slashed on Windows); matching
-    // on the platform `sep` alone silently skipped the on-disk checkbox sync.
-    const isDocPlan = /[\\/]\.devlog[\\/]docs[\\/]/.test(plan.file_path);
-
-    // Mode 1: exact text match on an OPEN step (preferred — most precise). A
-    // dropped step is now retained in plan.steps (#410), so exclude closed steps —
-    // otherwise a re-emitted text closer would re-process already-closed work.
-    const stepIdx = plan.steps.findIndex(s => !isStepClosed(s) && norm(s.text) === norm(content));
-    if (stepIdx >= 0) {
-      const step = plan.steps[stepIdx];
-      try {
-        if (tag === "done") {
-          step.completed = true;
-          if (isDocPlan) await applyTaskCompletion(projectPath, project, plan.file_path, step.text, true);
-        } else {
-          step.dropped = true;  // archive in place, don't splice (#410)
-          if (isDocPlan) await applyTaskDrop(projectPath, project, plan.file_path, step.text);
-        }
-      } catch (e) {
-        console.error("[/api/tags plan-sync] error:", (e as Error)?.message);
-      }
-      plan.updatedAt = new Date().toISOString();
-      textMatched = true;
-      break;
-    }
-
-    // Mode 2: phase-close fallback. Backfill phase info on legacy plans once.
-    if (!phaseCode) continue;
-    const hasAnyPhase = plan.steps.some(s => s.phase);
-    if (!hasAnyPhase) {
-      try {
-        const md = await readFile(plan.file_path, "utf-8");
-        const fresh = extractCheckboxes(md);
-        for (const s of plan.steps) {
-          const f = fresh.find(x => norm(x.text) === norm(s.text));
-          if (f?.phase) s.phase = f.phase;
-        }
-      } catch (e) {
-        console.error("[/api/tags phase-backfill] error:", (e as Error)?.message);
-      }
-    }
-    const targets = plan.steps.filter(s => s.phase === phaseCode && !isStepClosed(s));
-    if (targets.length === 0) continue;
-
-    let touched = 0;
-    for (const step of [...targets]) {
-      try {
-        // Same isDocPlan guard as mode 1: a native ~/.claude/plans file must
-        // never reach applyDocMutation — it only failed by accident before
-        // (access() on a non-.devlog path), not by design.
-        if (tag === "done") {
-          step.completed = true;
-          if (isDocPlan) await applyTaskCompletion(projectPath, project, plan.file_path, step.text, true);
-        } else {
-          step.dropped = true;  // archive in place, don't splice (#410)
-          if (isDocPlan) await applyTaskDrop(projectPath, project, plan.file_path, step.text);
-        }
-        touched++;
-        phaseClosed.push({ ...(typeof step.num === "number" ? { num: step.num } : {}), text: step.text });
-      } catch (e) {
-        console.error("[/api/tags doc-plan-sync phase] error:", (e as Error)?.message);
-      }
-    }
-    if (touched > 0) {
-      plan.updatedAt = new Date().toISOString();
-      console.log(`[plan] phase-close ${phaseCode} on ${plan.title}: ${touched} steps via -(${tag})`);
-      break;
-    }
-  }
-  // Expansion applies only to the documented bulk syntax (bare `Pn`). A step
-  // whose literal text is "P1" (mode 1 above) stays a normal text closure.
-  if (textMatched || !barePhase) return null;
-  return { phase: content.trim(), steps: phaseClosed };
-}

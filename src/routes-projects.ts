@@ -15,6 +15,7 @@ import { appendAudit } from "./audit";
 import { readActiveSessions } from "./sessions";
 import { pathsEqual, isPathInside } from "./path-utils";
 import { renameProjectData, migrateMemoryDir, sanitizeProjectName, rewriteDescendantPaths, type MovedDescendant } from "./project-rename";
+import { rehomePlans } from "./project-heal";
 import { currentLang } from "./i18n";
 import { makeInboxRoutes } from "./routes-inbox";
 import { existsSync } from "node:fs";
@@ -265,7 +266,10 @@ export function makeProjectRoutes({ releaseWatchersUnder, refreshWatchers, renam
           let descendants: MovedDescendant[] = [];
           const ok = await withData(async (data) => {
             if (!renameProjectData(data, oldName, newName, movedFolder ? newPath : undefined)) return false;
-            if (movedFolder) descendants = rewriteDescendantPaths(data, oldPath, newPath);
+            if (movedFolder) {
+              descendants = rewriteDescendantPaths(data, oldPath, newPath);
+              for (const n of [newName, ...descendants.map(d => d.name)]) rehomePlans(data, n);
+            }
             return true;
           });
           if (!ok) {

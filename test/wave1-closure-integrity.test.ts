@@ -26,10 +26,10 @@ function baseData(tags: TagEntry[] = [], path = "D:/nowhere/wave1"): DevLogData 
   } as unknown as DevLogData;
 }
 
-function ctxFor(data: DevLogData, entries: TagInput[]): EntryBatchCtx {
+function ctxFor(data: DevLogData): EntryBatchCtx {
   return {
     data, project: PROJ, effectiveCwd: data.projects[PROJ].path, sessionId: "s1",
-    rawEntries: entries, touchedFiles: [], batchCommands: 0, sessionEdits: 0, sessionCommands: 0,
+    touchedFiles: [], batchCommands: 0, sessionEdits: 0, sessionCommands: 0,
     storedEntries: [], closureHints: [], closureTextWarnings: [], featureHints: [], classHints: [], libHints: [],
     closed: [], fixedConfirms: [], upcomingChanges: [], reopenHints: [],
     batchOpeners: [], closedInBatch: new Set(), repairedClosures: [],
@@ -39,7 +39,7 @@ function ctxFor(data: DevLogData, entries: TagInput[]): EntryBatchCtx {
 }
 
 async function run(data: DevLogData, entries: TagInput[]) {
-  const ctx = ctxFor(data, entries);
+  const ctx = ctxFor(data);
   await runEntryBatch(entries, ctx);
   return ctx;
 }

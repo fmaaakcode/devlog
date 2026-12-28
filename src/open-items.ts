@@ -143,6 +143,12 @@ export function leadingNums(content: string): number[] {
   return prefix ? [...prefix[0].matchAll(/#(\d+)/g)].map(m => parseInt(m[1], 10)) : [];
 }
 
+/** The numbers a STORED closer closes: its recorded `closes`, else (older rows)
+ *  the leading `#N` run of its text. */
+export function closerNums(t: { content: string; closes?: number[] }): number[] {
+  return t.closes ?? leadingNums(t.content || "");
+}
+
 /**
  * A closer whose content is a SINGLE bare `#N` (whole content, optional `#`,
  * surrounding whitespace) → N, else null. Distinct from the leading-run parser:
@@ -162,7 +168,7 @@ export function closedNums(tags: TagEntry[], kinds: string[]): Set<number> {
   const nums = new Set<number>();
   for (const t of tags) {
     if (!kinds.includes(t.tag)) continue;
-    for (const n of leadingNums(t.content || "")) nums.add(n);
+    for (const n of closerNums(t)) nums.add(n);
   }
   return nums;
 }
@@ -239,11 +245,13 @@ function passesNum(t: { num?: number }, opts: OpenItemOpts): boolean {
 // install-override endpoint nor the scan sweep could ever leave an open record.
 // `#N` closures need no such treatment: numbers are unique per item, so a
 // numbered closure can never swallow a future re-opener (it gets a fresh num).
+// A closer that recorded its numbers (`closes`) closes THOSE items and is not
+// read by text at all: its text is a label, shared by any item worded the same.
 /** Latest closer timestamp per normalized text, for the given closer verbs. */
 export function latestCloserTs(tags: TagEntry[], closers: readonly string[]): Map<string, string> {
   const m = new Map<string, string>();
   for (const t of tags) {
-    if (!closers.includes(t.tag)) continue;
+    if (!closers.includes(t.tag) || t.closes) continue;
     const k = normalizeTagContent(t.content);
     if ((m.get(k) ?? "") < (t.timestamp || "")) m.set(k, t.timestamp || "");
   }

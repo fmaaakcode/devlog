@@ -36,7 +36,8 @@ import { existsSync } from "node:fs";
 import { safeProjectKey } from "./path-utils";
 import { normalizeTagContent } from "./data";
 import { FEATURE_REF_TAGS } from "./features";
-import { CLOSURE_TAGS } from "./open-items";
+import { CLOSURE_TAGS, leadingNums } from "./open-items";
+import { matchSteps } from "./plan-sync";
 import { listArchiveMonths, mutateArchiveMonth, readArchiveMonth, readUndoneMonth } from "./event-archive";
 import type {
   DevLogData, EventEntry, InjectionConfig, PlanEntry, ProjectProfile, PromptEntry,
@@ -197,9 +198,10 @@ export function applyImportBundle(data: DevLogData, bundle: TransferBundle): Imp
     }
     for (const bp of bundle.plans) {
       const localPlan = findLocalPlan(data, name, bp);
+      const pairs = matchSteps(localPlan?.steps ?? [], bp.steps, normalizeTagContent);
       for (const s of bp.steps) {
         if (s.num == null) continue;
-        const ls = localPlan?.steps.find(x => normalizeTagContent(x.text) === normalizeTagContent(s.text));
+        const ls = pairs.get(s);
         if (ls?.num != null) numMap.set(s.num, ls.num);
         else pending.push(s.num);
       }
@@ -217,6 +219,7 @@ export function applyImportBundle(data: DevLogData, bundle: TransferBundle): Imp
   for (const t of bundle.tags) {
     if (localTagById.has(t.id)) { summary.skipped++; continue; }
     const row: TagEntry = { ...t, project: name };
+    delete row.bumped;   // describes files on the other machine; prevVersion still guides an undo
     if (!created) {
       if (row.num != null) row.num = numMap.get(row.num) ?? row.num;
       if (row.relatedTo != null) {
@@ -228,6 +231,11 @@ export function applyImportBundle(data: DevLogData, bundle: TransferBundle): Imp
         const r = remapLeadingNums(row.content, numMap);
         row.content = r.content;
         summary.unresolvedRefs += r.unresolved;
+        // A number the bundle cannot explain is some OTHER item here: the closer
+        // keeps its words as evidence and closes only what was resolved.
+        const refs = row.closes ?? (r.unresolved && CLOSURE_TAGS.has(row.tag) ? leadingNums(t.content) : undefined);
+        if (refs) row.closes = refs.map(n => numMap.get(n)).filter((n): n is number => n != null);
+        if (t.closes && row.closes) summary.unresolvedRefs += t.closes.length - row.closes.length;
       }
       if (row.relatedNums) {
         const mapped = row.relatedNums.map(n => numMap.get(n)).filter((n): n is number => n != null);
@@ -239,8 +247,8 @@ export function applyImportBundle(data: DevLogData, bundle: TransferBundle): Imp
   }
 
   // Plans: unmatched plans import whole; a matched plan merges step-by-step —
-  // steps matched by normalized text keep the LOCAL completion state, new
-  // steps append with remapped numbers.
+  // steps paired one to one (matchSteps, so twins stay apart) keep the LOCAL
+  // completion state, new steps append with remapped numbers.
   for (const bp of bundle.plans) {
     const localPlan = created ? undefined : findLocalPlan(data, name, bp);
     if (!localPlan) {
@@ -252,9 +260,9 @@ export function applyImportBundle(data: DevLogData, bundle: TransferBundle): Imp
       summary.added.plans++;
       continue;
     }
+    const pairs = matchSteps(localPlan.steps, bp.steps, normalizeTagContent);
     for (const s of bp.steps) {
-      const ls = localPlan.steps.find(x => normalizeTagContent(x.text) === normalizeTagContent(s.text));
-      if (ls) { summary.skipped++; continue; }
+      if (pairs.has(s)) { summary.skipped++; continue; }
       localPlan.steps.push({ ...s, num: s.num != null ? (numMap.get(s.num) ?? s.num) : undefined });
       summary.added.planSteps++;
     }

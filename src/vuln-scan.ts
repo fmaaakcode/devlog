@@ -12,7 +12,7 @@
 // A process-wide SCAN_GATE bounds total concurrent scans so a startup sweep of
 // many projects can't open a burst of HTTPS connections (rate-limit/ban risk).
 
-import { loadData, withData, normalizeTagContent, assignNum, latestCloserTs, SECURITY_OPEN_TAGS } from "./data";
+import { loadData, withData, normalizeTagContent, assignNum, openSecurity, SECURITY_OPEN_TAGS } from "./data";
 import { latestVersions, synthesizeStatus, versionHistories, isVersionBehind, type VersionInfo } from "./registry";
 import { behindInfo, type BehindInfo } from "./dep-check";
 import { settleGitFix, type PkgVuln } from "./osv";
@@ -307,10 +307,16 @@ export async function runVulnScan(name: string) {
       // undetectable at creation (deduped against the closed twin) and — worse —
       // unfixable forever (the ancient fix text starved the auto-close of ever
       // pushing a NEW fix for the reopened claim).
-      const latestSecFixTs = latestCloserTs(data.tags.filter(t => t.project === name), ["security fix"]);
-      const secClosed = (low: string, ts: string) => (latestSecFixTs.get(low) ?? "") >= ts;
+      // Asked of the shared resolver, so a claim closed by `#N` counts as closed.
+      const openSec = new Set(openSecurity(data.tags.filter(t => t.project === name)));
+      const secClosed = (t: TagEntry) => !openSec.has(t);
+      const closeSec = (t: TagEntry) => {
+        data.tags.push({ id: crypto.randomUUID(), project: name, tag: "security fix", content: t.content, timestamp: now });
+        const low = normalizeTagContent(t.content);
+        for (const o of [...openSec]) if (normalizeTagContent(o.content) === low) openSec.delete(o);
+      };
       const openSecTexts = new Set(
-        existingSecTags.filter(t => !secClosed(normalizeTagContent(t.content), t.timestamp || "")).map(t => normalizeTagContent(t.content)),
+        existingSecTags.filter(t => !secClosed(t)).map(t => normalizeTagContent(t.content)),
       );
       const existingOutdatedTexts = new Set(data.tags.filter(t => t.project === name && t.tag === "outdated").map(t => normalizeTagContent(t.content)));
 
@@ -349,7 +355,7 @@ export async function runVulnScan(name: string) {
               // REWORDS the open tag instead of opening #N+1 and closing #N with
               // a "security fix" that never happened (224 of 304 stored security
               // tags had been closed exactly that way).
-              const openKeyed = existingSecTags.find(t => t.secKey === key && !secClosed(normalizeTagContent(t.content), t.timestamp || ""));
+              const openKeyed = existingSecTags.find(t => t.secKey === key && !secClosed(t));
               if (openKeyed) {
                 if (normalizeTagContent(openKeyed.content) !== norm) { openKeyed.content = text; openSecTexts.add(norm); }
               } else if (!openSecTexts.has(norm)) {
@@ -371,18 +377,13 @@ export async function runVulnScan(name: string) {
               for (const secTag of existingSecTags) {
                 const low = normalizeTagContent(secTag.content);
                 if (secTag.secKey === key || low === norm || !aboutPkg(secTag, low)) continue;
-                if (secClosed(low, secTag.timestamp || "")) continue;
-                data.tags.push({ id: crypto.randomUUID(), project: name, tag: "security fix", content: secTag.content, timestamp: now });
-                latestSecFixTs.set(low, now);
+                if (!secClosed(secTag)) closeSec(secTag);
               }
             } else {
               // No CVE on this lib — auto-close any open security tags for it
               for (const secTag of existingSecTags) {
                 const low = normalizeTagContent(secTag.content);
-                if (aboutPkg(secTag, low) && !secClosed(low, secTag.timestamp || "")) {
-                  data.tags.push({ id: crypto.randomUUID(), project: name, tag: "security fix", content: secTag.content, timestamp: now });
-                  latestSecFixTs.set(low, now);
-                }
+                if (aboutPkg(secTag, low) && !secClosed(secTag)) closeSec(secTag);
               }
             }
           }

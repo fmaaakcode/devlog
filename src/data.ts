@@ -37,7 +37,7 @@ import { isStepClosed, normalizeTagContent, NUMBERED_TAGS } from "./open-items";
 // ~40 existing `from "./data"` call sites stay valid.
 export {
   normalizeTagContent, SECURITY_OPEN_TAGS, isReport, CLOSER_FOR, CLOSER_KINDS, OPENER_TO_CLOSER,
-  NUMBERED_OPENABLE, NUMBERED_TAGS, CLOSURE_TAGS, leadingNums, singleHashNum, closedNums,
+  NUMBERED_OPENABLE, NUMBERED_TAGS, CLOSURE_TAGS, leadingNums, closerNums, singleHashNum, closedNums,
   latestCloserTs, openTodos, openBugs, openSecurity, isStepClosed, openPlanSteps,
   openOutdatedLibs, inflightClosures,
 } from "./open-items";

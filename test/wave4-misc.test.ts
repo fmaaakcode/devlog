@@ -98,10 +98,10 @@ describe("#1115/#1187 — purposes for names outside the manifest are listed, no
 });
 
 describe("capture-time `-(lib)` hint (the silent-store half of #1115)", () => {
-  function ctxFor(data: DevLogData, entries: TagInput[]): EntryBatchCtx {
+  function ctxFor(data: DevLogData): EntryBatchCtx {
     return {
       data, project: PROJ, effectiveCwd: data.projects[PROJ].path, sessionId: "s1",
-      rawEntries: entries, touchedFiles: [], batchCommands: 0, sessionEdits: 0, sessionCommands: 0,
+      touchedFiles: [], batchCommands: 0, sessionEdits: 0, sessionCommands: 0,
       storedEntries: [], closureHints: [], closureTextWarnings: [], featureHints: [], classHints: [], libHints: [],
       closed: [], fixedConfirms: [], upcomingChanges: [], reopenHints: [],
       batchOpeners: [], closedInBatch: new Set(), repairedClosures: [],
@@ -111,19 +111,21 @@ describe("capture-time `-(lib)` hint (the silent-store half of #1115)", () => {
   }
   test("orphan name → stored AND hinted; manifest name → stored silently; bare name → skipped with a hint", async () => {
     const data = makeData([]);
-    const ctx = ctxFor(data, [
+    const ctx = ctxFor(data);
+    const entries: TagInput[] = [
       { tag: "lib", content: "gsap — scroll animations" },
       { tag: "lib", content: "@11ty/eleventy — static site generator" },
       { tag: "lib", content: "zod" },
-    ]);
-    await runEntryBatch(ctx.rawEntries, ctx);
+    ];
+    await runEntryBatch(entries, ctx);
     expect(data.tags.filter(t => t.tag === "lib").map(t => t.content)).toEqual(["gsap — scroll animations", "@11ty/eleventy — static site generator"]);
     expect(ctx.libHints).toEqual([{ kind: "orphan", name: "gsap" }, { kind: "no-purpose", name: "zod" }]);
   });
   test("a project never scanned (no libraries) gets no orphan noise", async () => {
     const data = makeData([], []);
-    const ctx = ctxFor(data, [{ tag: "lib", content: "DB-IP — geolocation" }]);
-    await runEntryBatch(ctx.rawEntries, ctx);
+    const ctx = ctxFor(data);
+    const entries: TagInput[] = [{ tag: "lib", content: "DB-IP — geolocation" }];
+    await runEntryBatch(entries, ctx);
     expect(ctx.libHints).toEqual([]);
     expect(data.tags.some(t => t.tag === "lib")).toBe(true);
   });

@@ -337,11 +337,12 @@ function buildAggregates(data: DevLogData, project: string, now: number, telemet
   // Release hygiene: releases cut while a non-deferred work item stayed open —
   // the exact gap the server-side release guard now closes; measured here so a
   // study can show the before/after. Closure time resolved the same way the
-  // closed view pairs items (kind + normalized text); currently-open items
+  // closed view pairs items (kind + number, or text when unnumbered); currently-open items
   // count against every release after they opened. Items deferred TODAY are
   // excluded wholesale (their deferral date isn't stored), security never.
+  const itemKey = (kind: string, num: number | undefined, text: string) => `${kind}␟${num ?? normalizeTagContent(text)}`;
   const closedAtOf = new Map<string, string | undefined>();
-  for (const c of closed) closedAtOf.set(`${c.kind}␟${normalizeTagContent(c.text)}`, c.closedAt);
+  for (const c of closed) closedAtOf.set(itemKey(c.kind, c.num, c.text), c.closedAt);
   const openIdsNow = new Set(allOpen.map(t => t.id));
   let dirty = 0, securityDirty = 0;
   for (const r of releaseTags) {
@@ -349,7 +350,7 @@ function buildAggregates(data: DevLogData, project: string, now: number, telemet
     let open = 0, sec = 0;
     for (const t of openers) {
       if (t.upcoming || +new Date(t.timestamp) >= relMs) continue;
-      const cAt = closedAtOf.get(`${t.tag}␟${normalizeTagContent(t.content)}`);
+      const cAt = closedAtOf.get(itemKey(t.tag, t.num, t.content));
       const openAtRelease = openIdsNow.has(t.id) || (cAt !== undefined && +new Date(cAt) > relMs);
       if (!openAtRelease) continue;
       open++;

@@ -12,16 +12,22 @@ import { join } from "node:path";
 import type { DevLogData, TagEntry } from "./types";
 import { parseVersion, safeVerSlug, releasesDirFor, writeReleaseIndex } from "./release-html";
 import { restoreManifestVersion } from "./version-writer";
+import { restoreRecorded, VERSION_TEXT_RE } from "./manifest-restore";
 
 export interface RollbackResult {
   version: string;
   restoredTo: string | null;
   htmlDeleted: boolean;
   manifestsRestored: string[];
+  /** Written by this release but changed since (a newer release, a manual edit),
+   *  so left exactly as they are. */
+  manifestsKept: string[];
+  /** The release did write a version, but every file changed since. */
+  leftAsIs: boolean;
   indexRebuilt: boolean;
 }
 
-async function appendRollbackLine(projectPath: string, version: string, restoredTo: string | null): Promise<void> {
+async function appendRollbackLine(projectPath: string, version: string, restoredTo: string | null, kept: boolean): Promise<void> {
   const file = join(projectPath, ".devlog", "DEVLOG_CHANGELOG.md");
   const f = Bun.file(file);
   if (!(await f.exists())) return; // no changelog yet → nothing to annotate
@@ -31,6 +37,7 @@ async function appendRollbackLine(projectPath: string, version: string, restored
   const L = (en: string, ar: string): string => (currentLang() === "ar" ? ar : en);
   const to = restoredTo
     ? L(`manifest restored to ${restoredTo}`, `استُرجِعت النسخة ${restoredTo}`)
+    : kept ? L("manifest left as is (its version changed after this release)", "المانيفست بقي كما هو (نسخته تغيّرت بعد هذا الإصدار)")
     : L("manifest untouched (the release did not bump a version)", "المانيفست لم يُمسّ (الإصدار لم يرفع نسخة)");
   // Shaped like appendChangelog's dedup pattern so it's never duplicated.
   const line = L(`\n- ⏪ **rollback** of release ${version} — ${to} (${time})\n`,
@@ -58,20 +65,29 @@ export async function rollbackRelease(releaseTag: TagEntry, data: DevLogData, pr
   // older tag instead of the version the release really replaced. No
   // prevVersion ⇒ this release bumped nothing ⇒ the manifests are not ours to
   // touch.
-  const restoredTo = releaseTag.prevVersion ?? null;
-
+  // Each file goes back to ITS OWN previous version, and only while it still
+  // holds what this release wrote: undoing an older release used to pull the
+  // manifests back from under the newer one.
+  let restoredTo: string | null = null;
+  let leftAsIs = false;
+  let manifestsKept: string[] = [];
   let manifestsRestored: string[] = [];
   let htmlDeleted = false;
   let indexRebuilt = false;
 
   if (projectPath) {
-    if (restoredTo) {
+    if (releaseTag.bumped) {
+      ({ restored: manifestsRestored, kept: manifestsKept } = await restoreRecorded(projectPath, releaseTag.bumped));
+    } else if (releaseTag.prevVersion && VERSION_TEXT_RE.test(releaseTag.prevVersion)) {
       try {
         // Manifest version fields have no leading "v"; strip it before writing.
-        const ups = await restoreManifestVersion(projectPath, restoredTo.replace(/^v/i, ""));
+        const bare = (v: string) => v.replace(/^v/i, "");
+        const ups = await restoreManifestVersion(projectPath, bare(releaseTag.prevVersion), bare(version));
         manifestsRestored = ups.map(u => u.file);
       } catch (e) { console.error("[rollback] manifest restore:", (e as Error)?.message); }
     }
+    if (manifestsRestored.length) restoredTo = releaseTag.prevVersion ?? null;
+    leftAsIs = !restoredTo && !!releaseTag.prevVersion;
     try {
       await unlink(join(releasesDirFor(projectPath), `${safeVerSlug(version)}.html`));
       htmlDeleted = true;
@@ -87,9 +103,9 @@ export async function rollbackRelease(releaseTag: TagEntry, data: DevLogData, pr
       indexRebuilt = true;
     } catch (e) { console.error("[rollback] index rebuild:", (e as Error)?.message); }
     try {
-      await appendRollbackLine(projectPath, version, restoredTo);
+      await appendRollbackLine(projectPath, version, restoredTo, leftAsIs);
     } catch (e) { console.error("[rollback] changelog line:", (e as Error)?.message); }
   }
 
-  return { version, restoredTo, htmlDeleted, manifestsRestored, indexRebuilt };
+  return { version, restoredTo, htmlDeleted, manifestsRestored, manifestsKept, leftAsIs, indexRebuilt };
 }

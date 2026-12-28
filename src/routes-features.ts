@@ -12,6 +12,7 @@ import { join, resolve, sep } from "node:path";
 import { loadData, withData } from "./data";
 import { resolveProjectFor } from "./project-resolve";
 import { makeAbsenceJudge, pathsEqual } from "./path-utils";
+import { readIndex } from "./doc-store";
 import { diskExists } from "./disk-probe";
 import { tallyEvidence } from "./claim-evidence";
 import { featureList, featuresSinceLastRelease, backfillCorpus } from "./features";
@@ -41,10 +42,9 @@ async function newestStudyDoc(root: string | undefined): Promise<PrevStudyDoc | 
   if (!root) return null;
   try {
     const docsDir = resolve(join(root, ".devlog", "docs"));
-    const parsed = await Bun.file(join(docsDir, "index.json")).json();
     let best: { slug: string; name: string; at: string } | null = null;
-    for (const d of (Array.isArray(parsed) ? parsed : [])) {
-      if (!d || typeof d.slug !== "string" || d.type !== "report") continue;
+    for (const d of await readIndex(docsDir)) {
+      if (d.type !== "report") continue;
       const name = String(d.name || d.slug);
       if (!STUDY_NAME_RE.test(name)) continue;
       const at = String(d.createdAt || d.updatedAt || "");
@@ -352,9 +352,7 @@ export function makeFeatureRoutes({ htmlResponse }: FeatureRouteDeps): Record<st
         if (!root) return Response.json({ project, docs: [] });
         try {
           const docsDir = resolve(join(root, ".devlog", "docs"));
-          const parsed = await Bun.file(join(docsDir, "index.json")).json();
-          const entries = (Array.isArray(parsed) ? parsed : [])
-            .filter(d => d && typeof d.slug === "string" && d.type !== "plan");
+          const entries = (await readIndex(docsDir)).filter(d => d.type !== "plan");
           const docs = [];
           for (const d of entries) {
             // index.json is developer-writable — guard the slug the same way

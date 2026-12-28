@@ -126,7 +126,7 @@ export function makeStandardsRoutes(): Record<string, unknown> {
         const openSecIds = new Set(openSecurity(tags).map(t => t.id));
         // Done vs dropped matters to the todos card (dropped items disappear,
         // done items render struck-through) — same text-or-#N closure rule.
-        const droppedTexts = new Set(tags.filter(t => t.tag === "dropped").map(t => normalizeTagContent(t.content)));
+        const droppedTexts = new Set(tags.filter(t => t.tag === "dropped" && !t.closes).map(t => normalizeTagContent(t.content)));
         const droppedNums = closedNums(tags, ["dropped"]);
         const isDropped = (t: TagEntry) =>
           droppedTexts.has(normalizeTagContent(t.content)) || (typeof t.num === "number" && droppedNums.has(t.num));

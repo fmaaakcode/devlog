@@ -11,6 +11,7 @@ Every open tag has a closure, emitted in the **same response** as the work.
 | `-(security[:own/:dep]) X` | `-(security fix) #N` — security is never droppable |
 | `[ ] step` in `doc:plan` | `-(done) #N` |
 | all `[ ]` under `### Pn` | `-(done) Pn` |
+| several items, same outcome | `-(done) #1 #2` — each number is closed and confirmed on its own; a wrong one is reported without blocking the others |
 
 **Opened AND finished in the SAME response** (a `-(bug found)` plus its fix, a `-(todo)` done immediately): emit the closer with **no number at all** — DevLog pairs it with the single work item opened in that response and echoes `🔗` with the real `#N`. Never guess the next `#N`: numbers are assigned only after the response ends, and a guessed number is rejected (or, when it matches nothing and exactly one item was opened this response, auto-paired with a corrective echo). **Text closure is permitted ONLY** when injection is off. Otherwise use `#N`.
 

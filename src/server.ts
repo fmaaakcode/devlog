@@ -35,7 +35,7 @@ import { primerFor } from "./primer";
 import { migrateLegacyData } from "./migrate";
 import { applyDescendants, gatherProcessState } from "./sessions";
 import { rename as fsRename } from "node:fs/promises";
-import { migrateMemoryDir } from "./project-rename";
+import { carryRelocated, healStore } from "./project-heal";
 import { resolveProjectFor } from "./project-resolve";
 import { applyRelocation, ensureProjectIdentity } from "./project-identity";
 import { startVersionCheckLoop } from "./version-check";
@@ -186,11 +186,8 @@ async function doInject(body: Record<string, unknown>) {
     await applyRelocation(data, resolved);
     if (fresh) {
       const isNew = !data.projects[name];
-      if (relocateFromPath) {
-        // Folder moved here — carry Claude's memory cards to the new slug dir.
-        try { await migrateMemoryDir(relocateFromPath, effectiveCwd); } catch (e) { softFail("doInject.migrateMemoryDir", e); }
-      }
       applyPreservedScan(data, name, fresh);
+      if (relocateFromPath) await carryRelocated(data, name, relocateFromPath);
       if (isNew) stackJob = { cwd: effectiveCwd, profile: data.projects[name] };
       runVulnScan(name).catch(e => softFail("runVulnScan", e));
     }
@@ -296,8 +293,8 @@ async function doInject(body: Record<string, unknown>) {
     if (effectiveCwd && type !== "PreToolUse") await exportStatusMd(effectiveCwd, data, name);
   // Narrowed save (audited under bun test): an inject logs an event, may apply
   // a scan to the project, and writes the injection log + shown rejections
-  // (meta). Tags and plans are read here, never written.
-  }, { touches: ["events", "projects", "meta"] });
+  // (meta). Tags are read here, never written; plans only when the folder moved.
+  }, { touches: ["events", "projects", "meta", ...(resolved.relocatedFrom !== undefined || relocateFromPath ? ["plans" as const] : [])] });
   if (stackJob) {
     const { cwd: stackCwd, profile } = stackJob;
     generateStackMd(stackCwd, profile).catch(e => softFail("generateStackMd", e));
@@ -702,6 +699,7 @@ async function sweepProjects(reason: string) {
   sweepBusy = true;
   try {
     const data = await loadData();
+    await healStore(data).catch(e => softFail("healStore", e));
     // Collect the per-project checks and await them as a batch so `sweepBusy`
     // stays held until every stale-check resolves — otherwise the `finally`
     // below clears it while checks are still running (R3 P3 #5). They still run

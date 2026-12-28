@@ -205,6 +205,10 @@ export interface WorklogEntry {
   timestamp: string;
 }
 
+/** What one manifest held before a release wrote it. `parts` when a file holds
+ *  several versions: TOML section, Cargo.lock crate, or .rc spot → its own. */
+export interface BumpRecord { file: string; from: string; to: string; parts?: Record<string, string> }
+
 export interface TagEntry {
   id: string;
   project: string;
@@ -226,10 +230,20 @@ export interface TagEntry {
   /** Per-project numeric ID for openable tags (todo, bug found, security*).
    *  Lets Claude close items by `-(done) #5` instead of verbatim text. */
   num?: number;
+  /** Closers only: the item numbers this row closes. `content` holds the item's
+   *  words for the reader; THIS is the identity, so two items with the same text
+   *  never close each other. An empty list closes nothing (an imported reference
+   *  whose target is unknown). Absent on a text closer and on older history,
+   *  which keep matching by text. Read it through closerNums(). */
+  closes?: number[];
   /** Release tags only: the manifest version that was in effect BEFORE this
    *  release bumped it. Lets a rollback restore the previous version even when
    *  no earlier release tag exists (QA #2). */
   prevVersion?: string;
+  /** Release tags only: every manifest this release wrote (paths relative to the
+   *  project), so an undo restores exactly those. Absent on older releases,
+   *  which fall back to `prevVersion`. */
+  bumped?: BumpRecord[];
   /** Story tags only (narrative layer P2): the item numbers the SAME batch
    *  closed — the work this story narrates. */
   relatedNums?: number[];

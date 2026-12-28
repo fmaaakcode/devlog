@@ -70,7 +70,7 @@ function distinctItems(openers: TagEntry[]): (a: TagEntry, b: TagEntry) => boole
     byText.set(k, (byText.get(k) ?? new Set()).add(t.num));
   }
   const numsOf = (t: TagEntry): Set<number> =>
-    typeof t.num === "number" ? new Set([t.num]) : CLOSER_KINDS[t.tag] ? (byText.get(norm(t.content)) ?? new Set()) : new Set();
+    typeof t.num === "number" ? new Set([t.num]) : t.closes ? new Set(t.closes) : CLOSER_KINDS[t.tag] ? (byText.get(norm(t.content)) ?? new Set()) : new Set();
   return (a, b) => {
     const an = numsOf(a), bn = numsOf(b);
     if (!an.size || !bn.size) return false;
