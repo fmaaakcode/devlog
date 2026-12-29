@@ -64,7 +64,7 @@ export function pageRankFiles(files: FileAnalysis[], graph: Record<string, strin
 }
 
 // PageRank for functions — based on call graph
-export function pageRankFunctions(files: FileAnalysis[], callGraph: { caller: string; callee: string; file: string }[]): Record<string, number> {
+export function pageRankFunctions(files: FileAnalysis[], callGraph: { caller: string; callee: string; file: string }[], imports: Record<string, string[]> = {}): Record<string, number> {
   // Collect all function nodes as "file:name"
   const fnNodes = new Set<string>();
   for (const f of files) {
@@ -116,12 +116,13 @@ export function pageRankFunctions(files: FileAnalysis[], callGraph: { caller: st
     const callerKey = edge.caller;
     if (!outLinks[callerKey]) continue;
 
-    let targets: Iterable<string> = keysByCallee.get(edge.callee) ?? [];
-    if (!keysByCallee.has(edge.callee)) {
-      const byBase = [...(keysByBase.get(baseOf(edge.callee)) ?? [])];
-      const local = byBase.filter(k => k.startsWith(`${edge.file}:`));
-      targets = local.length > 0 ? local : byBase;
-    }
+    // Several functions of one name: the caller's own file first, then the files it
+    // imports. Only a call neither explains is shared among all of them.
+    const all = [...(keysByCallee.get(edge.callee) ?? keysByBase.get(baseOf(edge.callee)) ?? [])];
+    const inFiles = (files: string[]) => all.filter(k => files.some(p => k.startsWith(`${p}:`)));
+    const local = all.length > 1 ? inFiles([edge.file]) : [];
+    const imported = all.length > 1 && !local.length ? inFiles(imports[edge.file] ?? []) : [];
+    const targets = local.length ? local : imported.length ? imported : all;
     for (const targetKey of targets) {
       if (targetKey === callerKey) continue;
       outLinks[callerKey].push(targetKey);

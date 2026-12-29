@@ -54,6 +54,28 @@ describe("API.md stays in sync with the route tables", () => {
     expect(stale).toEqual([]);
   });
 
+  // A route can stay while its verb changes: every method the code answers on a
+  // route must be named on that route's line.
+  test("every HTTP method of a route is documented", () => {
+    const lines = new Map(readFileSync(join(ROOT, "API.md"), "utf8").split("\n")
+      .flatMap(l => { const m = l.match(/^- `(\/[^`]*)`/); return m ? [[m[1], l] as const] : []; }));
+    const missing: string[] = [];
+    let seen = 0;
+    for (const f of ["server.ts", ...readdirSync(SRC).filter(n => /^routes-.*\.ts$/.test(n))]) {
+      const text = readFileSync(join(SRC, f), "utf8");
+      const keys = [...text.matchAll(/^\s*"(\/api\/[^"]*)":/gm)];
+      keys.forEach((k, i) => {
+        const body = text.slice(k.index, keys[i + 1]?.index ?? text.length);
+        for (const m of body.matchAll(/^\s*(?:"[^"]*": \{ )?(?:async )?(GET|POST|PUT|PATCH|DELETE)\s*[(:]/gm)) {
+          seen++;
+          if (!new RegExp(`\\b${m[1]}\\b`).test(lines.get(k[1]) ?? "")) missing.push(`${m[1]} ${k[1]}`);
+        }
+      });
+    }
+    expect(missing).toEqual([]);
+    expect(seen).toBeGreaterThan(90);
+  });
+
   test("the API surface is non-trivial (sanity: the scan found routes)", () => {
     expect(code.size).toBeGreaterThan(40);
   });

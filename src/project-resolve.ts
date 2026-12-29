@@ -31,6 +31,7 @@
 //     the parent resolve to the SAME git repository (the real Tauri case). No
 //     shared repo / no git → don't fold.
 
+import { readGitRemote } from "./git-remote";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { normalizePath, pathsEqual, isPathInside, normalizeSlashes, safeProjectKey } from "./path-utils";
@@ -63,7 +64,7 @@ function parentDir(cwd: string): string {
   const segs = norm.split("/").filter(Boolean);
   segs.pop();
   if (!segs.length) return "";
-  return (norm.startsWith("/") ? "/" : "") + segs.join("/");
+  return (norm.match(/^\/{1,2}/)?.[0] ?? "") + segs.join("/");   // "//host/share" keeps both
 }
 
 // Default git-root resolver: `git -C <dir> rev-parse --show-toplevel`. Returns
@@ -227,9 +228,11 @@ export interface IdentityProbe {
   exists: (path: string) => boolean;
   sameFolder: (a: string, b: string) => boolean;
   ownsLegacy: (name: string, dir: string, tags: TagRefs | undefined) => boolean;
+  repoSlug?: (dir: string) => string | undefined;
 }
 export const diskIdentity: IdentityProbe = {
   readId: readMarkerId, exists: existsSync, sameFolder, ownsLegacy: ownsLegacyIndex,
+  repoSlug: dir => readGitRemote(dir).slug,
 };
 
 // First free `<base>`, `<base>-2`, `<base>-3`… — deterministic, so every reader
@@ -256,12 +259,16 @@ function claimFallback(
     if (probe.sameFolder(stored.path, fallback.cwd)) return { name: fallback.name, cwd: stored.path, registered: true };
     return { name: freeName(data.projects, fallback.name), cwd: fallback.cwd, registered: false };
   }
-  // Registered folder gone, no marker here: a move only on DevLog's own
-  // evidence; otherwise unchanged (scanner's git-slug relocation may claim it).
+  // Registered folder gone, no marker here: a move only on DevLog's own evidence,
+  // or the same repository (the scanner's git-slug relocation claims that one).
+  // Anything else is a new project that happens to reuse the name: handing it the
+  // old one filed its work under a project that is not there (#1530).
   if (probe.ownsLegacy(fallback.name, fallback.cwd, data.tags)) {
     return { name: fallback.name, cwd: fallback.cwd, registered: true, relocatedFrom: stored.path };
   }
-  return fallback;
+  const sameRepo = !!stored.gitRepoSlug && probe.repoSlug?.(fallback.cwd) === stored.gitRepoSlug;
+  if (sameRepo || !probe.exists(fallback.cwd)) return fallback;
+  return { name: freeName(data.projects, fallback.name), cwd: fallback.cwd, registered: false };
 }
 
 // The registered folder may have been replaced by ANOTHER project's folder. Its
@@ -322,11 +329,8 @@ export function resolveProjectFor(
     if (candidate) return candidate;
     if (base === ".devlog") {
       const parent = parentDir(cwd);
-      if (parent) {
-        const pn = baseName(parent);
-        const registered = !!data.projects[pn]?.path && pathsEqual(data.projects[pn].path as string, parent);
-        return { name: pn, cwd: parent, registered };
-      }
+      // The same answer the folder itself gets — its name may be taken (#1530).
+      if (parent) return resolveProjectFor(data, parent, gitRootOf, hasMarkers, probe);
     }
     return fallback;
   }

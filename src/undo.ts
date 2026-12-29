@@ -36,7 +36,8 @@ const L = <T>(en: T, ar: T): T => (currentLang() === "ar" ? ar : en);
  *   1. `-(undo) #N`   → delete the tag (or plan-step) with that number.
  *   2. `-(undo) text` → delete the most recent tag whose normalized content
  *      matches; exact match wins, else a unique substring; ambiguous → reject.
- *   3. `-(undo)`      → delete the most recent tag in the project.
+ *   3. `-(undo)`      → removes nothing and asks for a target: guessing which
+ *      record the user meant is how the wrong one disappears.
  */
 // Remove the tag at `idx`; if it's a release, also reverse its on-disk effects
 // (manifest version, vX.Y.Z.html, index, changelog) — #234. The splice happens
@@ -126,11 +127,9 @@ export async function applyUndo(content: string, data: DevLogData, project: stri
   const norm = (s: string) => s.toLowerCase().replace(/[—–-]+/g, "-").replace(/\s+/g, " ").trim();
   const needle = content ? norm(content) : "";
   if (!needle) {
-    const idx = data.tags.findLastIndex(t => t.project === project);
-    if (idx >= 0) return await removeTagAt(idx, data, project);
-    pushRejection(data, project, "undo-no-match", L(
-      "`-(undo)` removed NOTHING — this project has no tags to remove.",
-      "`-(undo)` لم يحذف شيئًا — لا تاقات في هذا المشروع لتُحذف."));
+    pushRejection(data, project, "undo-needs-target", L(
+      "`-(undo)` removed NOTHING — say what to undo: `-(undo) #N`, or `-(undo)` followed by the text of the tag.",
+      "`-(undo)` لم يحذف شيئًا — حدّد ما يُتراجع عنه: `-(undo) #N`، أو `-(undo)` يتبعه نص التاق."));
     return NONE;
   }
   const exactIdxs = data.tags

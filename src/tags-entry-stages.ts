@@ -22,7 +22,7 @@ import { handleDocTag } from "./doc-tag";
 import {
   enforceAtomicContent, resolveClosureTarget, splitClosureRun, type ClosureTarget, diagnoseClosureMismatch,
   diagnoseClosureTextDivergence, confirmClosure, applyRelease, resolveReleaseIntent,
-  detectReleaseDowngrade, detectReleaseOpenItems, detectReleaseIntentConflict, pairSameResponseClosure, pushRejection,
+  detectReleaseDowngrade, detectReleaseOpenItems, detectReleaseIntentConflict, readReleaseVersion, pairSameResponseClosure, pushRejection,
   type ClosureMismatch, type ClosureTextDivergence, type ClosureConfirm, type BatchOpener,
   type ReleaseDowngrade, type ReleaseBlocked, type ReleaseIntent, type ReleaseIntentConflict,
 } from "./tags-service";
@@ -143,13 +143,15 @@ export interface EntryCtx {
   /** The open item or plan step this closer's `#N` names. Carried to the plan
    *  sync and stored as `closes`, so nothing downstream re-finds it by text. */
   closureTarget: ClosureTarget | null;
+  /** A release entry as the model wrote it, before the version is computed into it. */
+  releaseAsWritten?: TagInput | null;
   /** One number out of a `#1 #2 <tail>` run: the tail speaks for the whole run,
    *  so comparing it with each item's own text would accuse the wrong ones. */
   fromRun: boolean;
 }
 
 /** What the handler hands runEntryBatch: everything but the per-entry cursor. */
-export type EntryBatchCtx = Omit<EntryCtx, "entry" | "rawContent" | "tag" | "content" | "pairedThisEntry" | "closerTail" | "numberedClosure" | "closureTarget" | "fromRun">;
+export type EntryBatchCtx = Omit<EntryCtx, "entry" | "rawContent" | "tag" | "content" | "pairedThisEntry" | "closerTail" | "numberedClosure" | "closureTarget" | "fromRun" | "releaseAsWritten">;
 
 export interface EntryStage {
   /** The pipeline move this row performs (documentation + tracing). */
@@ -172,6 +174,17 @@ export const ENTRY_STAGES: EntryStage[] = [
     applies: ({ entry }) => typeof entry.tag === "string" && (entry.tag === "release" || entry.tag.startsWith("release:")),
     async run(ctx) {
       const { entry, data, project } = ctx;
+      ctx.releaseAsWritten = { ...entry };
+      if (entry.tag === "release") {
+        const read = readReleaseVersion(entry.content || "");
+        if ("unsupported" in read) {
+          pushRejection(data, project, "release-version-format", L(
+            `\`-(release) ${read.unsupported}\` — nothing stored: that is not a version DevLog can write. Use \`v1.2.3\` (or \`v1.2.3-beta.1\`), or drop the number and DevLog computes it.`,
+            `\`-(release) ${read.unsupported}\` — لم يُخزَّن شيء: هذه ليست صيغة رقم يستطيع DevLog كتابتها. استخدم \`v1.2.3\` (أو \`v1.2.3-beta.1\`)، أو احذف الرقم فيحسبه DevLog.`));
+          return "stop";
+        }
+        entry.content = read.content;
+      }
       // Type+number in one tag: the intent path would silently swallow
       // the number. Reject wholesale before any resolution/storage.
       const conflict = detectReleaseIntentConflict(entry.tag as string, entry.content || "");
@@ -215,7 +228,7 @@ export const ENTRY_STAGES: EntryStage[] = [
     run(ctx) {
       const cap = ctx.entry.tag === "about" ? 5000 : 2000;
       ctx.content = ctx.rawContent.slice(0, cap);
-      if (!ctx.content) return "stop";
+      if (!ctx.content && ctx.entry.tag !== "undo") return "stop";   // a bare undo gets an answer
       // The tag cursor locks in HERE (as the original inline chain did) so a
       // release entry rewritten by the intent stage reads as its final form.
       ctx.tag = ctx.entry.tag as string;
@@ -547,6 +560,13 @@ export const ENTRY_STAGES: EntryStage[] = [
           regressionReport = !openTwin && !!detectReopen(data, project, tag, content);
         }
         if (!regressionReport) {
+          // The repeat adds the breaking mark to work not released yet: keep it —
+          // it decides the next version. Released rows are history, untouched.
+          if (ctx.entry.breaking) {
+            const lastRelease = Math.max(0, ...data.tags.filter(t => t.project === project && t.tag === "release").map(t => Date.parse(t.timestamp) || 0));
+            const twin = data.tags.findLast(t => t.project === project && t.tag === tag && normalizeTagContent(t.content) === normContent);
+            if (twin && Date.parse(twin.timestamp) > lastRelease) twin.breaking = true;
+          }
           console.log(`[/api/tags] dedup drop: project=${project} tag=${tag} content="${content.slice(0, 80)}"`);
           return "stop";
         }
@@ -610,22 +630,22 @@ export const ENTRY_STAGES: EntryStage[] = [
             // FAILED stamp, a round already running, or a tree that stayed
             // stale through MAX_ATTEMPTS rounds falls back to the refusal.
             const pending = readPending(root);
-            // The RAW tag and text: re-posting must replay what the model wrote
-            // (`release:minor`, the untouched reason), not a normalized form.
-            const reTag = String(ctx.entry.tag || ctx.tag);
-            const reContent = String(ctx.rawContent || ctx.content);
+            // What the model WROTE, not the form the intent stage computed: the
+            // re-post must pick the version from the log as it is after the check
+            // (a breaking change recorded meanwhile used to ship as a patch, #1510).
+            const { tag: reTag = ctx.tag, content: reContent = "", ...extra } = ctx.releaseAsWritten ?? ctx.entry;
             if (!autoCheckDisabled() && autoCheckAllowed(verdict.status, pending, reContent)) {
               const attempt = pending && pending.content === reContent && pending.status !== "released" ? pending.attempt + 1 : 1;
               ctx.releaseChecking = { root, status: verdict.status, checks: verdict.checks, attempt };
               console.log(`[/api/tags release] auto-check started: stamp '${verdict.status}', attempt ${attempt} (project=${project})`);
               noteReleaser(project, ctx.sessionId);
               followCheck(project, runAutoCheck(
-                { root, project, tag: reTag, content: reContent, cwd: ctx.effectiveCwd, sessionId: ctx.sessionId },
+                { root, project, tag: reTag, content: reContent, extra, cwd: ctx.effectiveCwd, sessionId: ctx.sessionId },
                 {
                   log: line => console.log(`[release auto-check ${project}] ${line}`),
                   onFail: async (reason, detail) => { await withData(async d => { pushRejection(d, project, reason, detail); }, { touches: ["meta"] }); },
                 },
-              ), { stale: () => wasAnnounced(root), delivered: () => markAnnounced(root) }).catch(e => console.error(`[release auto-check ${project}] error:`, (e as Error)?.message));
+              ), { stale: rec => wasAnnounced(root, rec), delivered: rec => markAnnounced(root, rec) }).catch(e => console.error(`[release auto-check ${project}] error:`, (e as Error)?.message));
               return "stop";
             }
             ctx.releaseUnverified = { verdict, root };

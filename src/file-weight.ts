@@ -11,7 +11,8 @@
 import type { DevLogData, TagEntry } from "./types";
 import type { ProjectAnalysis } from "./analyze";
 import { computeImportedBy } from "./analyze";
-import { fileMatches, isNoisePath } from "./file-story";
+import { fileMatcher, isNoisePath, relToProject } from "./file-story";
+import { normalizeSlashes } from "./path-utils";
 import { isReport, openBugs, openSecurity } from "./open-items";
 
 export interface FileWeight {
@@ -35,6 +36,21 @@ export interface FileWeight {
  * carries `unknown: true` with zero dependents, so a caller that gates on the
  * number fails OPEN rather than blocking on missing information.
  */
+/** The analyzed file a path means: that very file, else the only one whose path
+ *  ends with it (a short name), else — for an absolute path outside the root —
+ *  the longest analyzed path it ends with. A name two files share is nobody:
+ *  the first hit used to hand one file the other's dependents (#1515). */
+function findAnalyzed<T extends { path: string }>(files: T[], path: string): T | undefined {
+  const q = normalizeSlashes(path).replace(/^\.\//, "").toLowerCase();
+  const exact = files.find(f => f.path.toLowerCase() === q);
+  if (exact) return exact;
+  if (/^([a-z]:)?\//.test(q)) {
+    return files.filter(f => q.endsWith(`/${f.path.toLowerCase()}`)).sort((a, b) => b.path.length - a.path.length)[0];
+  }
+  const ends = files.filter(f => f.path.toLowerCase().endsWith(`/${q}`));
+  return ends.length === 1 ? ends[0] : undefined;
+}
+
 export function fileWeight(
   data: DevLogData,
   project: string,
@@ -46,9 +62,8 @@ export function fileWeight(
 
   if (analysis?.files?.length) {
     // The analysis keys files by project-relative path; the caller may hold an
-    // absolute one. fileMatches owns that comparison (separators, case, suffix)
-    // — never compare these strings by hand.
-    const hit = analysis.files.find(f => fileMatches(filePath, f.path) || fileMatches(f.path, filePath));
+    // absolute one.
+    const hit = findAnalyzed(analysis.files, relToProject(data, project, filePath));
     if (hit) {
       const importedBy = computeImportedBy(analysis.files.map(f => f.path), analysis.graph || {});
       base.file = hit.path;
@@ -61,7 +76,8 @@ export function fileWeight(
   // from the analysis (just created, or a language the walker skips) can still
   // carry a scar worth knowing about.
   const projectTags = data.tags.filter(t => t.project === project);
-  const touched = (t: TagEntry) => !!t.files?.some(f => fileMatches(f, filePath));
+  const isIt = fileMatcher(data, project, filePath, !base.unknown && base.file.toLowerCase() === normalizeSlashes(filePath).toLowerCase());
+  const touched = (t: TagEntry) => !!t.files?.some(isIt);
   base.reports = projectTags.filter(t => isReport(t.tag) && touched(t)).length;
 
   // Openness comes from the resolvers, never from a local re-implementation.

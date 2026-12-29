@@ -23,13 +23,16 @@ export interface LibAdviceItem {
 
 export function formatLibAdviceLines(items: LibAdviceItem[], L: (en: string, ar: string) => string): string[] {
   const age = (d: unknown) => (typeof d === "number" ? L(` (${d}d old)`, ` (عمرها ${d} يوم)`) : "");
+  const steppedLine = (it: LibAdviceItem) => (it.steppedBack
+    ? L(`\n    ⚠ newer matured release skipped — vulnerable (${it.vulnNote})`,
+        `\n    ⚠ تجاوزنا نسخة أحدث ناضجة لأنها مثغورة (${it.vulnNote})`)
+    : "");
+  const DEPRECATED = L("— ⛔ DEPRECATED by its registry (no CVE) — pick a maintained alternative or decide explicitly", "— ⛔ مهجورة في سجلّها (بلا CVE) — اختر بديلًا مُصانًا أو قرّر صراحةً");
+  const DEPRECATED_UNCHECKED = L("— ⛔ DEPRECATED by its registry — pick a maintained alternative or decide explicitly ", "— ⛔ مهجورة في سجلّها — اختر بديلًا مُصانًا أو قرّر صراحةً ");
   return items.map(it => {
     switch (it.verdict) {
       case "ok": {
-        const stepped = it.steppedBack
-          ? L(`\n    ⚠ newer matured release skipped — vulnerable (${it.vulnNote})`,
-              `\n    ⚠ تجاوزنا نسخة أحدث ناضجة لأنها مثغورة (${it.vulnNote})`)
-          : "";
+        const stepped = steppedLine(it);
         const fresh = (it.latest && it.latest !== it.suggest && !it.steppedBack)
           ? L(` · latest ${it.latest}${age(it.latestAgeDays)} not matured yet`,
               ` · الأحدث ${it.latest}${age(it.latestAgeDays)} لم تنضج بعد`)
@@ -38,14 +41,14 @@ export function formatLibAdviceLines(items: LibAdviceItem[], L: (en: string, ar:
         // notice (unmaintained/unsound) or a registry deprecation is not a CVE,
         // but it IS the thing to know before ADDING a library (#1110/#1111).
         const cert = it.deprecated
-          ? L("— ⛔ DEPRECATED by its registry (no CVE) — pick a maintained alternative or decide explicitly", "— ⛔ مهجورة في سجلّها (بلا CVE) — اختر بديلًا مُصانًا أو قرّر صراحةً")
+          ? DEPRECATED
           : (it.notices
             ? L(`— ⚠ no CVE, but OSV notice: ${it.noticeNote || `${it.notices} maintenance notice(s)`} — not a clean bill for a new dependency`, `— ⚠ بلا CVE، لكن OSV يحمل إشعارًا: ${it.noticeNote || `${it.notices} إشعار صيانة`} — ليست شهادة نظافة لمكتبة جديدة`)
             : L("— OSV clean", "— نظيفة OSV"));
         return `  ${it.name} → ${it.suggest}${age(it.suggestAgeDays)} ${cert} · ${it.installCmd}${fresh}${stepped}`;
       }
       case "ok-unverified":
-        return `  ${it.name} → ${it.suggest}${age(it.suggestAgeDays)} ${L("— ⚠ OSV did not answer; maturity only, NO security certificate", "— ⚠ لم يُجب OSV؛ اختيار نضج فقط بلا شهادة أمان")} · ${it.installCmd}`;
+        return `  ${it.name} → ${it.suggest}${age(it.suggestAgeDays)} ${it.deprecated ? DEPRECATED_UNCHECKED : ""}${L("— ⚠ OSV did not answer; maturity only, NO security certificate", "— ⚠ لم يُجب OSV؛ اختيار نضج فقط بلا شهادة أمان")} · ${it.installCmd}${steppedLine(it)}`;
       case "no-clean":
         return `  ${it.name} — ${L(`no OSV-clean version among the newest matured releases (${it.vulnNote}). Not recommending a vulnerable version.`, `لا نسخة نظيفة ضمن أحدث النسخ الناضجة (${it.vulnNote}). لن أقترح نسخة مثغورة.`)}`;
       case "no-mature":

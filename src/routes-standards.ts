@@ -9,7 +9,7 @@ import { isScannerTag } from "./scanner-tags";
 import { loadData, openTodos, openBugs, openSecurity, openPlanSteps, closedNums, normalizeTagContent, SECURITY_OPEN_TAGS } from "./data";
 import { tsToMs, orphanCounts, isTombstone, untaggedSessionCounts, partiallyTaggedCounts } from "./maintenance";
 import { fragileFiles } from "./retro";
-import { inboxCounts, lastNewsAt, waitingMail } from "./inbox";
+import { inboxCounts, lastNewsAt, outcomeReader, waitingMail } from "./inbox";
 import type { TagEntry } from "./types";
 import { closedItems } from "./closed-items";
 import { resolveProjectFor } from "./project-resolve";
@@ -78,6 +78,7 @@ export function makeStandardsRoutes(): Record<string, unknown> {
         const untaggedBy = untaggedSessionCounts(data);
         // Its granularity twin (#558): sessions that DID tag but recorded no work.
         const partialBy = partiallyTaggedCounts(data);
+        const outcome = outcomeReader(data);
         const projects = Object.entries(data.projects).map(([name, p]) => {
           const tags = tagsByProject.get(name) || [];
           const open = openTodos(tags).length + openBugs(tags).length
@@ -95,7 +96,7 @@ export function makeStandardsRoutes(): Record<string, unknown> {
             lastScan: p.lastScan, lastActivity, vulnClass: vulnClassFor(p),
             untagged: untaggedBy.get(name) || 0,
             partial: partialBy.get(name) || 0,
-            role: p.role ?? null, inbox: inboxCounts(data, name).reports, newsAt: lastNewsAt(data, name), mail: waitingMail(data, name),
+            role: p.role ?? null, inbox: inboxCounts(data, name, 0, outcome).reports, newsAt: lastNewsAt(data, name, outcome), mail: waitingMail(data, name, outcome),
           };
         });
         // Maintenance counters for the sidebar sweep buttons (#375/#380), from the

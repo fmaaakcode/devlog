@@ -12,6 +12,7 @@
 // Direction of doubt: silence. A reminder that fires on a trial copy, a
 // downgrade or a transitive package teaches people to ignore it.
 
+import { parseCargoDeps } from "./cargo-workspace";
 import { parseInstallCommands } from "./install-gate";
 import { isBlankTok, msysToDrive, shellSegments, shellWriteTargets, withoutRedirects, type ShellTok } from "./shell-write";
 
@@ -48,19 +49,7 @@ export function manifestVersions(eco: UpgradeEco, text: string): Map<string, str
     } catch { /* mid-edit JSON: nothing to compare */ }
     return out;
   }
-  let section = "";
-  for (const line of text.split(/\r?\n/)) {
-    const head = line.match(/^\s*\[([^\]]+)\]/);
-    if (head) { section = head[1].trim(); continue; }
-    if (/(?:^|\.)(?:dev-|build-)?dependencies$/.test(section)) {
-      const m = line.match(/^\s*"?([\w-]+)"?\s*=\s*(?:"([^"]+)"|\{[^}]*?\bversion\s*=\s*"([^"]+)")/);
-      if (m) out.set(m[1], m[2] ?? m[3]);
-    } else {
-      const table = section.match(/(?:^|\.)(?:dev-|build-)?dependencies\.([\w-]+)$/);
-      const v = table && line.match(/^\s*version\s*=\s*"([^"]+)"/);
-      if (table && v) out.set(table[1], v[1]);
-    }
-  }
+  for (const d of parseCargoDeps(text)) if (!out.has(d.name)) out.set(d.name, d.version);
   return out;
 }
 

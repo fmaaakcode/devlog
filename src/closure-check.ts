@@ -8,6 +8,7 @@
  */
 
 import { currentLang, type Lang } from "./i18n";
+import { leadingNums } from "./open-items";
 
 const STOPWORDS = new Set([
   // ar
@@ -76,10 +77,8 @@ function extractClosureNums(entries: ResponseTag[]): number[] {
   const nums: number[] = [];
   for (const e of entries) {
     if (!CLOSURE_TAGS.has(e.tag)) continue;
-    // Each closure entry typically references one #N
-    for (const m of (e.content || "").matchAll(/#(\d+)/g)) {
-      nums.push(parseInt(m[1], 10));
-    }
+    // Only the leading run closes; «#1 related to #2» leaves #2 open.
+    nums.push(...leadingNums(e.content));
   }
   return nums;
 }

@@ -417,8 +417,8 @@ function buildGraph(stack) {
   const resolveRef = (ref) => byId.get(ref) || byBase.get(normalize(ref)) || byBase.get(ref) || null;
   entryPoints = (stack.entryPoints || []).map(p => resolveRef(p)?.id).filter(Boolean);
 
-  // Function groups are written under the file's basename (`### fname`), so
-  // they map to node ids through resolveRef like any other reference.
+  // Function groups are written under the file's path (a basename in older
+  // files), so they map to node ids through resolveRef like any other reference.
   const fnToFile = new Map();
   for (const fn of stack.functions || []) fnToFile.set(fn.name, fn.file);
   const strengthMap = new Map();

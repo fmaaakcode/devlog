@@ -129,24 +129,30 @@ type PostReleaseOpts = {
   notify?: (root: string, rec: PostReleaseRecord) => unknown;
 };
 
+/** The newest chain per folder owns the record: an older release still building
+ *  used to finish last and write its green over the newer one's failure. */
+const newest = new Map<string, PostReleaseRecord>();
+
 async function postReleaseChain(root: string, version: string, opts: PostReleaseOpts): Promise<PostReleaseRecord> {
   const log = opts.log ?? ((): void => undefined);
   const run = opts.runner ?? runStepAsync;
   const steps = opts.steps ?? discoverPostRelease(root);
   const rec: PostReleaseRecord = { version, startedAt: new Date().toISOString(), steps: [] };
-  await writeRecord(root, rec);
+  newest.set(root, rec);
+  const save = async (): Promise<void> => { if (newest.get(root) === rec) await writeRecord(root, rec); };
+  await save();
   let ok = true;
   for (const step of steps) {
     log(`▶ post-release ${step.name}: ${step.cmd.join(" ")}`);
     const res = await run(step, root);
     rec.steps.push(res);
     log(`${res.ok ? "✓" : "✗"} post-release ${step.name} (${res.ms}ms)`);
-    await writeRecord(root, rec);
+    await save();
     if (!res.ok) { ok = false; log(res.tail); break; }
   }
   rec.ok = ok;
   rec.finishedAt = new Date().toISOString();
-  await writeRecord(root, rec);
+  await save();
   return rec;
 }
 

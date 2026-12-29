@@ -346,6 +346,7 @@ export const ASK_ROWS: AskRow[] = [
           const num = typeof r.num === "number" ? `#${r.num} ` : "";
           const state = r.open
             ? L("OPEN", "مفتوح")
+            : r.withdrawn ? L("withdrawn — not a defect", "سُحب — لم يكن عيبًا")
             : typeof r.spanDays === "number"
               ? L(`fixed in ${r.spanDays}d`, `أُصلح خلال ${r.spanDays} يوم`)
               : L("fixed", "أُصلح");

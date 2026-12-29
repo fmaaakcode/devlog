@@ -253,13 +253,16 @@ export function latestCloserTs(tags: TagEntry[], closers: readonly string[]): Ma
   for (const t of tags) {
     if (!closers.includes(t.tag) || t.closes) continue;
     const k = normalizeTagContent(t.content);
-    if ((m.get(k) ?? "") < (t.timestamp || "")) m.set(k, t.timestamp || "");
+    if (!m.has(k) || instant(m.get(k)) < instant(t.timestamp)) m.set(k, t.timestamp || "");
   }
   return m;
 }
+/** The moment a stamp names. Compared as text, `09:00+03:00` sorts after `08:00Z`
+ *  although it came two hours earlier. */
+const instant = (ts: string | undefined): number => Date.parse(ts || "") || 0;
 function textClosed(closedAt: Map<string, string>, t: TagEntry): boolean {
   const ts = closedAt.get(normalizeTagContent(t.content));
-  return ts !== undefined && ts >= (t.timestamp || "");
+  return ts !== undefined && instant(ts) >= instant(t.timestamp);
 }
 
 /** Todos with no matching `-(done)`/`-(dropped)` closure (by text or by `#N`). */

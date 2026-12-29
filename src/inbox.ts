@@ -29,13 +29,15 @@ import { isSpecialist } from "./project-role";
 import { redactSecrets } from "./secret-redact";
 import { pushRejection } from "./tags-service";
 import { editDistance } from "./tag-parser";
+import { clipUnits } from "./text-clip";
 import type { DevLogData, InboxMessage, ProjectProfile, TagEntry } from "./types";
 
 const L = (en: string, ar: string): string => (currentLang() === "ar" ? ar : en);
 
 export const MESSAGE_MAX = 1500;
 export const MESSAGES_PER_BATCH = 20;
-/** Settled messages kept (pending reports are never evicted). */
+/** Settled messages kept. Never evicted, however many: a report still waiting or
+ *  still open, and an answer its sender has not read. */
 const MAX_SETTLED = 1000;
 
 /** What the Stop hook confirms back to the session that wrote the tag. */
@@ -142,7 +144,7 @@ export function handleInboxTag(input: InboxTagInput): { events: InboxEvent[]; op
       `\`-(${tag})\` لم يُرسل: الرسالة بلا نص. يجب أن تُفهم وحدها بلا فتح التقرير.`);
   }
   const safe = redactSecrets(body);
-  const text = safe.length > MESSAGE_MAX ? `${safe.slice(0, MESSAGE_MAX).trimEnd()}…` : safe;
+  const text = safe.length > MESSAGE_MAX ? `${clipUnits(safe, MESSAGE_MAX).trimEnd()}…` : safe;
   const me = data.projects[project];
   const receiver = data.projects[verdict.name];
   const fromId = idOf(me), toId = idOf(receiver);
@@ -228,7 +230,7 @@ export function acceptMessage(data: DevLogData, project: string, num: number, ta
 export function rejectMessage(data: DevLogData, project: string, num: number, reason: string): Answer {
   const m = waiting(data, project, num);
   if ("error" in m) return m;
-  const why = redactSecrets(reason.replace(/\s+/g, " ").trim()).slice(0, 500);
+  const why = clipUnits(redactSecrets(reason.replace(/\s+/g, " ").trim()), 500);
   if (!why) return { error: "inbox-form", en: `#${num} was NOT rejected: give the reason — \`-(reject) #${num} <why>\`. The sender learns from it.`, ar: `#${num} لم يُرفض: اذكر السبب — \`-(reject) #${num} <السبب>\`. المرسل يتعلّم منه.` };
   m.status = "rejected";
   m.reason = why;
@@ -238,33 +240,69 @@ export function rejectMessage(data: DevLogData, project: string, num: number, re
 
 export function trimMessages(data: DevLogData): void {
   const settled = (data.messages || []).filter(m => m.status !== "pending" || (m.kind === "fyi" && m.readAt));
-  if (settled.length <= MAX_SETTLED) return;
-  const drop = new Set(settled.slice(0, settled.length - MAX_SETTLED).map(m => m.id));
+  let over = settled.length - MAX_SETTLED;
+  if (over <= 0) return;
+  const drop = new Set<string>();
+  for (const m of settled) {
+    if (over === 0) break;
+    // «accepted» is where the work starts, not where it ends: dropping it cut the
+    // item from the sender who waits for it, and let the same report in twice (#1522).
+    if (m.kind === "report") {
+      const o = outcomeOf(data, m);
+      if (!o.settled || (o.state !== "gone" && outcomeKey(o) !== m.outcomeSeen)) continue;
+    }
+    drop.add(m.id);
+    over--;
+  }
   data.messages = (data.messages || []).filter(m => !drop.has(m.id));
 }
 
 // ── What became of it (the sender's side) ────────────────────────────────────
 
-export interface Outcome { state: "pending" | "accepted" | "rejected" | "fixed" | "withdrawn" | "gone"; settled: boolean; detail?: string; version?: string }
+export interface Outcome { state: "pending" | "accepted" | "rejected" | "fixed" | "withdrawn" | "gone"; settled: boolean; detail?: string; version?: string;
+  /** When it reached this state. */
+  at?: string }
 
 /** Derived at read time from the receiver's own log, so the answer the sender
  *  sees can never disagree with what the receiver actually did. */
 export function outcomeOf(data: DevLogData, m: InboxMessage): Outcome {
-  if (m.status === "rejected") return { state: "rejected", settled: true, detail: m.reason };
+  if (m.status === "rejected") return { state: "rejected", settled: true, detail: m.reason, at: m.resolvedAt };
   const receiver = profileById(data, m.to.id)?.[0];
   if (!receiver) return { state: "gone", settled: true };
   if (m.status === "pending") return { state: "pending", settled: false };
   const tags = data.tags.filter(t => t.project === receiver);
-  if ([...openTodos(tags), ...openBugs(tags), ...openSecurity(tags)].some(t => t.num === m.num)) return { state: "accepted", settled: false };
+  if ([...openTodos(tags), ...openBugs(tags), ...openSecurity(tags)].some(t => t.num === m.num)) return { state: "accepted", settled: false, at: m.resolvedAt };
   const closed = closedItems(data, receiver).find(c => c.num === m.num);
-  if (!closed) return { state: "accepted", settled: false };
-  if (closed.closedBy === "dropped") return { state: "withdrawn", settled: true, detail: closed.cause };
-  const release = tags.find(t => t.tag === "release" && !!closed.closedAt && t.timestamp >= closed.closedAt);
+  if (!closed) return { state: "accepted", settled: false, at: m.resolvedAt };
+  if (closed.closedBy === "dropped") return { state: "withdrawn", settled: true, detail: closed.cause, at: closed.closedAt };
+  // The first release after the fix by time, whatever order the log holds them in.
+  const release = tags.filter(t => t.tag === "release" && !!closed.closedAt && Date.parse(t.timestamp) >= Date.parse(closed.closedAt))
+    .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp))[0];
   const version = release?.content.match(/v?\d+(?:\.\d+)+/)?.[0];
-  return { state: "fixed", settled: true, ...(closed.cause ? { detail: closed.cause } : {}), ...(version ? { version } : {}) };
+  return { state: "fixed", settled: true, ...(closed.cause ? { detail: closed.cause } : {}), ...(version ? { version } : {}), at: version ? release?.timestamp : closed.closedAt };
 }
 
 const outcomeKey = (o: Outcome): string => `${o.state}${o.version ? `@${o.version}` : ""}`;
+
+export type OutcomeReader = (m: InboxMessage) => Outcome;
+/** Reads each outcome once, for a caller that asks several questions about the same
+ *  unchanged data (the projects list asks three per project). */
+export function outcomeReader(data: DevLogData): OutcomeReader {
+  const known = new Map<string, Outcome>();
+  return m => {
+    const o = known.get(m.id) ?? outcomeOf(data, m);
+    known.set(m.id, o);
+    return o;
+  };
+}
+
+/** What the sender of a report has not been told yet: accepted, rejected, fixed,
+ *  released — each is news once, at the time IT happened (#1524). */
+function unheard(m: InboxMessage, read: OutcomeReader): Outcome | null {
+  if (m.kind !== "report" || m.status === "pending" || /^(?:rejected|withdrawn|fixed@)/.test(m.outcomeSeen || "")) return null;   // told the last step
+  const o = read(m);
+  return outcomeKey(o) === m.outcomeSeen ? null : o;
+}
 
 // ── Reads ────────────────────────────────────────────────────────────────────
 
@@ -273,7 +311,7 @@ export interface InboxCounts { reports: number; news: number; answers: number; s
 /** The numbers behind the one SessionStart line and the dashboard pill. With
  *  `since` (epoch ms), only what arrived or was answered after it — the line an
  *  already open session gets. */
-export function inboxCounts(data: DevLogData, project: string, since = 0): InboxCounts {
+export function inboxCounts(data: DevLogData, project: string, since = 0, read = outcomeReader(data)): InboxCounts {
   const id = data.projects[project]?.id;
   const out: InboxCounts = { reports: 0, news: 0, answers: 0, senders: [] };
   if (!id || !data.messages?.length) return out;
@@ -284,7 +322,8 @@ export function inboxCounts(data: DevLogData, project: string, since = 0): Inbox
       if (m.kind === "report") out.reports++; else out.news++;
       senders.add(profileById(data, m.from.id)?.[0] || m.from.name);
     }
-    if (m.from.id === id && after(m.resolvedAt) && m.kind === "report" && m.status !== "pending" && outcomeKey(outcomeOf(data, m)) !== m.outcomeSeen) out.answers++;
+    const step = m.from.id === id ? unheard(m, read) : null;
+    if (step && after(step.at)) out.answers++;
   }
   out.senders = [...senders];
   return out;
@@ -347,9 +386,14 @@ export function mailLog(data: DevLogData, project: string): MailRow[] {
 }
 
 /** Mail that reached a project after `since` and nobody dealt with yet. */
-export interface Arrival { id: string; kind: "report" | "fyi" | "accepted" | "rejected"; from: string; num?: number; text: string; at: string }
+export interface Arrival {
+  id: string; kind: "report" | "fyi" | "accepted" | "rejected" | "fixed" | "withdrawn";
+  from: string; num?: number; text: string; at: string;
+  /** fixed: the release that carries it, when it is out. */
+  version?: string;
+}
 
-export function arrivals(data: DevLogData, project: string, since: number): Arrival[] {
+export function arrivals(data: DevLogData, project: string, since: number, read = outcomeReader(data)): Arrival[] {
   const id = data.projects[project]?.id;
   const out: Arrival[] = [];
   const nameOf = (end: InboxMessage["from"]) => profileById(data, end.id)?.[0] || end.name;
@@ -357,8 +401,12 @@ export function arrivals(data: DevLogData, project: string, since: number): Arri
     if (m.to.id === id && Date.parse(m.timestamp) > since && (m.kind === "report" ? m.status === "pending" : !m.readAt)) {
       out.push({ id: m.id, kind: m.kind === "report" ? "report" : "fyi", from: nameOf(m.from), num: m.num, text: m.text, at: m.timestamp });
     }
-    if (m.from.id === id && m.kind === "report" && m.status !== "pending" && !m.outcomeSeen && Date.parse(m.resolvedAt || "") > since) {
-      out.push({ id: m.id, kind: m.status, from: profileById(data, m.to.id)?.[0] || m.to.name, num: m.num, text: m.reason || m.text, at: m.resolvedAt || "" });
+    const step = m.from.id === id ? unheard(m, read) : null;
+    if (step && step.state !== "pending" && step.state !== "gone" && Date.parse(step.at || "") > since) {
+      out.push({
+        id: m.id, kind: step.state, from: profileById(data, m.to.id)?.[0] || m.to.name, num: m.num, text: m.reason || m.text, at: step.at || "",
+        ...(step.version ? { version: step.version } : {}),
+      });
     }
   }
   return out;
@@ -375,11 +423,11 @@ export function untoldWork(data: DevLogData, project: string, entries: ReadonlyA
 
 /** When this project last got news or an answer — nothing that waits for a reply.
  *  The page compares it with when the user last opened the list. */
-export function lastNewsAt(data: DevLogData, project: string): string | null {
+export function lastNewsAt(data: DevLogData, project: string, read = outcomeReader(data)): string | null {
   const id = data.projects[project]?.id;
   let last = "";
   for (const m of id ? data.messages || [] : []) {
-    const at = m.kind === "fyi" && m.to.id === id ? m.timestamp : m.kind === "report" && m.from.id === id ? m.resolvedAt || "" : "";
+    const at = m.kind === "fyi" && m.to.id === id ? m.timestamp : m.kind === "report" && m.from.id === id && m.status !== "pending" ? read(m).at || "" : "";
     if (at > last) last = at;
   }
   return last || null;
@@ -387,8 +435,8 @@ export function lastNewsAt(data: DevLogData, project: string): string | null {
 
 /** Mail nobody has dealt with yet, and when the newest of it came: what makes a
  *  project's bracket in the page's list signal until the user opens its list. */
-export function waitingMail(data: DevLogData, project: string): { n: number; at: string | null } {
-  const all = arrivals(data, project, 0);
+export function waitingMail(data: DevLogData, project: string, read = outcomeReader(data)): { n: number; at: string | null } {
+  const all = arrivals(data, project, 0, read);
   return { n: all.length, at: all.map(m => m.at).sort().at(-1) || null };
 }
 
@@ -399,14 +447,18 @@ async function docPathOf(projectPath: string, name: string): Promise<string | un
   return file && existsSync(file) ? file : undefined;
 }
 
-/** The project's session has now READ its inbox: news is done, answers are known. */
+/** The project's session has now READ its inbox: news is done, answers are known.
+ *  Only what `upTo` showed: an outcome that moved on since, or a page older than
+ *  one already read, stays as it was — the next look still has it as new (#1521). */
 export function markInboxSeen(data: DevLogData, project: string, upTo: InboxView): void {
-  const seen = new Set([...upTo.incoming, ...upTo.outgoing].map(x => x.id));
+  const seen = new Set(upTo.incoming.map(x => x.id));
+  const shown = new Map(upTo.outgoing.map(x => [x.id, outcomeKey(x.outcome)]));
   const now = new Date().toISOString();
   const id = data.projects[project]?.id;
   for (const m of data.messages || []) {
-    if (!seen.has(m.id)) continue;
-    if (m.to.id === id && m.kind === "fyi") m.readAt ||= now;
-    if (m.from.id === id && m.status !== "pending") m.outcomeSeen = outcomeKey(outcomeOf(data, m));
+    if (seen.has(m.id) && m.to.id === id && m.kind === "fyi") m.readAt ||= now;
+    if (!shown.has(m.id) || m.from.id !== id || m.status === "pending") continue;
+    const key = outcomeKey(outcomeOf(data, m));
+    if (shown.get(m.id) === key) m.outcomeSeen = key;
   }
 }

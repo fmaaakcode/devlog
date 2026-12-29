@@ -70,7 +70,7 @@ export function modelScorecard(data: DevLogData, project: string): ModelStats {
   // model whose FIX didn't hold, not the one that reported the regression.
   const closerModelByNum = new Map<number, string>();
   for (const c of closed) {
-    if (typeof c.num === "number" && c.closerModel) closerModelByNum.set(c.num, c.closerModel);
+    if (typeof c.num === "number" && c.closerModel && isFixedReport(c)) closerModelByNum.set(c.num, c.closerModel);
     if (!c.closerModel) continue;
     const s = score(c.closerModel);
     s.closures++;
@@ -98,7 +98,7 @@ export function modelScorecard(data: DevLogData, project: string): ModelStats {
     ...[...openBugs(tags), ...openSecurity(tags)]
       .filter(t => typeof t.relatedTo === "number").map(t => t.relatedTo as number),
   ];
-  for (const originalNum of reopenSources) {
+  for (const originalNum of new Set(reopenSources)) {   // a fix that failed twice is still one fix
     const m = closerModelByNum.get(originalNum);
     if (m) score(m).reopened++;
   }

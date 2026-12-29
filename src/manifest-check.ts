@@ -17,6 +17,7 @@
 // rule governs lives EXACTLY there. This closes that gap with a targeted check,
 // not a blanket gate.
 
+import { parseToml, tomlTable } from "./toml";
 import { normalizeSlashes } from "./path-utils";
 
 /** Which manifest a path is, or null if it isn't one we check. Extensible:
@@ -34,14 +35,39 @@ export interface ManifestState {
   version: string | null; // `rust-version` = MSRV (minimum supported rustc), null if absent — informational, never enforced
 }
 
-/** Extract the edition + rust-version a Cargo.toml pins. Mirrors scanner.ts's
- *  detectRuntime regexes so detection and enforcement read the manifest the same
- *  way. Absent fields → null (we only check what is actually written). */
+/** The edition + rust-version a Cargo.toml pins — read as TOML, so a comment or a
+ *  field of another table never answers for them. An edit hands over a fragment
+ *  (`edition = "2021"` with no table above it), and text that is not TOML yet is
+ *  read by line. Absent fields → null (we only check what is actually written). */
 export function parseCargoManifest(text: string): ManifestState {
-  const t = text || "";
-  const ed = t.match(/edition\s*=\s*"(\d+)"/);
-  const rv = t.match(/rust-version\s*=\s*"([^"]+)"/);
-  return { edition: ed ? ed[1] : null, version: rv ? rv[1] : null };
+  const toml = parseToml(text || "");
+  const own = toml && ("package" in toml ? tomlTable(toml.package) : toml);
+  const shared = toml && tomlTable(tomlTable(toml.workspace).package);
+  const pin = (key: string): string | null => {
+    if (!toml) return (text || "").match(new RegExp(`^[ \\t]*${key}\\s*=\\s*["']([^"']+)["']`, "m"))?.[1] ?? null;
+    const v = [own?.[key], shared?.[key]].find(x => typeof x === "string");
+    return (v as string | undefined) ?? null;
+  };
+  return { edition: pin("edition"), version: pin("rust-version") };
+}
+
+/** The text to judge for a write to a build file. A whole write is judged as it is;
+ *  an edit by what it writes — unless it moves the edition without spelling the
+ *  field out (`2024` → `2021`), which only the resulting file shows. */
+export function judgedManifestText(
+  filePath: string, before: string | null,
+  input: { content?: string; old_string?: string; new_string?: string; replace_all?: boolean; edits?: { old_string?: string; new_string?: string; replace_all?: boolean }[] },
+): string {
+  if (typeof input.content === "string") return input.content;
+  const edits = Array.isArray(input.edits) ? input.edits : [input];
+  const written = edits.map(e => e.new_string ?? "").join("\n");
+  if (before === null) return written;
+  let after = before;
+  for (const e of edits) {
+    if (e.old_string) after = e.replace_all ? after.replaceAll(e.old_string, () => e.new_string ?? "") : after.replace(e.old_string, () => e.new_string ?? "");
+  }
+  const edition = (t: string) => (manifestKind(filePath) === "cargo" ? parseCargoManifest(t) : parseCppManifest(t)).edition;
+  return edition(after) === edition(before) ? written : after;
 }
 
 /** The C++ standard a build file pins, mirroring scanner.ts's detectRuntime:

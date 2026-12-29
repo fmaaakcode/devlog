@@ -27,5 +27,6 @@ if (!discoverChecks(root).length) {
 }
 
 const stamp = await runReleaseCheck(root, { log: line => console.log(line) });
+if (stamp.ok && stamp.changedDuring) console.log(`⚠ files kept changing while the checks ran (${stamp.changedDuring.join(", ")}) — this result does not cover the current tree`);
 console.log(`${stamp.ok ? "✓ release check green" : "✗ release check RED"} — stamped ${STAMP_REL} at ${stamp.at}`);
 process.exit(stamp.ok ? 0 : 1);

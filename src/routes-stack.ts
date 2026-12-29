@@ -15,6 +15,7 @@ import { ttlCached, TtlMap } from "./ttl-cache";
 import { obj } from "./validators";
 import { generateStackMd } from "./export";
 import { appendAudit } from "./audit";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 type ApiReq = Bun.BunRequest;
@@ -85,6 +86,7 @@ export function makeStackRoutes(): Record<string, unknown> {
         const name = req.params.project;
         const project = data.projects[name];
         if (!project?.path) return Response.json({ error: "not found" }, { status: 404 });
+        if (!existsSync(project.path)) return Response.json({ error: "project folder missing" }, { status: 404 });
         await appendAudit("stack.regenerate", req, { target: name });
         try {
           // Normalize sparse profiles (hand-seeded or pre-scan registrations)
@@ -128,11 +130,13 @@ export function makeStackRoutes(): Record<string, unknown> {
         const positions = body.positions;
         if (!positions || typeof positions !== "object") return Response.json({ error: "invalid" }, { status: 400 });
         if (Object.keys(positions).length > 2000) return Response.json({ error: "too many positions (max 2000)" }, { status: 413 });
+        // A shortened key matches no file, and two long ones can shorten to the same.
+        if (Object.keys(positions).some(k => k.length > 1024)) return Response.json({ error: "position name too long (max 1024)" }, { status: 400 });
         const clean: Record<string, { x: number; y: number }> = {};
         for (const [k, v] of Object.entries(positions as Record<string, unknown>)) {
           const pt = v as { x?: unknown; y?: unknown };
           if (pt && typeof pt.x === "number" && typeof pt.y === "number" && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
-            clean[String(k).slice(0, 120)] = { x: pt.x, y: pt.y };
+            clean[k] = { x: pt.x, y: pt.y };
           }
         }
         await Bun.write(join(project.path, ".devlog", "stack-map-layout.json"), JSON.stringify({ positions: clean }));

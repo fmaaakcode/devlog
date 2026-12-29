@@ -161,10 +161,14 @@ export function parseTags(msg: string): ParsedTag[] {
     // «- `#793` (todo) — …» inside a doc body used to END the body there while
     // the head check then refused it — everything after the line was lost
     // with no tag and no warning. Same length, so offsets still map 1:1.
-    .replace(new RegExp(`(^|\\n)([ \\t]*)-(\\s*)\\((?=${termAlt}!?\\))`, "g"),
-      (m, nl: string, indent: string, gap: string, offset: number) => {
+    // A loosely spelled `- (release)` is refused as a head below, so it is no
+    // terminator either: a plan's «- (release) Schedule» line cut the document.
+    .replace(new RegExp(`(^|\\n)([ \\t]*)-(\\s*)\\((?=(${termAlt})!?\\))`, "g"),
+      (m, nl: string, indent: string, gap: string, head: string, offset: number) => {
         const parenIndex = offset + nl.length + indent.length + 1 + gap.length;
-        return isRealTagHead(msg, offset, parenIndex) ? m : `${nl}${indent} ${gap}(`;
+        const real = isRealTagHead(msg, offset, parenIndex)
+          && (!STRICT_HEAD_TAGS.has(head) || isTightTagHead(msg, offset, parenIndex));
+        return real ? m : `${nl}${indent} ${gap}(`;
       });
 
   const out: ParsedTag[] = [];
@@ -227,7 +231,7 @@ export function parseTags(msg: string): ParsedTag[] {
       const brk = content.search(/\r?\n[ \t]*\r?\n/);
       if (brk >= 0) content = content.slice(0, brk).trim();
     }
-    if (!content) continue;
+    if (!content && tag !== "undo") continue;   // a bare undo is answered, not ignored
 
     if (!tag.startsWith("doc:")) {
       if (SUSPICIOUS_START.test(content)) continue;

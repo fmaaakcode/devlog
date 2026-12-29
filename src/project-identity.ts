@@ -109,6 +109,8 @@ export function ensureProjectIdentity(data: { projects: Record<string, ProjectPr
     p.id = onDisk && !claimed ? onDisk : randomUUID();
   }
   if (onDisk !== p.id) writeMarker(p.path, p.id);
+  // The rule can go while the marker stays (a cleaned or replaced .gitignore).
+  else try { ensureMarkerIgnored(p.path); } catch { /* read-only folder: the id still works */ }
 }
 
 /** Persist a move resolveProjectFor recognised (`relocatedFrom`). Re-checks the

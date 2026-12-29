@@ -25,7 +25,7 @@
 // to a module whose whole premise is that pruning archives. Same file format, same
 // write chain, same rollover; only the filename prefix differs.
 
-import { appendFile, mkdir, readdir, unlink } from "node:fs/promises";
+import { appendFile, mkdir, open, readdir, unlink } from "node:fs/promises";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { DATA_DIR } from "./data";
 import { withLockRetry } from "./fs-retry";
@@ -92,7 +92,23 @@ function appendStream(stream: ArchiveStream, records: unknown[], label: string):
 // Retry a few times on transient Windows lock codes (withLockRetry). A lock
 // that survives all attempts is external and propagates to archiveEvents' catch.
 async function appendWithRetry(path: string, body: string): Promise<void> {
-  await withLockRetry(() => appendFile(path, body, "utf-8"));
+  // A crash mid-append leaves a last line without its newline. Glued onto it, the
+  // new row would be unreadable too — and its original is about to be deleted.
+  // Checked per attempt: a failed try can itself leave such a tail.
+  await withLockRetry(async () => appendFile(path, `${await endsMidLine(path) ? "\n" : ""}${body}`, "utf-8"));
+}
+
+async function endsMidLine(path: string): Promise<boolean> {
+  let fh: Awaited<ReturnType<typeof open>>;
+  try { fh = await open(path, "r"); }
+  catch (e) { if ((e as { code?: string })?.code === "ENOENT") return false; throw e; }
+  try {
+    const { size } = await fh.stat();
+    if (!size) return false;
+    const last = Buffer.alloc(1);
+    await fh.read(last, 0, 1, size - 1);
+    return last[0] !== 10;
+  } finally { await fh.close(); }
 }
 
 // Unlink where only "already gone" is acceptable: ENOENT returns quietly, the

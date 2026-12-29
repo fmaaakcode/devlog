@@ -105,7 +105,13 @@ export function applyTodoPromotion(content: string, data: DevLogData, project: s
   const t = data.tags.find(x => x.project === project && x.num === num && x.upcoming);
   if (t) { delete t.upcoming; return { kind: "promoted", num, text: t.content }; }
   const step = findOpenStep(data, project, num);
-  if (step?.upcoming) { delete step.upcoming; return { kind: "step-promoted", num, text: step.text }; }
+  if (step?.upcoming) {
+    // The plan's own flag would keep holding it: hand that flag to the siblings.
+    const held = data.plans.find(p => p.upcoming && p.steps.includes(step));
+    if (held) { for (const s of held.steps) if (!isStepClosed(s)) s.upcoming = true; delete held.upcoming; }
+    delete step.upcoming; 
+    return { kind: "step-promoted", num, text: step.text };
+  }
   const plan = data.plans.find(p => p.project === project && p.upcoming
     && p.steps.some(s => s.num === num && !isStepClosed(s)));
   if (plan) { delete plan.upcoming; return { kind: "plan-promoted", num, text: plan.title }; }

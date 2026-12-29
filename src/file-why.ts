@@ -11,11 +11,12 @@
 // header, and reading it is I/O that belongs to the caller. Everything else
 // comes from the store.
 
+import { clipUnits } from "./text-clip";
 import type { DevLogData, TagEntry } from "./types";
-import { buildFileStory, fileMatches, isNoisePath, relToProject } from "./file-story";
+import { buildFileStory, fileMatcher, isNoisePath, relToProject } from "./file-story";
 import { closedItems, type ClosedItem } from "./closed-items";
 import { isReport } from "./open-items";
-import { basenameIndex, footprint } from "./retro";
+import { basenameIndex, footprint, isWithdrawn } from "./retro";
 
 // Caps: a dossier that scrolls is a dossier nobody reads. Every truncation is
 // reported as a `…More` count — the record never shrinks silently.
@@ -33,7 +34,7 @@ const WORK_TAGS = new Set(["built", "refactor", "update"]);
 function clip(s: string, max: number): string {
   const flat = s.replace(/\s*\r?\n\s*/g, " ").trim();
   if (flat.length <= max) return flat;
-  const cut = flat.slice(0, max);
+  const cut = clipUnits(flat, max);
   const sp = cut.lastIndexOf(" ");
   return `${(sp > max * 0.6 ? cut.slice(0, sp) : cut).trimEnd()}…`;
 }
@@ -68,6 +69,8 @@ export interface WhyReport {
    *  closers that predate the cause field. */
   fixContext?: string;
   open: boolean;
+  /** Closed by withdrawing it: it was no defect, and nothing was fixed. */
+  withdrawn?: true;
 }
 
 export interface WhyWork {
@@ -154,8 +157,9 @@ export function buildFileWhy(
   const projectTags = data.tags.filter(t => t.project === project);
   const root = data.projects[project]?.path || "";
   const index = basenameIndex(projectTags, root);
+  const isIt = fileMatcher(data, project, filePath);
   const reportTags = projectTags.filter(t => isReport(t.tag)
-    && (footprint(t.content, t.files, root, index) ?? []).some(f => fileMatches(f, file)));
+    && (footprint(t.content, t.files, root, index) ?? []).some(isIt));
 
   if (!story.tags.length && !reportTags.length) return base;
   base.empty = false;
@@ -224,6 +228,7 @@ export function buildFileWhy(
       ...(closed?.failureClass ? { failureClass: closed.failureClass } : {}),
       ...(closed?.closerContext ? { fixContext: clip(closed.closerContext, DECISION_CHARS) } : {}),
       open: !closedAt,
+      ...(closed && isWithdrawn(closed) ? { withdrawn: true as const } : {}),
     };
   });
 

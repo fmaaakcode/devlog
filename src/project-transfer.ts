@@ -34,7 +34,7 @@
 
 import { existsSync } from "node:fs";
 import { safeProjectKey } from "./path-utils";
-import { normalizeTagContent } from "./data";
+import { highestNum, normalizeTagContent } from "./data";
 import { FEATURE_REF_TAGS } from "./features";
 import { CLOSURE_TAGS, leadingNums } from "./open-items";
 import { matchSteps } from "./plan-sync";
@@ -177,9 +177,7 @@ export function applyImportBundle(data: DevLogData, bundle: TransferBundle): Imp
   // row actually carries — whichever is ahead (same defense assignNum uses).
   let next = 1;
   if (existing) {
-    next = existing.nextItemNum || 1;
-    for (const t of data.tags) if (t.project === name && t.num && t.num >= next) next = t.num + 1;
-    for (const p of data.plans) if (p.project === name) for (const s of p.steps) if (s.num && s.num >= next) next = s.num + 1;
+    next = Math.max(existing.nextItemNum || 1, highestNum(data, name) + 1);
   }
 
   // Pass 1 — number map over ALL imported numbered items (tags + plan steps
@@ -243,6 +241,7 @@ export function applyImportBundle(data: DevLogData, bundle: TransferBundle): Imp
       }
     }
     data.tags.push(row);
+    localTagById.set(row.id, row);
     summary.added.tags++;
   }
 
@@ -273,12 +272,14 @@ export function applyImportBundle(data: DevLogData, bundle: TransferBundle): Imp
   const eventIds = new Set(data.events.map(e => e.id));
   for (const ev of bundle.events) {
     if (eventIds.has(ev.id)) { summary.skipped++; continue; }
+    eventIds.add(ev.id);
     data.events.push({ ...ev, project: name });
     summary.added.events++;
   }
   const worklogIds = new Set(data.worklog.map(w => w.id));
   for (const w of bundle.worklog) {
     if (worklogIds.has(w.id)) { summary.skipped++; continue; }
+    worklogIds.add(w.id);
     data.worklog.push({ ...w, project: name });
     summary.added.worklog++;
   }
@@ -288,6 +289,7 @@ export function applyImportBundle(data: DevLogData, bundle: TransferBundle): Imp
     const promptIds = new Set(data.prompts.map(p => p.id));
     for (const p of bundle.prompts) {
       if (!p || typeof p !== "object" || typeof p.id !== "string" || promptIds.has(p.id)) { summary.skipped++; continue; }
+      promptIds.add(p.id);
       data.prompts.push({ ...p, project: name });
       summary.added.prompts++;
     }
@@ -352,7 +354,7 @@ export async function mergeArchiveBundle(
     let freshCount = 0;
     const r = await mutateArchiveMonth<EventEntry>("events", month, local => {
       const seen = new Set(local.map(e => e.id));
-      const fresh = rows.filter(e => e && typeof e === "object" && e.id && e.project === project && !seen.has(e.id));
+      const fresh = rows.filter(e => e && typeof e === "object" && e.id && e.project === project && !seen.has(e.id) && seen.add(e.id));
       if (!fresh.length) return null;
       freshCount = fresh.length;
       return [...local, ...fresh].sort((a, b) => (a.timestamp || "").localeCompare(b.timestamp || ""));
@@ -368,7 +370,7 @@ export async function mergeArchiveBundle(
     let freshCount = 0;
     const r = await mutateArchiveMonth<UndoneRecord>("undone", month, local => {
       const seen = new Set(local.map(undoneKey));
-      const fresh = rows.filter(x => x && typeof x === "object" && x.undoneAt && x.entry && x.project === project && !seen.has(undoneKey(x)));
+      const fresh = rows.filter(x => x && typeof x === "object" && x.undoneAt && x.entry && x.project === project && !seen.has(undoneKey(x)) && seen.add(undoneKey(x)));
       if (!fresh.length) return null;
       freshCount = fresh.length;
       return [...local, ...fresh].sort((a, b) => (a.undoneAt || "").localeCompare(b.undoneAt || ""));

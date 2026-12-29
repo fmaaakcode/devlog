@@ -24,14 +24,15 @@ import { existsSync } from "node:fs";
 import { mkdir, rename } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname } from "node:path";
-import { recordIncident, restoreNewestBackup } from "./store-incidents";
+import { recordIncident, restoreMissing, restoreNewestBackup, sameShape } from "./store-incidents";
 import type { DevLogData, InjectionConfig, TagEntry } from "./types";
 import { normalizeSlashes, safeProjectKey, type ExistsProbe } from "./path-utils";
 import { diskExists } from "./disk-probe";
 import { atomicWriteText } from "./atomic-write";
 import { assertTestDataDirIsolated } from "./data-guard";
 import { resolveDataDir } from "./hook-state-dir";
-import { isStepClosed, normalizeTagContent, NUMBERED_TAGS } from "./open-items";
+import { resolvePort } from "./port";
+import { CLOSER_FOR, isStepClosed, NUMBERED_TAGS, openBugs, openSecurity, openTodos } from "./open-items";
 
 // Tag semantics moved to ./open-items (file-size ratchet); re-exported so the
 // ~40 existing `from "./data"` call sites stay valid.
@@ -135,16 +136,7 @@ const STORE_KEYS: ReadonlyArray<StoreKey> = ["projects", "tags", "events", "plan
 // never sees a stale view. Monotonic within the process; meaningless across.
 const storeVersions: Record<StoreKey, number> = { projects: 0, tags: 0, events: 0, plans: 0, meta: 0 };
 export function storeVersion(k: StoreKey): number { return storeVersions[k]; }
-// R3 #6: a garbled DEVLOG_PORT used to flow NaN into Bun.serve (opaque boot
-// failure) and into every list derived from PORT (e.g. allowed hosts). Fall
-// back to the default with a loud line instead — a wrong-but-running port is
-// diagnosable, a NaN boot crash is not. Exported for unit tests.
-export function resolvePort(raw: string | undefined, fallback = 7777): number {
-  const p = parseInt(raw ?? "", 10);
-  if (Number.isInteger(p) && p > 0 && p < 65536) return p;
-  if (raw !== undefined) console.error(`[config] DEVLOG_PORT=${JSON.stringify(raw)} is not a valid TCP port — using ${fallback}`);
-  return fallback;
-}
+export { resolvePort };
 export const PORT = resolvePort(process.env.DEVLOG_PORT);
 
 let cache: DevLogData | null = null;
@@ -162,7 +154,11 @@ let loadPromise: Promise<DevLogData> | null = null;
 
 async function readJsonOr<T>(path: string, fallback: T): Promise<T> {
   const f = Bun.file(path);
-  if (!(await f.exists())) return fallback;
+  if (!(await f.exists())) {
+    const restored = await restoreMissing(path, fallback);
+    if (restored !== null) return restored;
+    if (!(await Bun.file(path).exists())) return fallback;   // else it came back while we looked
+  }
   // Read and parse SEPARATELY: only a parse failure means corruption. Lumping
   // them (the old `f.json()` catch) meant a transient Windows read error —
   // AV/backup briefly holding the file (EBUSY/EACCES) — took the quarantine
@@ -181,8 +177,11 @@ async function readJsonOr<T>(path: string, fallback: T): Promise<T> {
       await Bun.sleep(150 * attempt);
     }
   }
-  try { return JSON.parse(text) as T; }
-  catch (e) {
+  try {
+    const value = JSON.parse(text) as T;
+    if (!sameShape(value, fallback)) throw new Error("valid JSON, but not this store's shape");
+    return value;
+  } catch (e) {
     // A PRESENT-but-unparseable store is not a soft failure: silently returning
     // the fallback meant the next save rewrote the file and buried the history
     // for good (#432). Quarantine the corrupt original under a dated name — the
@@ -196,7 +195,7 @@ async function readJsonOr<T>(path: string, fallback: T): Promise<T> {
     // Restore the newest backup that parses instead of booting empty — only
     // once the original is safely aside (src/store-incidents.ts). Either way
     // the incident is recorded so SessionStart and doctor tell the user.
-    const restored = moved ? await restoreNewestBackup<T>(path) : null;
+    const restored = moved ? await restoreNewestBackup<T>(path, fallback) : null;
     if (moved) recordIncident(dirname(path), { store: basename(path), quarantinedTo: dest, ...(restored ? { restoredFrom: restored.from } : {}), at });
     console.error(`[store] ${path} is corrupt (${(e as Error)?.message}) — quarantined to ${dest}; ${restored ? `restored from ${restored.from}` : "no backup parsed — continuing with an empty store"}.`);
     return restored ? restored.value : fallback;
@@ -208,7 +207,7 @@ async function readFromDisk(): Promise<DevLogData> {
   // alone (#761): a missing projects.json with intact tags/events fell through
   // to legacy/empty, and the first save overwrote the survivors with [].
   if (Object.values(F).some(p => existsSync(p))) {
-    if (!existsSync(F.projects)) console.error("[store] projects.json missing while sibling split stores exist — booting an empty registry; tags/events/plans load intact and projects re-register on their next hook event.");
+    if (!existsSync(F.projects)) console.error("[store] projects.json missing while sibling split stores exist — restoring its newest backup; without one the registry starts empty and projects re-register on their next hook event.");
     const projects = await readJsonOr<DevLogData["projects"]>(F.projects, {});
     const tags = await readJsonOr<DevLogData["tags"]>(F.tags, []);
     const events = await readJsonOr<DevLogData["events"]>(F.events, []);
@@ -259,13 +258,16 @@ async function readFromDisk(): Promise<DevLogData> {
     await migrateToSplit(data);
     return data;
   }
+  return emptyData();
+}
+
+/** A store with nothing in it — first boot and «clear all» (#1060 class). Required:
+ *  a new field in DevLogData fails the build here instead of surviving a wipe. */
+export function emptyData(): Required<DevLogData> {
   return {
     projects: {}, events: [], tags: [], plans: [], worklog: [], prompts: [],
     injections: [], injectionConfig: {}, projectInjectionConfigs: {},
-    descendants: [],
-    rejections: [],
-    migrations: {},
-    processedBatches: [],
+    descendants: [], rejections: [], migrations: {}, processedBatches: [],
     messages: [], orders: [],
   };
 }
@@ -369,6 +371,9 @@ export async function loadData(): Promise<DevLogData> {
     loadPromise = readFromDisk().then(
       d => {
         cache = d; loadPromise = null;
+        // The files may have been replaced by hand since our last write: a
+        // remembered hash would skip the save that should reach them.
+        lastWritten.clear();
         // A fresh object from disk: whatever anyone memoized over the previous
         // cache is stale by definition, even if the bytes happen to match.
         for (const k of STORE_KEYS) storeVersions[k]++;
@@ -405,7 +410,7 @@ export async function cleanupMissingProjects(data: DevLogData, exists: ExistsPro
   for (const [_name, project] of Object.entries(data.projects)) {
     if (!project.path) continue;
     const present = exists(project.path);
-    if (!present && !project.disconnectedSince) {
+    if (!present && !Number.isFinite(Date.parse(project.disconnectedSince ?? ""))) {   // absent or unreadable
       project.disconnectedSince = new Date().toISOString();
       changed = true;
     } else if (present && project.disconnectedSince) {
@@ -602,37 +607,34 @@ export function cleanupMalformedOutdatedTags(data: DevLogData, archive: CleanupA
  *
  * Returns true if anything changed (caller may want to persist).
  */
+/** The highest `#N` anything in the project carries: tags, plan steps, waiting
+ *  inbox messages, standing orders. 0 = none. */
+export function highestNum(data: DevLogData, project: string): number {
+  const id = data.projects[project]?.id;
+  let max = 0;
+  const see = (n: number | undefined) => { if (typeof n === "number" && n > max) max = n; };
+  for (const t of data.tags) if (t.project === project) see(t.num);
+  for (const p of data.plans) if (p.project === project) for (const s of p.steps) see(s.num);
+  if (id) {
+    for (const m of data.messages || []) if (m.to.id === id) see(m.num);
+    for (const o of data.orders || []) if (o.owner === id) see(o.num);
+  }
+  return max;
+}
+
 export function backfillNums(data: DevLogData): boolean {
   let changed = false;
   for (const [name, profile] of Object.entries(data.projects)) {
-    let next = profile.nextItemNum ?? 0;
-    if (!next) {
-      let max = 0;
-      for (const t of data.tags) {
-        if (t.project === name && typeof t.num === "number" && t.num > max) max = t.num;
-      }
-      for (const p of data.plans) {
-        if (p.project !== name) continue;
-        for (const s of p.steps) {
-          if (typeof s.num === "number" && s.num > max) max = s.num;
-        }
-      }
-      next = max + 1;
-    }
-    // Number any open openable tags that lack a num
-    const fixedDone = new Set(data.tags.filter(t => t.project === name && t.tag === "done").map(t => normalizeTagContent(t.content)));
-    const fixedBug = new Set(data.tags.filter(t => t.project === name && t.tag === "bug fix").map(t => normalizeTagContent(t.content)));
-    const fixedSec = new Set(data.tags.filter(t => t.project === name && t.tag === "security fix").map(t => normalizeTagContent(t.content)));
-    for (const t of data.tags) {
-      if (t.project !== name) continue;
-      if (typeof t.num === "number") continue;
-      if (!NUMBERED_TAGS.has(t.tag)) continue;
-      const low = normalizeTagContent(t.content);
-      const closed =
-        (t.tag === "todo" && fixedDone.has(low)) ||
-        (t.tag === "bug found" && fixedBug.has(low)) ||
-        (t.tag.startsWith("security") && fixedSec.has(low));
-      if (closed) continue;
+    // The counter can be BEHIND the rows (a restored projects.json), never trusted alone.
+    let next = Math.max(profile.nextItemNum ?? 0, highestNum(data, name) + 1);
+    // Number any open openable tags that lack a num. "Open" is the app's own verdict:
+    // a report that came back after its fix has a closer with its text and is open.
+    const tags = data.tags.filter(t => t.project === name);
+    const open = tags.some(t => typeof t.num !== "number" && NUMBERED_TAGS.has(t.tag))
+      ? new Set([...openTodos(tags), ...openBugs(tags), ...openSecurity(tags)].map(t => t.id)) : new Set<string>();
+    for (const t of tags) {
+      if (typeof t.num === "number" || !NUMBERED_TAGS.has(t.tag)) continue;
+      if (CLOSER_FOR[t.tag] && !open.has(t.id)) continue;   // closed; a feature has no closer and is always numbered
       t.num = next++;
       changed = true;
     }
@@ -678,21 +680,7 @@ export function assignNum(data: DevLogData, project: string): number {
   // persisted counter and the live high-water mark, so a behind counter can
   // never hand out a number an open item already carries (closure matches by
   // number alone — one -(done) #N would silently close both).
-  let max = 0;
-  for (const t of data.tags) {
-    if (t.project === project && typeof t.num === "number" && t.num > max) max = t.num;
-  }
-  for (const p of data.plans) {
-    if (p.project !== project) continue;
-    for (const s of p.steps) {
-      if (typeof s.num === "number" && s.num > max) max = s.num;
-    }
-  }
-  // A waiting inbox message already owns its number (inbox.ts).
-  for (const m of data.messages || []) if (m.to.id === profile.id && (m.num ?? 0) > max) max = m.num as number;
-  for (const o of data.orders || []) if (o.owner === profile.id && o.num > max) max = o.num;
-
-  const next = Math.max(profile.nextItemNum ?? 0, max + 1);
+  const next = Math.max(profile.nextItemNum ?? 0, highestNum(data, project) + 1);
   profile.nextItemNum = next + 1;
   return next;
 }

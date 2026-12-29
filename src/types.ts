@@ -43,6 +43,9 @@ export interface ProjectProfile {
   directories: string[];
   totalFiles: number;
   lastScan: string;
+  /** The dependency files that scan read, with their modification times: what a
+   *  later check compares to see one deleted, restored or added (manifest-freshness.ts). */
+  manifestStamps?: Record<string, number>;
   runtime?: RuntimeInfo;
   /** Tool versions the project's CI workflows pin (ci-toolchain.ts) — shown
    *  beside the declared runtime, never read as the project's own runtime. */

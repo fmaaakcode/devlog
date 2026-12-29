@@ -30,8 +30,9 @@ import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { appendFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { parseInstallCommands, decideGate } from "./src/install-gate.ts";
+import { resolvePort } from "./src/port.ts";
 
-const PORT = parseInt(process.env.DEVLOG_PORT || "7777", 10);
+const PORT = resolvePort(process.env.DEVLOG_PORT);
 const LANG = (process.env.DEVLOG_LANG || "").trim().toLowerCase().startsWith("ar") ? "ar" : "en";
 const L = (en, ar) => (LANG === "ar" ? ar : en);
 const LOG_DIR = join(import.meta.dir, ".devlog");

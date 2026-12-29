@@ -13,7 +13,7 @@ import { normalizeSlashes } from "./path-utils";
 export function assertTestDataDirIsolated(nodeEnv: string | undefined, dataDir: string, tmp: string): void {
   if (nodeEnv !== "test") return;
   const norm = (p: string) => normalizeSlashes(p).toLowerCase().replace(/\/+$/, "");
-  if (!norm(dataDir).startsWith(norm(tmp))) {
+  if (!`${norm(dataDir)}/`.startsWith(`${norm(tmp)}/`)) {   // inside it, not beside it (Temp-old)
     throw new Error(
       `[devlog] refusing to run tests against a non-temporary data dir: ${dataDir}\n` +
       `The [test].preload did not run — bun test was probably started outside the repo root ` +

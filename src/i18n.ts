@@ -13,5 +13,5 @@ export type Lang = "en" | "ar";
 
 export function currentLang(): Lang {
   const v = (process.env.DEVLOG_LANG || "").trim().toLowerCase();
-  return v.startsWith("ar") ? "ar" : "en";
+  return /^ar(?:$|[-_.])/.test(v) ? "ar" : "en";
 }

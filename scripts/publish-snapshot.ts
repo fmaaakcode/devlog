@@ -37,11 +37,16 @@ if (args.includes("--auto") && !isApprovedTarget(source, targetDir)) {
   process.exit(3);
 }
 
-// Read-only git: the list of files the repository would ship from each side.
+// Read-only git: the list of files the repository would ship from each side. The
+// index still names a file that was deleted without `git rm`; the snapshot is the
+// tree as it stands, so such a file is not shipped (and leaves the mirror).
 function shipList(root: string): string[] {
   const r = spawnSync("git", ["-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"], { encoding: "utf8" });
   if (r.status !== 0) throw new Error(`git ls-files failed in ${root}: ${r.stderr || r.status}`);
-  return (r.stdout || "").split("\0").filter(Boolean);
+  const listed = (r.stdout || "").split("\0").filter(Boolean);
+  const gone = listed.filter(rel => !existsSync(join(root, rel)));
+  if (gone.length) console.log(`${gone.length} in git but deleted on disk in ${root}, not shipped: ${gone.join(", ")}`);
+  return listed.filter(rel => !gone.includes(rel));
 }
 
 const verdict = await verifyStamp(source);

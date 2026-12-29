@@ -10,7 +10,10 @@ import { clipUnits } from "./text-clip";
 const L = (en: string, ar: string): string => (currentLang() === "ar" ? ar : en);
 
 export const SPEC_VERSION = "1.0";
-export const MAX_DOC_BYTES = 50_000;
+// UTF-8 bytes. It used to be 50,000 compared against the CHARACTER count, so an
+// Arabic document passed at twice that; 150,000 (3 bytes per unit, the worst case)
+// keeps every document that was ever accepted editable.
+export const MAX_DOC_BYTES = 150_000;
 
 export type DocType = "report" | "analysis" | "plan" | "comparison" | "readme";
 export const DOC_TYPES: readonly DocType[] = ["report", "analysis", "plan", "comparison", "readme"] as const;

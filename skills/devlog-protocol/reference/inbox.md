@@ -66,7 +66,7 @@ A standing order is the user's own sentence for one event. When they say one («
 
 ## What the sender sees
 
-`-(ask:inbox)` in the sending folder lists what became of each report: waiting, accepted, rejected and why, done and in which version, or dropped. New answers are counted in the session-start line.
+`-(ask:inbox)` in the sending folder lists what became of each report: waiting, accepted, rejected and why, done and in which version, or dropped. New answers are counted in the session-start line. Each step is told once, to an open session too: accepted or rejected, then fixed or dropped, then released.
 
 ## Messages sent with `SendMessage`
 

@@ -126,20 +126,21 @@ export function isThin(body: string): boolean {
   return prose.length < 120 || (prose.length < 400 && /\b(?:refer to|see|read|check)\b/i.test(prose));
 }
 
-const headingVersion = (line: string): { level: number; version: string } | null => {
+const headingVersion = (line: string): { level: number; version: string; pkg?: string } | null => {
   const h = line.match(/^(#{1,3})\s+(.+)$/);
   if (!h) return null;
   const text = h[2].replace(/<[^>]*>/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[[\]*`]/g, "").trim();
-  const v = text.match(/^(?:(?:version|release)\s+|@?[\w./-]+@)?v?(\d+\.\d+(?:\.\d+)?(?:-[\w.]+)?)(?=$|[\s:,(+])/i);
-  return v ? { level: h[1].length, version: /^\d+\.\d+$/.test(v[1]) ? `${v[1]}.0` : v[1] } : null;
+  const v = text.match(/^(?:(?:version|release)\s+|(@?[\w./-]+)@)?v?(\d+\.\d+(?:\.\d+)?(?:-[\w.-]+)?)(?=$|[\s:,(+])/i);
+  return v ? { level: h[1].length, version: /^\d+\.\d+$/.test(v[2]) ? `${v[2]}.0` : v[2], ...(v[1] ? { pkg: v[1] } : {}) } : null;
 };
 
 /** CHANGELOG.md → version → its section. Version headings sit at level 1–2 in
  *  the common formats; level 3 counts only when the file has none above it, so
- *  a "### 5.0 migration" inside a section does not split it. */
-export function parseChangelog(md: string): Map<string, string> {
+ *  a "### 5.0 migration" inside a section does not split it. A file shared by
+ *  several packages names them in its headings: only `name`'s sections count. */
+export function parseChangelog(md: string, name = ""): Map<string, string> {
   const lines = md.split(/\r?\n/);
-  const heads: { at: number; level: number; version: string }[] = [];
+  const heads: { at: number; level: number; version: string; pkg?: string }[] = [];
   let fence = false;
   lines.forEach((l, i) => {
     if (/^\s*(?:```|~~~)/.test(l)) { fence = !fence; return; }
@@ -151,6 +152,7 @@ export function parseChangelog(md: string): Map<string, string> {
   const out = new Map<string, string>();
   use.forEach((h, i) => {
     const body = lines.slice(h.at + 1, use[i + 1]?.at ?? lines.length).join("\n").trim();
+    if (h.pkg && name && h.pkg !== name && h.pkg !== bareName(name)) return;
     if (body && !out.has(h.version)) out.set(h.version, body);
   });
   return out;
@@ -196,7 +198,7 @@ export async function fetchNotes(
 
   const notes = new Map<string, NoteEntry>();
   const add = (v: VersionEntry, text: string, tag: string, url: string): void => {
-    notes.set(v.version, { version: v.version, date: v.date, ...cap(text), url, source: "release", exact: true,
+    notes.set(v.version, { version: v.version, date: v.date, ...cap(text), url, source: "release", ...(url !== `${web}/releases` ? { exact: true } : {}),
       ...(isInferred(name, ref, tag) ? { inferred: true } : {}), ...(isThin(text) ? { thin: true } : {}), at });
   };
   /** Pages that exist but gave no text: at least their link is exact. */
@@ -245,7 +247,7 @@ export async function fetchNotes(
       }
       // A root changelog in a monorepo is often another package's: accept it
       // only for a package that lives at the root or has no file of its own.
-      const sections = parseChangelog(r.text.slice(0, CHANGELOG_CAP));
+      const sections = parseChangelog(r.text.slice(0, CHANGELOG_CAP), name);
       let hit = false;
       for (const v of lacking) {
         const body = sections.get(v.version);
@@ -266,8 +268,8 @@ export async function fetchNotes(
     if (!path || path.split("/").includes("..")) break;
     tried.add(path);
     const r = await get(`https://raw.githubusercontent.com/${githubRepoPath(ref.repo)}/${path}`);
-    if (!r.ok) continue;
-    const sections = parseChangelog(r.text.slice(0, CHANGELOG_CAP));
+    if (!r.ok) { problems.push({ what: "changelog", why: r.why }); continue; }
+    const sections = parseChangelog(r.text.slice(0, CHANGELOG_CAP), name);
     for (const v of versions) {
       const body = sections.get(v.version);
       if (body && notes.get(v.version)?.thin && !isThin(body)) notes.set(v.version, { version: v.version, date: v.date, ...cap(body), url: `${web}/blob/${path}`, source: "changelog", at });

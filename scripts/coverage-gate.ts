@@ -97,7 +97,8 @@ export interface GateResult { ok: boolean; overall: number; rows: string[]; fail
 
 export function evaluate(records: Rec[], floors = SENSITIVE, overallFloor = OVERALL_FLOOR): GateResult {
   const srcRecords = records.filter(r => isGated(r.file));
-  const pct = (lh: number, lf: number) => (lf === 0 ? 100 : (lh / lf) * 100);
+  // No measured lines is no evidence, not a perfect score.
+  const pct = (lh: number, lf: number) => (lf > 0 && lh <= lf ? (lh / lf) * 100 : 0);
   const failures: string[] = [];
   const rows: string[] = [];
 
@@ -111,7 +112,7 @@ export function evaluate(records: Rec[], floors = SENSITIVE, overallFloor = OVER
 
   // 2) Per-file sensitive floors.
   for (const [base, floor] of Object.entries(floors)) {
-    const rec = srcRecords.find(r => r.file.endsWith(`/${base}`) || r.file.endsWith(base));
+    const rec = srcRecords.find(r => r.file === `src/${base}` || r.file.endsWith(`/src/${base}`));   // not metadata.ts for data.ts
     if (!rec) {
       failures.push(`sensitive file ${base} missing from coverage report`);
       rows.push(`FAIL  ${base.padEnd(22)} (not found in report)`);

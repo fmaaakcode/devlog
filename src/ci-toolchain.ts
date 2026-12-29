@@ -44,13 +44,13 @@ const NOT_A_VERSION = /^(master|main|v\d+|[0-9a-f]{40})$/;
 export function parseWorkflow(text: string, file: string): CiTool[] {
   const out: CiTool[] = [];
   const seen = new Set<string>();
-  for (const line of text.split(/\r?\n/)) {
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/(^|\s)#.*$/, "");   // a commented-out pin pins nothing
     for (const [re, tool, pick] of PATTERNS) {
       const hits = re.global ? [...line.matchAll(re)] : [line.match(re)];
       for (const m of hits) {
         if (!m) continue;
-        const raw = pick ? pick(m[1]) : m[1];
-        const version = raw.replace(/\s+#.*$/, "").trim().replace(/^["']|["']$/g, "");
+        const version = (pick ? pick(m[1]) : m[1]).trim().replace(/^["']|["']$/g, "");
         if (!version || version.includes("${{") || NOT_A_VERSION.test(version)) continue;
         const key = `${tool}\0${version}`;
         if (seen.has(key)) continue;

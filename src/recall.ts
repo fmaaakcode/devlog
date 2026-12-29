@@ -17,6 +17,8 @@
 // matches «فلتره»; Latin is lowercased. Cross-language matching is out of
 // scope and said so honestly in the docs.
 
+import { clipUnits } from "./text-clip";
+import { isWithdrawn } from "./retro";
 import type { TagEntry } from "./types";
 import type { ClosedItem } from "./closed-items";
 
@@ -243,8 +245,14 @@ export interface SearchResult {
 /** One-line, length-capped view of a tag's content for the answer block. */
 function snippet(content: string, max = 180): string {
   const line = (content || "").replace(/\s+/g, " ").trim();
-  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+  return line.length > max ? `${clipUnits(line, max - 1)}…` : line;
 }
+
+/** The fix's cause, when the row doesn't already say it. A closer is stored with its
+ *  item's text; what was actually wrong lives in `cause` (#998), and a search that
+ *  read the content alone could not find a fix by its own explanation (#1526). */
+const causeOf = (t: { content: string; cause?: string }): string => (t.cause && !t.content.includes(t.cause) ? t.cause : "");
+const searchable = (t: TagEntry): string => `${t.tag} ${t.content} ${causeOf(t)}`.trimEnd();
 
 /**
  * Search stored tags. `tags` is pre-filtered by the caller (one project, or
@@ -253,15 +261,16 @@ function snippet(content: string, max = 180): string {
  * built line answers "when did we do X?" just as well.
  */
 export function searchTags(tags: TagEntry[], query: string, limit = 8): SearchResult[] {
-  const docs: RecallDoc[] = tags.map((t, i) => ({ key: String(i), text: `${t.tag} ${t.content}` }));
+  const docs: RecallDoc[] = tags.map((t, i) => ({ key: String(i), text: searchable(t) }));
   return bm25Search(docs, query, limit).map(h => toResult(tags[Number(h.key)], h.score));
 }
 
 function toResult(t: TagEntry, score: number): SearchResult {
+  const cause = causeOf(t);
   return {
     project: t.project, tag: t.tag,
     ...(typeof t.num === "number" ? { num: t.num } : {}),
-    timestamp: t.timestamp, snippet: snippet(t.content), score,
+    timestamp: t.timestamp, snippet: cause ? `${snippet(t.content, 90)} ⇐ ${snippet(cause, 130)}` : snippet(t.content), score,
   };
 }
 
@@ -287,7 +296,7 @@ export function searchTagsIndexed(scope: string, version: number, tags: TagEntry
     INDEX_CACHE.set(scope, entry);
   }
   if (entry.version !== version) {
-    entry.index.sync(tags.map((t, i) => ({ key: docKey(t, i), text: `${t.tag} ${t.content}` })));
+    entry.index.sync(tags.map((t, i) => ({ key: docKey(t, i), text: searchable(t) })));
     // Same key discipline as RecallIndex.sync: a duplicated key gets `#pos`.
     entry.rows = new Map();
     tags.forEach((t, i) => { const k = docKey(t, i); entry.rows.set(entry.rows.has(k) ? `${k}#${i}` : k, t); });
@@ -312,6 +321,7 @@ export interface SimilarBug {
   text: string;
   closedAt?: string;
   closerText?: string;
+  cause?: string;
   closerFiles?: string[];
 }
 
@@ -336,12 +346,13 @@ export function patternSiblings(fixedText: string, closed: ClosedItem[], exclude
 }
 
 export function similarClosedBugs(bugText: string, closed: ClosedItem[], limit = 2): SimilarBug[] {
-  const candidates = closed.filter(c => c.kind === "bug found");
+  // A withdrawn report was never a defect: it has no solution to offer (#1528).
+  const candidates = closed.filter(c => c.kind === "bug found" && !isWithdrawn(c));
   const docs: RecallDoc[] = candidates.map((c, i) => ({
     key: String(i),
-    text: `${c.text} ${c.closerText || ""}`,
+    text: `${c.text} ${c.closerText || ""} ${c.cause || ""}`,
   }));
-  return bm25Search(docs, bugText, limit * 3)
+  return bm25Search(docs, bugText, docs.length)   // the gate first, the cap after it
     .filter(h => h.matched >= MIN_SHARED_TOKENS)
     .slice(0, limit)
     .map(h => {
@@ -351,6 +362,7 @@ export function similarClosedBugs(bugText: string, closed: ClosedItem[], limit =
         text: snippet(c.text, 120),
         ...(c.closedAt ? { closedAt: c.closedAt } : {}),
         ...(c.closerText ? { closerText: snippet(c.closerText, 120) } : {}),
+        ...(c.cause ? { cause: snippet(c.cause, 160) } : {}),
         ...(c.closerFiles?.length ? { closerFiles: c.closerFiles.slice(0, 4) } : {}),
       };
     });

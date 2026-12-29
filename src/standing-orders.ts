@@ -20,6 +20,7 @@
 // Pure over DevLogData. mail-wait.ts wakes with these texts, inject.ts carries them
 // into a session's start or next prompt, routes-orders.ts is the page's side.
 
+import { clipUnits } from "./text-clip";
 import { currentLang } from "./i18n";
 import { idOf, profileById, resolveTarget } from "./inbox";
 import { assignNum, DEFAULT_INJECTION_CONFIG } from "./data";
@@ -52,7 +53,7 @@ type Added = { ok: true; order: StandingOrder } | { ok: false; error: string };
 export function addOrder(data: DevLogData, project: string, on: string, sender: string, raw: string): Added {
   const p = data.projects[project];
   if (!p || !EVENTS.includes(on as OrderEvent)) return { ok: false, error: L("unknown project or event", "مشروع أو حدث غير معروف") };
-  const text = redactSecrets(raw.split(/\r?\n[ \t]*\r?\n/)[0].replace(/\s+/g, " ").trim()).slice(0, ORDER_MAX);
+  const text = clipUnits(redactSecrets(raw.split(/\r?\n[ \t]*\r?\n/)[0].replace(/\s+/g, " ").trim()), ORDER_MAX);
   if (!text) return { ok: false, error: L("an order needs its text: what should be done?", "التعليمة تحتاج نصًا: ماذا يُعمل؟") };
   let from: StandingOrder["from"];
   if (sender && !/^(?:\*|any|all|الكل|أي مشروع)$/iu.test(sender)) {

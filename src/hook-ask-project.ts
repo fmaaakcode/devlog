@@ -65,7 +65,9 @@ export const PROJECT_ASK_ROWS: AskRow[] = [
                      `  ⚠ أغراض -(lib) باقية لمكتبات لم تعد في المانيفست: ${drift.stalePurposes.join("، ")} (التفاصيل: -(ask:deps))`));
       }
       if (warns.length) {
-        out.push("", L("Drift:", "انجراف:"), ...warns,
+        out.push("", L("Drift:", "انجراف:"), ...warns);
+        // A leftover library purpose alone says nothing about the description.
+        if (d.about && (drift.releasesSince >= 5 || (drift.missingLibs || []).length)) out.push(
           L("  Propose the corrected description to the user; on approval rewrite `.devlog/ABOUT.md` directly.",
             "  اقترح على المستخدم الوصف المصحَّح؛ وبعد موافقته أعد كتابة `.devlog/ABOUT.md` مباشرة."));
       }
@@ -113,12 +115,12 @@ export const PROJECT_ASK_ROWS: AskRow[] = [
       const orphanBlock = orphans.length
         ? `\n${ctx.L(`Purposes recorded for names NOT in the manifest (${orphans.length}) — removed from the project? the purpose is stale history; typo? re-emit under the right name; CDN/vendored? fine as is:`, `أغراض مسجَّلة لأسماء ليست في المانيفست (${orphans.length}) — أُزيلت من المشروع؟ فالغرض تاريخ بائت؛ خطأ إملائي؟ أعد الإصدار بالاسم الصحيح؛ CDN/مضمَّنة؟ تبقى كما هي:`)}\n${orphans.map((o: Row) => `  ⌀ ${o.name} — ${o.purpose}`).join("\n")}`
         : "";
-      const body = libraries.length
+      const body = !libraries.length && forced.length ? ctx.L("No direct libraries.", "لا مكتبات مباشرة.") : libraries.length
         ? `${ctx.L(`Project libraries (${total}, ${withPurpose} with a recorded purpose):`, `مكتبات المشروع (${total}، منها ${withPurpose} بغرض مسجَّل):`)}\n${listing}${footer}`
         : ctx.L("No libraries known for this project yet (they appear after the first scan).",
                 "لا مكتبات معروفة للمشروع بعد (تظهر بعد أول فحص).");
       const forcedBlock = forced.length
-        ? `\n${ctx.L(`Indirect libraries with a forced version (overrides) (${forced.length}):`, `مكتبات فرعية مفروضة النسخة في overrides (${forced.length}):`)}\n${forced.map(line).join("\n")}`
+        ? `\n${ctx.L(`Indirect libraries with a forced version (overrides) (${forced.length}):`, `مكتبات فرعية مفروضة النسخة في overrides (${forced.length}):`)}\n${forced.map(l => line(l) + (l.dir ? ctx.L(` · folder ${l.dir}/`, ` · مجلد ${l.dir}/`) : "")).join("\n")}`
         : "";
       return body + forcedBlock + orphanBlock;
     },

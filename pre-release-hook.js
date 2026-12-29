@@ -19,16 +19,18 @@
  * Idempotency: the hook fires on EVERY release-ish command. To avoid blocking
  * forever after Claude has seen the changelog once, we mark the session_id +
  * project in a tiny file. A re-issue from the same session within 10 minutes
- * passes through.
+ * skips the BRIEFING only: the stamp, the open items and doctor are judged again
+ * on every command, because work can be opened (or code edited) in between.
  */
 import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { appendFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { resolvePort } from "./src/port.ts";
 import { shellSegments } from "./src/shell-write.ts";
 import { verifyStamp, releaseCheckDisabled, describeVerdict } from "./src/release-check.ts";
 
-const PORT = parseInt(process.env.DEVLOG_PORT || "7777", 10);
+const PORT = resolvePort(process.env.DEVLOG_PORT);
 // #893: guard messages follow DEVLOG_LANG (same inline resolution as
 // pre-install-hook.js — hooks stay standalone, no src/i18n import).
 const LANG = (process.env.DEVLOG_LANG || "").trim().toLowerCase().startsWith("ar") ? "ar" : "en";
@@ -95,15 +97,12 @@ const cwd = process.env.CLAUDE_PROJECT_DIR || body.cwd || process.cwd();
 const sessionId = body.session_id || "";
 log(`fire: tool=${tool} cmd=${cmd.slice(0, 120)} cwd=${cwd}`);
 
-// Ack check: if this session already saw the briefing recently, let it pass.
+// Has this session already read the briefing? Decides what is SHOWN, never the verdict.
 const ackFile = join(ACK_DIR, `${encodeURIComponent(sessionId || "no-session")}-${encodeURIComponent(cwd)}.txt`);
+let acked = false;
 if (existsSync(ackFile)) {
   try {
-    const stat = await readFile(ackFile, "utf8");
-    if (Date.now() - parseInt(stat, 10) < ACK_TTL_MS) {
-      log(`ack-pass: ${ackFile}`);
-      process.exit(0);
-    }
+    acked = Date.now() - parseInt(await readFile(ackFile, "utf8"), 10) < ACK_TTL_MS;
   } catch { /* unreadable ack file — treat as no ack */ }
 }
 
@@ -204,6 +203,11 @@ if (!openKnown) {
   log(`refused: open list unknown (${openReason || "no reply"})`);
   process.stderr.write(`${out.join("\n")}\n`);
   process.exit(2);
+}
+
+if (acked && openItems.length === 0 && !doctorReport?.findings?.some(f => f.severity === "high")) {
+  log(`ack-pass: ${ackFile}`);
+  process.exit(0);
 }
 
 // Strict block: ANY open item refuses the release.

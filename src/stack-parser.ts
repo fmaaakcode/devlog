@@ -88,6 +88,8 @@ function extractSection(content: string, headings: string[]): string {
 }
 
 function splitList(raw: string): string[] {
+  // Quoted items are read whole: a file name may hold a comma itself.
+  if (raw.includes("`")) return [...raw.matchAll(/`([^`]+)`/g)].map(m => m[1].trim()).filter(Boolean);
   return raw
     .split(/،|,/)
     .map(s => s.replace(/`/g, "").replace(/\.\.\.|…/g, "").trim())
@@ -96,9 +98,10 @@ function splitList(raw: string): string[] {
 
 function parseFilesTable(section: string): StackFile[] {
   const files: StackFile[] = [];
-  for (const line of section.split(/\r?\n/)) {
-    if (!line.startsWith("|")) continue;
-    if (line.includes("الأهمية") || line.includes("Importance") || /^\|\s*-+/.test(line)) continue;
+  const rule = (l?: string): boolean => /^\|\s*-+/.test(l ?? "");
+  const rows = section.split(/\r?\n/);
+  for (const [i, line] of rows.entries()) {
+    if (!line.startsWith("|") || rule(line) || rule(rows[i + 1])) continue;   // the header is the row above the rule
     const cells = line.split("|").slice(1, -1).map(s => s.trim());
     if (cells.length < 5) continue;
     const [marker, fileCell, linesCell, description, exportsCell] = cells;

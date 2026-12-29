@@ -12,6 +12,8 @@
 import { mkdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { resolvePort } from "./src/port.ts";
+import { sessionFile } from "./src/session-file.ts";
 
 // #767: stream-decode stdin in one shot — the old per-chunk `new TextDecoder()
 // .decode(chunk)` corrupted a multi-byte (Arabic) char split across chunks into
@@ -57,12 +59,12 @@ if (process.env.DEVLOG_UPGRADE_GATE !== "0" && sessionId && cwd) {
         intent.raises = manifestRaises(manifestEco(input.file_path), before, after);
       }
       if (intent.raises.length || intent.all.length) {
-        const r = await fetch(`http://127.0.0.1:${process.env.DEVLOG_PORT || "7777"}/api/upgrade-reminder`, {
+        const r = await fetch(`http://127.0.0.1:${resolvePort(process.env.DEVLOG_PORT)}/api/upgrade-reminder`, {
           method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cwd, ...intent }), signal: AbortSignal.timeout(4000),
         });
         const reply = r.ok ? await r.json() : {};
         const ackDir = join(import.meta.dir, ".devlog", "upgrade-ack");
-        const ackFor = key => join(ackDir, `${sessionId.replace(/[^a-zA-Z0-9_-]/g, "_")}-${Bun.hash(key).toString(36)}.txt`);
+        const ackFor = key => join(ackDir, `${sessionFile(sessionId)}-${Bun.hash(key).toString(36)}.txt`);
         const keyOf = p => `${cwd}|${p.eco}:${p.name || "*"}`.toLowerCase();
         const pending = (reply.pending || []).filter(p => !existsSync(ackFor(keyOf(p))));
         const all = (reply.all || []).filter(a => !existsSync(ackFor(keyOf(a))));
@@ -72,7 +74,7 @@ if (process.env.DEVLOG_UPGRADE_GATE !== "0" && sessionId && cwd) {
           const ar = (process.env.DEVLOG_LANG || "").trim().toLowerCase().startsWith("ar");
           try {
             const { postRuleTelemetry } = await import("./src/telemetry-client.ts");
-            await postRuleTelemetry(`http://127.0.0.1:${process.env.DEVLOG_PORT || "7777"}`, cwd,
+            await postRuleTelemetry(`http://127.0.0.1:${resolvePort(process.env.DEVLOG_PORT)}`, cwd,
               [...pending, ...all].map(p => ({ gate: "install", action: "fire", rule: `${p.eco}:${p.name || "*"}`, detail: "upgrade-reminder" })));
           } catch { /* telemetry never changes the outcome */ }
           process.stderr.write(`${reminderText(pending, all, (en, arText) => (ar ? arText : en))}\n`);
@@ -122,7 +124,7 @@ if (process.env.DEVLOG_TRACKING_GATE !== "0") {
   try {
     const { isTrackingFile, trackingTagFor } = await import("./src/tracking-files.ts");
     const ackDir = join(import.meta.dir, ".devlog", "tracking-ack");
-    const safeSid = sessionId.replace(/[^a-zA-Z0-9_-]/g, "_");
+    const safeSid = sessionFile(sessionId);
     const ackFor = p => join(ackDir, `${safeSid}-${Bun.hash(p.toLowerCase()).toString(36)}.txt`);
     // First tracking file this call writes that the session was not yet told about.
     const trackingPath = paths.find(p => isTrackingFile(p) && !existsSync(ackFor(p)));
@@ -163,11 +165,11 @@ if (process.env.DEVLOG_DEMOLITION_GATE !== "0") {
     const { GATED_TOOLS, decideDemolition } = await import("./src/demolition-gate.ts");
     if (GATED_TOOLS.has(toolName)) {
       const ackDir = join(import.meta.dir, ".devlog", "demolition-ack");
-      const safeSid = sessionId.replace(/[^a-zA-Z0-9_-]/g, "_");
+      const safeSid = sessionFile(sessionId);
       const ackFor = p => join(ackDir, `${safeSid}-${Bun.hash(p.toLowerCase()).toString(36)}.txt`);
       const fresh = paths.filter(p => !existsSync(ackFor(p)));
       if (fresh.length) {
-        const port = process.env.DEVLOG_PORT || "7777";
+        const port = resolvePort(process.env.DEVLOG_PORT);
         const LANG = (process.env.DEVLOG_LANG || "").trim().toLowerCase().startsWith("ar") ? "ar" : "en";
         // All targets weighed in parallel: one 4s budget for the call, not one per file.
         const decisions = await Promise.all(fresh.map(async p => {
@@ -208,6 +210,7 @@ try {
   const { scanCatalog, isEnforcementDisabled } = await import("./src/standards.ts");
   const { latestToolchain, latestKnownEdition } = await import("./src/registry.ts");
   const { runWriteCheckers } = await import("./src/write-checks.ts");
+  const { judgedManifestText, manifestKind } = await import("./src/manifest-check.ts");
   // Per-project opt-out (dashboard injection window writes .devlog/standards-off).
   if (isEnforcementDisabled(cwd)) process.exit(0);
   const catalog = await scanCatalog(cwd);
@@ -218,7 +221,9 @@ try {
   // Add a new check by extending WRITE_CHECKERS — no edits here.
   const outcome = await runWriteCheckers({
     filePath,
-    content: data.tool_input?.content ?? data.tool_input?.new_string ?? "",
+    content: manifestKind(filePath)
+      ? judgedManifestText(filePath, await Bun.file(filePath).text().catch(() => null), data.tool_input ?? {})
+      : data.tool_input?.content ?? data.tool_input?.new_string ?? "",
     cwd,
     catalog: catalog.map(c => c.category),
     latestEdition: (lang) => latestKnownEdition(lang),
@@ -228,7 +233,7 @@ try {
     // Rule telemetry (#787): report the fire — the block happens regardless.
     try {
       const { postRuleTelemetry } = await import("./src/telemetry-client.ts");
-      await postRuleTelemetry(`http://127.0.0.1:${parseInt(process.env.DEVLOG_PORT || "7777", 10)}`, cwd,
+      await postRuleTelemetry(`http://127.0.0.1:${resolvePort(process.env.DEVLOG_PORT)}`, cwd,
         [{ gate: "write", action: "fire", rule: outcome.key, file: filePath }]);
     } catch { /* telemetry never delays or breaks the gate */ }
     // Own L(): the tracking-gate's copy above is scoped to its block (#906).

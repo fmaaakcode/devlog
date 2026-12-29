@@ -9,7 +9,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { resolve, basename } from "node:path";
 import { normalizeSlashes } from "./path-utils";
 import { spawnSync } from "./spawn";
-import { openTodos, openBugs, openSecurity, isStepClosed, DATA_DIR } from "./data";
+import { openTodos, openBugs, openSecurity, isStepClosed, DATA_DIR, resolvePort } from "./data";
 import { incidentLine, openIncidents } from "./store-incidents";
 import { checkInvariants, type Finding } from "./doctor-invariants";
 import { isAcked } from "./standards-ack";
@@ -22,7 +22,7 @@ const L = (en: string, ar: string): string => (currentLang() === "ar" ? ar : en)
 
 // Read at call time (not module load) so the value honors a DEVLOG_PORT set
 // after import — e.g. tests that boot an isolated server on a private port.
-const devlogPort = () => parseInt(process.env.DEVLOG_PORT || "7777", 10);
+const devlogPort = () => resolvePort(process.env.DEVLOG_PORT);
 const STALE_OPEN_DAYS = 14;
 const STALE_PLAN_DAYS = 30;
 const THIN_RELEASE_MIN_CHARS = 60;
@@ -447,7 +447,9 @@ async function diagnose(projectPath: string): Promise<DoctorReport> {
     findings.push({
       severity: "high",
       code: "STORE_CORRUPT",
-      title: L(`Data store ${i.store} was corrupt`, `مخزن البيانات ${i.store} كان تالفًا`),
+      title: i.quarantinedTo
+        ? L(`Data store ${i.store} was corrupt`, `مخزن البيانات ${i.store} كان تالفًا`)
+        : L(`Data store ${i.store} was missing`, `مخزن البيانات ${i.store} كان مفقودًا`),
       detail: incidentLine(i, L),
     });
   }

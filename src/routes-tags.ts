@@ -200,16 +200,18 @@ export function makeTagsRoutes(): Record<string, unknown> {
             // the guard/nudge protocol explicitly asks for the same line to be
             // re-emitted after a block — so one turn legitimately yields the same
             // entry several times. Identical (tag, normalized content) duplicates
-            // are echoes of one line, never two intents; keep the first. It must
+            // are echoes of one line, never two intents; keep the first (and the
+            // breaking mark if ANY copy carries it — it decides the version). It must
             // happen HERE, on raw incoming content: a bare -(release) gets its
             // computed version prepended at store time, so the whole-history
             // dedup can never see the echoes as equal — each one minted a fresh
             // version (v3.13.0→v3.13.3 landed in one batch).
-            const seenInBatch = new Set<string>();
+            const seenInBatch = new Map<string, { breaking?: boolean }>();
             batch = batch.filter(e => {
               const k = JSON.stringify([e.tag, normalizeTagContent(e.content || "")]);
-              if (seenInBatch.has(k)) return false;
-              seenInBatch.add(k);
+              const first = seenInBatch.get(k);
+              if (first) { if (e.breaking) first.breaking = true; return false; }
+              seenInBatch.set(k, e);
               return true;
             });
             // Ordering: story AFTER the closers it narrates (so relatedNums can
@@ -380,6 +382,8 @@ export function makeTagsRoutes(): Record<string, unknown> {
             ) }, { status: 500 });
           }
           data.tags.splice(idx, 1);
+          const path = data.projects[target.project]?.path;
+          if (path) await exportStatusMd(path, data, target.project, { emptied: true });
           broadcast("tags", {});
           return Response.json({ ok: true });
         });

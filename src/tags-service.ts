@@ -14,7 +14,7 @@ import {
   CLOSER_KINDS, OPENER_TO_CLOSER, NUMBERED_OPENABLE, singleHashNum, leadingNums, isStepClosed, inflightClosures,
   withData,
 } from "./data";
-import { followChain, noteTold } from "./release-wake";
+import { followChain, noteTold, releaseProblems } from "./release-wake";
 import { announceRelease, releaseListeners } from "./standing-orders";
 import { discoverPostRelease, runPostRelease, describePostReleaseFailure, postReleaseDisabled } from "./post-release";
 import { writeReleaseHtml, parseVersion, parseVersionMarker, isRealVersion } from "./release-html";
@@ -450,7 +450,25 @@ export interface ReleaseIntentConflict { declared: BumpType; version: string; }
 // the version writer both capture it, so a `-(release) v2.0.0+build.7 …` that
 // failed THIS test was treated as a version-less intent, given a computed
 // number, and the user's own number was swallowed into the prose.
-export const EXPLICIT_VERSION_RE = /^v?\d+(?:\.\d+)+(?:-[\w.]+)?(?:\+[\w.]+)?(?=$|[\s—–:|،,])/i;
+export const EXPLICIT_VERSION_RE = /^v?\d+(?:\.\d+)+(?:-[\w.-]+)?(?:\+[\w.-]+)?(?=$|[\s—–:|،,])/i;
+
+/**
+ * The version an explicit `-(release)` opens with, spelled the one way every
+ * later reader takes: `V1.0.1` → `v1.0.1`, `v1.2` → `v1.2.0`. Before this each
+ * reader had its own idea — the tag was stored while the manifest stayed put.
+ * `unsupported` = it opens with a number nobody can write (`v2`, `v1.2.x`): the
+ * caller refuses rather than release under a number the user did not ask for.
+ * Prose («2.5x faster») is returned untouched. Pure.
+ */
+export function readReleaseVersion(raw: string): { content: string } | { unsupported: string } {
+  const s = raw.trim();
+  const m = s.match(EXPLICIT_VERSION_RE);
+  if (m) {
+    const [, v, core, rest] = m[0].match(/^(v?)([\d.]+)(.*)$/i) as RegExpMatchArray;
+    return { content: `${v.toLowerCase()}${core.split(".").length < 3 ? `${core}.0` : core}${rest}${s.slice(m[0].length)}` };
+  }
+  return /^(?:v\d|\d+\.\d+\.\d)/i.test(s) ? { unsupported: s.split(/\s/)[0].slice(0, 40) } : { content: s };
+}
 
 export function detectReleaseIntentConflict(tag: string, content: string): ReleaseIntentConflict | null {
   const declared: BumpType | null =
@@ -459,6 +477,29 @@ export function detectReleaseIntentConflict(tag: string, content: string): Relea
   const m = (content || "").trim().match(EXPLICIT_VERSION_RE);
   if (!m) return null;
   return { declared, version: /^v/i.test(m[0]) ? m[0] : `v${m[0]}` };
+}
+
+/** What the next release counts from: max(manifest versions, last release tag),
+ *  so a bump never regresses. Shared with DEVLOG_GITHUB.md (export.ts), which
+ *  counted from the last tag alone and promised another number (#1517). */
+export async function releaseBase(data: DevLogData, project: string, projectPath: string | undefined): Promise<{ current: string; lastReleaseTime: number }> {
+  let current = "0.0.0";
+  let lastReleaseTime = 0;
+  const consider = (v: string | null | undefined) => {
+    if (!v) return;
+    const clean = v.replace(/^v/i, "");
+    if (/\d/.test(clean) && compareSemver(clean, current) > 0) current = clean;
+  };
+  if (projectPath) consider(await readManifestVersion(projectPath));
+  for (const t of data.tags) {
+    if (t.project !== project || t.tag !== "release") continue;
+    // Same stored-side boundary as detectReleaseDowngrade (#782 sweep): junk
+    // historical content must never become `current` and inflate the next bump.
+    if (isRealVersion(t.content)) consider(parseVersion(t.content).version);
+    const ts = +new Date(t.timestamp || 0);
+    if (ts > lastReleaseTime) lastReleaseTime = ts;
+  }
+  return { current, lastReleaseTime };
 }
 
 /**
@@ -493,24 +534,7 @@ export async function resolveReleaseIntent(
     return null;
   }
 
-  // Current = max(manifest versions, last release tag) → a bump never regresses.
-  let current = "0.0.0";
-  let lastReleaseTime = 0;
-  const consider = (v: string | null | undefined) => {
-    if (!v) return;
-    const clean = v.replace(/^v/i, "");
-    if (/\d/.test(clean) && compareSemver(clean, current) > 0) current = clean;
-  };
-  if (projectPath) consider(await readManifestVersion(projectPath));
-  for (const t of data.tags) {
-    if (t.project !== project || t.tag !== "release") continue;
-    // Same stored-side boundary as detectReleaseDowngrade (#782 sweep): junk
-    // historical content must never become `current` and inflate the next bump.
-    if (isRealVersion(t.content)) consider(parseVersion(t.content).version);
-    const ts = +new Date(t.timestamp || 0);
-    if (ts > lastReleaseTime) lastReleaseTime = ts;
-  }
-
+  const { current, lastReleaseTime } = await releaseBase(data, project, projectPath);
   // Auto-detect the type from the accrued evidence when the user didn't declare
   // one (bare `-(release)`); otherwise honor the declared type.
   const suggested = suggestBumpSince(data, project, lastReleaseTime);
@@ -632,7 +656,7 @@ export async function applyRelease(tagEntry: TagEntry, data: DevLogData, project
     const steps = discoverPostRelease(projPath);
     postRelease = steps.map(s => s.name);
     if (steps.length) {
-      followChain(project, version, runPostRelease(projPath, version, { steps, log: line => console.log(`[post-release ${project}] ${line}`) }))
+      followChain(project, version, runPostRelease(projPath, version, { steps, log: line => console.log(`[post-release ${project}] ${line}`) }), releaseProblems({ htmlGenerated, bumped, rejected }))
         .then(async rec => {
           if (rec.ok) return void await withData(async d => { announceRelease(d, project, version, content); }, { touches: ["projects", "meta"] });
           const detail = describePostReleaseFailure(rec);          await withData(async d => { pushRejection(d, project, "post-release", `v${version}: ${detail}`); }, { touches: ["meta"] });

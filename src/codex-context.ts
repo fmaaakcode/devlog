@@ -5,6 +5,8 @@
 // a minute digging through the disk for the text of a task it already knew the
 // number of. So it gets the open list up front, and is told when asks answer.
 
+import { clipUnits } from "./text-clip";
+
 export interface CodexOpenItem { num: number; tag: string; content: string; upcoming?: boolean }
 
 const MAX_ITEMS = 20;
@@ -16,7 +18,7 @@ export function codexSessionNote(items: CodexOpenItem[], skillDir: string, ar: b
   const later = items.length - active.length;
   const lines = active.slice(0, MAX_ITEMS).map(i => {
     const text = i.content.replace(/\s+/g, " ").trim();
-    return `- #${i.num} [${i.tag}] ${text.length > MAX_CHARS ? `${text.slice(0, MAX_CHARS)}…` : text}`;
+    return `- #${i.num} [${i.tag}] ${text.length > MAX_CHARS ? `${clipUnits(text, MAX_CHARS)}…` : text}`;
   });
   const rest = active.length - lines.length;
   if (rest > 0) lines.push(ar ? `- …و${rest} أخرى` : `- …and ${rest} more`);

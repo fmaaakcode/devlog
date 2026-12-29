@@ -50,7 +50,8 @@ export interface AboutPayload {
 
 const MAX_DIRS = 8;
 // npm scoped names — the one package-name shape prose never produces by accident.
-const SCOPED = /@[a-z0-9][\w.-]*\/[a-z0-9][\w.-]*/gi;
+// Not after a word: `user@domain.com/path` is an address.
+const SCOPED = /(?<![\w.@/-])@[a-z0-9][\w.-]*\/[a-z0-9][\w.-]*/gi;
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -59,7 +60,7 @@ export function missingLibMentions(about: string, known: Set<string>, removed: s
   const out = new Set<string>();
   for (const m of about.matchAll(SCOPED)) {
     const name = m[0].replace(/[.]+$/, "");
-    if (!known.has(name.toLowerCase())) out.add(name);
+    if (!known.has(name.toLowerCase())) out.add(name.toLowerCase());
   }
   for (const name of removed) {
     // Word-ish boundary: not part of a longer identifier on either side.

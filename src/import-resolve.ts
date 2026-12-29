@@ -16,9 +16,11 @@ export interface FileIndex {
   inDir(dir: string): string[];
   byBase(base: string): string[];
   all: string[];
+  /** The module path go.mod declares, when the project has one at its root. */
+  goModule?: string;
 }
 
-export function buildFileIndex(paths: string[]): FileIndex {
+export function buildFileIndex(paths: string[], goModule?: string): FileIndex {
   const set = new Set(paths);
   const dirs = new Map<string, string[]>();
   const bases = new Map<string, string[]>();
@@ -39,10 +41,11 @@ export function buildFileIndex(paths: string[]): FileIndex {
     inDir: d => dirs.get(d) ?? [],
     byBase: b => bases.get(b) ?? [],
     all: paths,
+    goModule,
   };
 }
 
-const JS_EXT = ["ts", "tsx", "js", "jsx", "mjs", "cjs", "vue", "svelte"];
+const JS_EXT = ["ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts", "vue", "svelte"];
 const JS_FAMILY = new Set([...JS_EXT, "html", "htm"]);
 const C_FAMILY = new Set(["c", "cc", "cpp", "cxx", "h", "hpp", "hxx", "cu", "cuh"]);
 
@@ -115,7 +118,10 @@ function resolvePy(importer: string, spec: string, index: FileIndex): string[] {
   };
   if (dots > 0) {
     let dir = dirname(importer);
-    for (let k = 1; k < dots; k++) dir = dirname(dir);
+    for (let k = 1; k < dots; k++) {
+      if (!dir) return [];   // above the project: no file of ours
+      dir = dirname(dir);
+    }
     return tryFrom(dir);
   }
   // Absolute module path: the project root, the importer's own package chain,
@@ -179,10 +185,15 @@ function resolveRs(importer: string, spec: string, index: FileIndex): string[] {
 
 function resolveGo(spec: string, index: FileIndex): string[] {
   const segs = spec.split("/").filter(Boolean);
+  const goFiles = (dir: string) => index.inDir(dir).filter(f => f.endsWith(".go") && !f.endsWith("_test.go"));
+  // go.mod names our own packages exactly; everything else is somebody's library,
+  // even one whose last folder is called like ours.
+  const own = index.goModule;
+  if (own) return spec === own ? goFiles("") : spec.startsWith(`${own}/`) ? goFiles(spec.slice(own.length + 1)) : [];
   if (segs.length === 0 || !segs[0].includes(".")) return [];   // std library
   for (let k = segs.length - 1; k >= 1; k--) {
     const dir = segs.slice(segs.length - k).join("/");
-    const files = index.inDir(dir).filter(f => f.endsWith(".go") && !f.endsWith("_test.go"));
+    const files = goFiles(dir);
     if (files.length) return files;
   }
   return [];

@@ -13,7 +13,7 @@
 // comment here either. HTML/XML comments are handled separately because the
 // tokenizer is not markup-aware.
 
-import { tokenize, TokenType } from "./tokenizer";
+import { tokenize, TokenType, type Token } from "./tokenizer";
 
 const MARKUP_EXT = new Set(["html", "htm", "vue", "svelte", "xml", "svg"]);
 
@@ -23,22 +23,46 @@ function blankRange(chars: string[], start: number, end: number): void {
   }
 }
 
-export function stripCodeComments(content: string, ext: string): string {
-  if (!content) return content;
+/** Quoted text that is safe to blank. Not templates — `${fn()}` inside one is a
+ *  real call — nor regexes; and a plain string that seems to span lines is an
+ *  apostrophe in JSX prose, so what follows it is code. */
+const isQuoted = (t: Token): boolean =>
+  t.type === TokenType.String && /^(?:"""|''')/.test(t.value) || t.type === TokenType.String && /^["']/.test(t.value) && !t.value.includes("\n");
+
+export interface CodeViews {
+  /** Comments blanked. */
+  code: string;
+  /** Comments AND quoted strings blanked: only what executes. Same offsets. */
+  bare: string;
+}
+
+export function codeViews(content: string, ext: string): CodeViews {
+  if (!content) return { code: content, bare: content };
   const chars = content.split("");
   if (MARKUP_EXT.has(ext)) {
-    for (const m of content.matchAll(/<!--[\s\S]*?(?:-->|$)/g)) {
-      blankRange(chars, m.index ?? 0, (m.index ?? 0) + m[0].length);
+    for (const m of content.matchAll(/<!--[\s\S]*?(?:-->|$)/g)) blankRange(chars, m.index, m.index + m[0].length);
+    // A single-file component is its script: its JS comments are comments. In a
+    // plain HTML page inline scripts stay as they are — prose lives in the markup.
+    if (ext === "vue" || ext === "svelte") {
+      for (const m of content.matchAll(/(<script\b[^>]*>)([\s\S]*?)<\/script>/gi)) {
+        const at = m.index + m[1].length;
+        for (const t of tokenize(m[2], "ts")) {
+          if (t.type === TokenType.Comment && t.start !== undefined && t.end !== undefined) blankRange(chars, at + t.start, at + t.end);
+        }
+      }
     }
-    // Vue/Svelte single-file components and inline <script> blocks still carry
-    // JS comments; only the markup ones are handled here — the JS ones are
-    // rarely where prose lives, and misreading `</script>` is the bigger risk.
-    return chars.join("");
+    const code = chars.join("");
+    return { code, bare: code };
   }
+  const quoted: Token[] = [];
   for (const t of tokenize(content, ext)) {
-    if (t.type === TokenType.Comment && t.start !== undefined && t.end !== undefined) {
-      blankRange(chars, t.start, t.end);
-    }
+    if (t.start === undefined || t.end === undefined) continue;
+    if (t.type === TokenType.Comment) blankRange(chars, t.start, t.end);
+    else if (isQuoted(t)) quoted.push(t);
   }
-  return chars.join("");
+  const code = chars.join("");
+  for (const t of quoted) blankRange(chars, t.start as number, t.end as number);
+  return { code, bare: chars.join("") };
 }
+
+export const stripCodeComments = (content: string, ext: string): string => codeViews(content, ext).code;

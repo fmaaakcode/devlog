@@ -5,6 +5,8 @@
 // Pure functions over DevLogData — no I/O here; the route and the hook row own
 // transport and rendering.
 
+import { lineDelta } from "./line-delta";
+import { clipUnits } from "./text-clip";
 import { isNoisePath, relToProject } from "./file-story";
 import { normalizeSlashes } from "./path-utils";
 import { withShellWrites } from "./shell-write-events";
@@ -61,12 +63,12 @@ export interface RecentDigest {
 }
 
 const ms = (s?: string): number => +new Date(s || 0) || 0;
-const firstLine = (s: string): string => (s || "").split("\n")[0].slice(0, TAG_LINE_CAP);
+const firstLine = (s: string): string => clipUnits((s || "").split("\n")[0], TAG_LINE_CAP);
 
 /** A command's face for the failed-samples list: the description when the hook
  *  recorded one (already human-sized), else the command line itself, capped. */
 function commandFace(e: EventEntry): string {
-  return (e.description || e.command || "").split("\n")[0].slice(0, 120);
+  return clipUnits((e.description || e.command || "").split("\n")[0], 120);
 }
 
 const MAX_PROMPTS_PER_SESSION = 3;
@@ -123,8 +125,9 @@ function buildSession(sessionId: string, tags: TagEntry[], events: EventEntry[],
     const key = path.toLowerCase();
     const row = byFile.get(key) || { path, edits: 0, linesAdded: 0, linesRemoved: 0 };
     row.edits++;
-    row.linesAdded += e.lines_added || 0;
-    row.linesRemoved += e.lines_removed || 0;
+    const { added, removed } = lineDelta(e);
+    row.linesAdded += added;
+    row.linesRemoved += removed;
     byFile.set(key, row);
   }
   const files = [...byFile.values()].sort((a, b) => b.edits - a.edits);
@@ -226,6 +229,8 @@ export function buildRecent(
 
   // A session's place in "recent" is its LAST activity, from either store.
   const lastActivity = new Map<string, number>();
+  // Stored order is arrival order; a late capture must not end the story it began.
+  for (const list of tagsBySession.values()) list.sort((a, b) => ms(a.timestamp) - ms(b.timestamp));
   for (const [sid, list] of tagsBySession) for (const t of list) lastActivity.set(sid, Math.max(lastActivity.get(sid) || 0, ms(t.timestamp)));
   for (const [sid, list] of eventsBySession) for (const e of list) lastActivity.set(sid, Math.max(lastActivity.get(sid) || 0, ms(e.timestamp)));
 
@@ -243,7 +248,7 @@ export function buildRecent(
   }
 
   const promptsBySession = new Map<string, string[]>();
-  for (const p of data.prompts || []) {
+  for (const p of [...(data.prompts || [])].sort((a, b) => ms(a.timestamp) - ms(b.timestamp))) {
     if (p.project !== project || !p.session_id) continue;
     const arr = promptsBySession.get(p.session_id) || [];
     if (!arr.length) promptsBySession.set(p.session_id, arr);

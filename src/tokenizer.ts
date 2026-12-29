@@ -36,8 +36,8 @@ export interface Token {
   // one whenever the opener sat below the header or `}` shared the last
   // child's line (#1087) — so the exact line is recorded here instead.
   endLine?: number;
-  // Comment tokens: source offsets [start, end) so consumers can blank the
-  // comment out of the text while keeping every other character in place
+  // Comment and String tokens: source offsets [start, end) so consumers can blank
+  // them out of the text while keeping every other character in place
   // (stripCodeComments in code-comments.ts).
   start?: number;
   end?: number;
@@ -131,7 +131,10 @@ export function tokenize(source: string, ext: string): Token[] {
       const canBeRegex = !prev || prev.type === TokenType.Operator || prev.type === TokenType.Keyword ||
         prev.type === TokenType.OpenParen || prev.type === TokenType.OpenBracket || prev.type === TokenType.OpenBrace ||
         prev.type === TokenType.Comma || prev.type === TokenType.Semicolon || prev.type === TokenType.Newline;
-      if (canBeRegex) {
+      // `x! / y`: a `!` that follows a value asserts it, and the slash divides.
+      const before = prev?.value === "!" ? findPrevSignificant(tokens, prev) : null;
+      const asserts = !!before && [TokenType.Identifier, TokenType.CloseParen, TokenType.CloseBracket].includes(before.type);
+      if (canBeRegex && !asserts) {
         const start = i;
         i++; // skip opening /
         let escaped = false;
@@ -146,7 +149,7 @@ export function tokenize(source: string, ext: string): Token[] {
         }
         // Skip flags (g, i, m, s, u, v, y, d)
         while (i < len && /[gimsuvyd]/.test(source[i])) i++;
-        tokens.push({ type: TokenType.String, value: source.slice(start, i), line });
+        tokens.push({ type: TokenType.String, value: source.slice(start, i), line, start, end: i });
         continue;
       }
     }
@@ -164,7 +167,7 @@ export function tokenize(source: string, ext: string): Token[] {
         if (i + 2 < len && source.slice(i, i + 3) === triple) { i += 3; break; }
         i++;
       }
-      tokens.push({ type: TokenType.String, value: source.slice(start, i), line: startLine });
+      tokens.push({ type: TokenType.String, value: source.slice(start, i), line: startLine, start, end: i });
       continue;
     }
 
@@ -181,6 +184,19 @@ export function tokenize(source: string, ext: string): Token[] {
       continue;
     }
 
+    // JS templates nest: `a ${x ? `b` : ""} c` is ONE string. Ending it at the
+    // first backtick turned text into code and code into text from there on (#1523).
+    if (ch === "`" && ["ts", "tsx", "js", "jsx"].includes(ext)) {
+      const end = templateEnd(source, i);
+      if (end > 0) {
+        const value = source.slice(i, end);
+        tokens.push({ type: TokenType.String, value, line, start: i, end });
+        line += value.split("\n").length - 1;
+        i = end;
+        continue;
+      }
+    }
+
     // Strings: "..." '...' `...` (with escape handling)
     if (ch === '"' || ch === "'" || ch === "`") {
       const quote = ch;
@@ -188,18 +204,19 @@ export function tokenize(source: string, ext: string): Token[] {
       const startLine = line;
       i++;
       while (i < len) {
-        if (source[i] === "\\") { i += 2; continue; } // skip escaped
+        if (source[i] === "\\") { if (source[i + 1] === "\n") line++; i += 2; continue; } // skip escaped
         if (source[i] === "\n") line++;
         if (source[i] === quote) { i++; break; }
         i++;
       }
-      tokens.push({ type: TokenType.String, value: source.slice(start, i), line: startLine });
+      tokens.push({ type: TokenType.String, value: source.slice(start, i), line: startLine, start, end: i });
       continue;
     }
 
     // Rust raw strings: r"..." r#"..."#
     if (ch === "r" && ext === "rs" && i + 1 < len && (source[i + 1] === '"' || source[i + 1] === "#")) {
       const start = i;
+      const startLine = line;
       i++; // skip r
       let hashes = 0;
       while (i < len && source[i] === "#") { hashes++; i++; }
@@ -212,7 +229,7 @@ export function tokenize(source: string, ext: string): Token[] {
           i++;
         }
       }
-      tokens.push({ type: TokenType.String, value: source.slice(start, i), line });
+      tokens.push({ type: TokenType.String, value: source.slice(start, i), line: startLine, start, end: i });
       continue;
     }
 
@@ -223,11 +240,13 @@ export function tokenize(source: string, ext: string): Token[] {
         i += 2; // 0x, 0b, 0o prefix
       }
       // A sign continues the number ONLY straight after an exponent marker
-      // (1e-5, 0x1.8p+3); accepting it anywhere glued "1+2" into one token.
+      // (1e-5, 0x1.8p+3); accepting it anywhere glued "1+2" into one token. In a
+      // hex number `e` is a digit: 0xFE+1 is a sum.
+      const exponent = /^0x/i.test(source.slice(start, start + 2)) ? /[pP]/ : /[eEpP]/;
       while (i < len) {
         const c = source[i];
         if (/[0-9a-fA-F_.eEpPxu]/.test(c)) { i++; continue; }
-        if ((c === "+" || c === "-") && /[eEpP]/.test(source[i - 1] || "")) { i++; continue; }
+        if ((c === "+" || c === "-") && exponent.test(source[i - 1] || "")) { i++; continue; }
         break;
       }
       tokens.push({ type: TokenType.Number, value: source.slice(start, i), line });
@@ -258,22 +277,21 @@ export function tokenize(source: string, ext: string): Token[] {
       // Heuristic: it's a generic/template if preceded by type-like identifier or keyword
       const prev = findPrevSignificant(tokens);
       let isGeneric = false;
-      if (prev) {
+      if (["ts", "tsx", "js", "jsx"].includes(ext)) {
+        const named = prev?.type === TokenType.Identifier || prev?.type === TokenType.Keyword;
+        const opens = !prev || prev.type === TokenType.OpenParen || prev.type === TokenType.Comma || (prev.type === TokenType.Operator && /^(?:=|:|=>|\||&|\?)$/.test(prev.value));
+        isGeneric = (named || opens) && typeListFollows(source, i + 1, named ? "name" : ext.endsWith("x") ? "jsx" : "arrow");
+      } else if (prev) {
         if (prev.type === TokenType.Keyword && ["class", "struct", "enum", "fn", "function", "type", "interface", "template", "typename", "impl", "trait"].includes(prev.value)) {
           isGeneric = true;
         } else if (prev.type === TokenType.Identifier) {
-          // JS/TS: only PascalCase = type names (Set<T>, Map<K,V>, Promise<T>, etc.)
-          if (["ts", "tsx", "js", "jsx"].includes(ext)) {
-            isGeneric = /^[A-Z]/.test(prev.value);
-          } else {
-            // C++/Rust/Go: lowercase type names are legal (vector<int>,
-            // unique_ptr<T>), so the identifier alone cannot decide. Look ahead
-            // for a matching `>` reachable through type-argument characters only:
-            // a comparison `a < b {` hits `{`/`;`/`&&` first and stays an
-            // operator. "Any identifier before `<` is generic" made `if a < b`
-            // open an angle depth that swallowed every fn up to the next `>` (#1022).
-            isGeneric = looksLikeTypeArgs(source, i + 1);
-          }
+          // C++/Rust/Go: lowercase type names are legal (vector<int>,
+          // unique_ptr<T>), so the identifier alone cannot decide. Look ahead
+          // for a matching `>` reachable through type-argument characters only:
+          // a comparison `a < b {` hits `{`/`;`/`&&` first and stays an
+          // operator. "Any identifier before `<` is generic" made `if a < b`
+          // open an angle depth that swallowed every fn up to the next `>` (#1022).
+          isGeneric = looksLikeTypeArgs(source, i + 1);
         }
       }
       tokens.push({ type: isGeneric ? TokenType.OpenAngle : TokenType.Operator, value: ch, line });
@@ -328,6 +346,46 @@ export function tokenize(source: string, ext: string): Token[] {
   return tokens;
 }
 
+/** Index just past the template literal that opens at `from`, or -1 when it never
+ *  closes. Inside `${…}` it is code again: strings, comments, regexes, templates. */
+function templateEnd(source: string, from: number): number {
+  let j = from + 1;
+  while (j < source.length) {
+    if (source[j] === "\\") { j += 2; continue; }
+    if (source[j] === "`") return j + 1;
+    if (source[j] !== "$" || source[j + 1] !== "{") { j++; continue; }
+    j += 2;
+    for (let depth = 1; depth > 0;) {
+      const c = source[j];
+      if (c === undefined) return -1;
+      if (c === "{") depth++;
+      else if (c === "}") depth--;
+      else if (c === "`") {
+        const end = templateEnd(source, j);
+        if (end < 0) return -1;
+        j = end;
+        continue;
+      } else if (c === "/" && (source[j + 1] === "/" || source[j + 1] === "*")) {
+        const block = source[j + 1] === "*";
+        const end = source.indexOf(block ? "*/" : "\n", j + 2);
+        if (end < 0) return -1;
+        j = end + (block ? 2 : 1);
+        continue;
+      } else if (c === '"' || c === "'" || (c === "/" && /[(,=:[!&|?{};>+]$/.test(source.slice(Math.max(0, j - 40), j).trimEnd()))) {
+        let inClass = false;
+        for (j++; j < source.length && source[j] !== "\n"; j++) {
+          if (source[j] === "\\") { j++; continue; }
+          if (c === "/" && source[j] === "[") inClass = true;
+          if (source[j] === "]") inClass = false;
+          if (source[j] === c && !inClass) break;
+        }
+      }
+      j++;
+    }
+  }
+  return -1;
+}
+
 // Scan from just after a `<` for the `>` that would close a type-argument list.
 // Accepts what type arguments are made of (identifiers, `::`, `,`, nested
 // `<>`, refs/pointers, lifetimes, tuples/arrays, `dyn Fn() -> T`, `+ Send`)
@@ -354,8 +412,49 @@ function looksLikeTypeArgs(source: string, from: number): boolean {
   return false;
 }
 
-function findPrevSignificant(tokens: Token[]): Token | null {
-  for (let i = tokens.length - 1; i >= 0; i--) {
+// The same question for TypeScript, where a type may hold braces, strings, arrows
+// and defaults. Two signs decide: the `>` that closes it is reached without
+// anything only an expression has, and what stands after it can follow a type —
+// `A < b;` and `a < b && c > d` fail the first, `a < b ? x : c > d` the second.
+// By name alone, a capital letter before `<` was taken for a type and hid all the
+// code up to the next `>`, while `calc<T>(x)` was not and lost its parameters (#1523).
+const TS_TYPE_SCAN_CAP = 2000;
+const AFTER_TYPE = /^[ \t]*(?:$|[\r\n()[\]{},;:=|&.?>`]|(?:extends|implements|as|satisfies|is|in)\b)/;
+function typeListFollows(source: string, from: number, place: "name" | "arrow" | "jsx"): boolean {
+  const end = Math.min(source.length, from + TS_TYPE_SCAN_CAP);
+  let depth = 1;
+  const nest: string[] = [];
+  for (let j = from; j < end; j++) {
+    const c = source[j];
+    if (c === '"' || c === "'" || c === "`") {
+      const close = source.indexOf(c, j + 1);
+      if (close < 0 || close >= end || (c !== "`" && source.slice(j, close).includes("\n"))) return false;
+      j = close;
+    } else if (c === "/" && (source[j + 1] === "/" || source[j + 1] === "*")) {
+      const close = source[j + 1] === "/" ? source.indexOf("\n", j) : source.indexOf("*/", j + 2) + 1;
+      if (close <= 0) return false;
+      j = close;
+    } else if (c === "=" && source[j + 1] === ">") j++;
+    else if ("([{".includes(c)) nest.push(c);
+    else if (")]}".includes(c)) { if (!nest.pop()) return false; }
+    else if ((c === "&" || c === "|") && source[j + 1] === c) return false;
+    else if (c === ";" && !nest.length) return false;
+    else if (c === "<") depth++;
+    else if (c === ">" && --depth === 0) {
+      if (nest.length || j === from) return false;
+      const inside = source.slice(from, j);
+      if (place === "name") return AFTER_TYPE.test(source.slice(j + 1, j + 40));
+      // Before a parameter list; in JSX `<b>(text)</b>` looks the same, so there
+      // the type must say `extends` or carry a comma, as the compiler asks.
+      return /^\s*\(/.test(source.slice(j + 1, j + 40)) && (place === "arrow" || /,|\bextends\b/.test(inside));
+    }
+  }
+  return false;
+}
+
+/** The last token that is no trivia — or, with `than`, the one before that token. */
+function findPrevSignificant(tokens: Token[], than?: Token): Token | null {
+  for (let i = than ? tokens.lastIndexOf(than) - 1 : tokens.length - 1; i >= 0; i--) {
     if (tokens[i].type !== TokenType.Newline && tokens[i].type !== TokenType.Comment) {
       return tokens[i];
     }

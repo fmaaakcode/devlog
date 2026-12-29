@@ -95,7 +95,14 @@ async function load() {
   const search = document.getElementById("search");
   search.addEventListener("input", () => {
     const q = search.value.trim().toLowerCase();
-    for (const el of list.children) el.hidden = q !== "" && !el.dataset.search.includes(q);
+    // Section titles sit between the cards and carry no text to match: a title
+    // shows while a card under it does (#1529).
+    let title = null;
+    for (const el of list.children) {
+      if (el.dataset.search === undefined) { title = el; el.hidden = q !== ""; continue; }
+      el.hidden = q !== "" && !el.dataset.search.includes(q);
+      if (title && !el.hidden) title.hidden = false;
+    }
   });
 }
 

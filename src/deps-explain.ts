@@ -19,7 +19,7 @@ export function parseLibTag(content: string): { name: string; purpose: string } 
   if (!m) return null;
   // Strip the separator AFTER capture, so a bare `name —` can't pass the
   // separator itself off as the purpose.
-  const purpose = m[2].replace(/^[—–-]+\s*/, "").trim();
+  const purpose = m[2].replace(/^(?:[—–-]+(?:\s+|$))+/, "").trim();
   if (!purpose) return null;
   return { name: m[1], purpose };
 }

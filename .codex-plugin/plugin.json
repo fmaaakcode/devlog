@@ -1,6 +1,6 @@
 {
   "name": "devlog",
-  "version": "3.97.0",
+  "version": "3.98.3",
   "description": "Project memory for Codex via hooks and tags: rejected decisions, closed bugs with causes, open work — a local dashboard with zero telemetry.",
   "author": { "name": "fmaaakcode" },
   "homepage": "https://fmaaakcode.github.io/devlog",

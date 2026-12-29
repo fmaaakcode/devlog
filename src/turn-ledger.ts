@@ -26,6 +26,7 @@
 
 import { readFile, readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { sessionFile } from "./session-file";
 
 export interface TurnLedger {
   session: { hintedVerify: boolean; hintedRegression: boolean; hintedSweep: boolean; hintedUntold: boolean; hintedUntagged: boolean; hintedDemolitionWhy: boolean; servedSignatures: string[]; envDriftChecked: boolean };
@@ -96,7 +97,7 @@ export async function loadLedger(
   sessionId: string,
   turnId: string,
 ): Promise<{ file: string; ledger: TurnLedger }> {
-  const safeSid = (sessionId || "nosession").replace(/[^a-zA-Z0-9_-]/g, "_");
+  const safeSid = sessionFile(sessionId || "nosession");
   const file = join(dir, `${safeSid}.json`);
   const ledger = emptyLedger(turnId);
   try {

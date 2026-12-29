@@ -117,6 +117,8 @@ export const CLASS_SCOPE: Readonly<Record<string, readonly string[]>> = {
 export const MIN_CLASS_COVERAGE = 0.7;
 
 export interface RuleEffectRow {
+  /** Too few of the reports carry a failure class to judge by class. */
+  underCovered?: true;
   /** Category the rule was adopted into (the adopt record's rule field). */
   rule: string;
   /** First line of the adopted rule text, when the adopt record carried it. */
@@ -238,8 +240,9 @@ export function ruleEffect(
       && ruleIdentity(r.detail) === ident) : undefined;
     const endMs = removed ? Math.min(+new Date(removed.ts), now) : now;
     const beforeStartMs = Math.max(adoptedMs - LOOKBACK_DAYS * DAY_MS, firstReportMs);
-    const beforeDays = Math.max(0, Math.round((adoptedMs - beforeStartMs) / DAY_MS));
-    const afterDays = Math.max(0, Math.round((endMs - adoptedMs) / DAY_MS));
+    const beforeMs = Math.max(0, adoptedMs - beforeStartMs), afterMs = Math.max(0, endMs - adoptedMs);
+    // Shown as whole days that have passed; every judgment below uses the exact times.
+    const beforeDays = Math.floor(beforeMs / DAY_MS), afterDays = Math.floor(afterMs / DAY_MS);
 
     let reportsBefore = 0;
     let reportsAfter = 0;
@@ -271,14 +274,14 @@ export function ruleEffect(
     const share = (n: number, all: number) => (all ? Math.round((n / all) * 100) / 100 : 0);
     const bfBefore = share(backfilledBefore, allBefore);
     const bfAfter = share(backfilledAfter, allAfter);
-    const underCovered = scope === "class" && (coverageBefore < MIN_CLASS_COVERAGE || coverageAfter < MIN_CLASS_COVERAGE);
+    const underCovered = scope === "class" && (classedBefore < allBefore * MIN_CLASS_COVERAGE - 1e-9 || classedAfter < allAfter * MIN_CLASS_COVERAGE - 1e-9);
 
-    const rate = (n: number, days: number): number | null =>
-      days >= MIN_WINDOW_DAYS ? Math.round((n / days) * 30 * 100) / 100 : null;
+    const rate = (n: number, span: number): number | null =>
+      span >= MIN_WINDOW_DAYS * DAY_MS ? Math.round((n * DAY_MS / span) * 30 * 100) / 100 : null;
     // #997: a cross-cutting scope gets counts (they are real) but no rate and
     // no judgment — a rate over "every report" would read like a measurement.
-    const beforeRate = scope === "all" ? null : rate(reportsBefore, beforeDays);
-    const afterRate = scope === "all" ? null : rate(reportsAfter, afterDays);
+    const beforeRate = scope === "all" ? null : rate(reportsBefore, beforeMs);
+    const afterRate = scope === "all" ? null : rate(reportsAfter, afterMs);
 
     // #1132: a verdict needs events to stand on. Below the minimum the windows
     // are real and the counts are shown, but the row says "insufficient" —
@@ -288,11 +291,13 @@ export function ruleEffect(
     let verdict: RuleEffectRow["verdict"];
     if (scope === "all") verdict = "unmeasurable";
     else if (beforeRate === null || afterRate === null || underCovered || tooFew) verdict = "insufficient";
-    else if (afterRate <= beforeRate * 0.7) verdict = "improved";
-    else if (afterRate >= beforeRate * 1.3) verdict = "worse";
+    // The two rates cross-multiplied: a change of exactly 30% used to round to "flat".
+    else if (10 * reportsAfter * beforeMs <= 7 * reportsBefore * afterMs) verdict = "improved";
+    else if (10 * reportsAfter * beforeMs >= 13 * reportsBefore * afterMs) verdict = "worse";
     else verdict = "flat";
 
     rows.push({
+      ...(underCovered ? { underCovered: true as const } : {}),
       rule: a.rule, ...(a.detail ? { detail: a.detail } : {}), adoptedAt: a.ts, scope,
       ...(scope === "class" ? { classes, coverageBefore, coverageAfter, backfilledBefore: bfBefore, backfilledAfter: bfAfter } : {}),
       ...(removed ? { removedAt: removed.ts } : {}),

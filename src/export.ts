@@ -21,11 +21,12 @@
 import { existsSync } from "node:fs";
 import { mkdir, appendFile } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { pathsEqual } from "./path-utils";
 import type { DevLogData, TagEntry } from "./types";
 import { projectName, normalizeTagContent, openTodos, openBugs, openSecurity, SECURITY_OPEN_TAGS } from "./data";
 import { closerNums } from "./open-items";
 import { changelogLine, changelogHeader } from "./changelog-rebuild";
-import { suggestBumpSince } from "./tags-service";
+import { releaseBase, suggestBumpSince } from "./tags-service";
 import { computeNextVersion } from "./version-writer";
 import { parseVersionMarker } from "./release-html";
 import { currentLang } from "./i18n";
@@ -36,41 +37,18 @@ export { generateStackMd, stackFileIsGenerated } from "./export-stack";
 // headings are the contract stack-parser.ts reads back.
 const L = (en: string, ar: string): string => (currentLang() === "ar" ? ar : en);
 
-// True when two strings share a long common prefix that covers most of both
-// (≥25 chars AND ≥80% of the longer). Guards against treating items that merely
-// share a boilerplate prefix (e.g. "… Finding #2" vs "… Finding #3") as equal.
-// A differing tail that carries a DIGIT is never a re-emit: the auto-update
-// shape «marked — تم التحديث الى 18.0.0» vs «… 18.0.5» passed the 80% rule
-// (the version is <20% of the line) and the release notes named the wrong
-// library version (#1095).
-function sharedPrefixClose(na: string, nb: string): boolean {
-  if (na.length <= 10 || nb.length <= 10) return false;
-  let i = 0;
-  const min = Math.min(na.length, nb.length);
-  while (i < min && na[i] === nb[i]) i++;
-  if (i < 25 || i < 0.8 * Math.max(na.length, nb.length)) return false;
-  // Back up to the start of the token the divergence sits in, then compare tails.
-  let t = i;
-  while (t > 0 && /[\w.]/.test(na[t - 1])) t--;
-  return !/\d/.test(na.slice(t)) && !/\d/.test(nb.slice(t));
-}
-
-function fuzzyMatch(a: string, b: string): boolean {
-  const na = a.trim().toLowerCase();
-  const nb = b.trim().toLowerCase();
-  if (na === nb) return true;
-  // No unidirectional `includes` (#F2): "add login" must NOT swallow the
-  // distinct "add login rate limiting". Only an exact match or a very long
-  // shared prefix (re-emit detection) collapses two entries.
-  return sharedPrefixClose(na, nb);
-}
+// Only the same text twice is one entry. Similar text is not: every rule that
+// guessed at re-emits by likeness ended up hiding real work — «add login» inside
+// «add login rate limiting» (#F2), library versions (#1095), the March report
+// behind the April one. A line repeated costs a glance; a line lost is not seen.
+const sameEntry = (s: string): string => s.trim().toLowerCase().replace(/\s+/g, " ").replace(/[.،。]+$/, "");
 
 export function dedupTags(list: TagEntry[]): TagEntry[] {
-  const seen: string[] = [];
+  const seen = new Set<string>();
   return list.filter(t => {
-    const low = t.content.trim().toLowerCase();
-    if (seen.some(s => fuzzyMatch(s, low))) return false;
-    seen.push(low);
+    const key = sameEntry(t.content);
+    if (seen.has(key)) return false;
+    seen.add(key);
     return true;
   });
 }
@@ -79,7 +57,7 @@ export function dedupTags(list: TagEntry[]): TagEntry[] {
  *  is fine (hook path) or must be reported (dashboard export buttons). */
 export interface ExportOutcome { written: boolean; reason?: "nothing-to-export" | "folder-missing" | "write-failed"; detail?: string }
 
-export async function exportStatusMd(projectPath: string, data: DevLogData, projectKey?: string): Promise<ExportOutcome> {
+export async function exportStatusMd(projectPath: string, data: DevLogData, projectKey?: string, opts: { emptied?: boolean } = {}): Promise<ExportOutcome> {
   // Prefer the caller's known key over re-deriving from the path basename (#F3):
   // a rename-while-folder-detached leaves key=newName but basename=oldName, so
   // the derived name finds zero tags and the mirror files freeze silently.
@@ -88,7 +66,11 @@ export async function exportStatusMd(projectPath: string, data: DevLogData, proj
   const plans = (data.plans || []).filter(p => p.project === name);
   const project = data.projects[name];
 
-  if (tags.length === 0 && plans.length === 0) return { written: false, reason: "nothing-to-export" };
+  // Only a caller that just deleted the last row may empty the files. No rows by
+  // itself proves nothing: a store that was lost, or a second server on another
+  // one, has none either — and these files are then the copy that survives.
+  const stale = !!opts.emptied && !!project?.path && pathsEqual(project.path, projectPath) && existsSync(join(projectPath, ".devlog", "DEVLOG_STATUS.md"));
+  if (tags.length === 0 && plans.length === 0 && !stale) return { written: false, reason: "nothing-to-export" };
   // Mirrors go INTO an existing folder, never conjure one (#1058): mkdir -p on a
   // deleted/foreign path resurrected it as two orphan files and un-tombstoned it.
   if (!existsSync(projectPath)) return { written: false, reason: "folder-missing", detail: projectPath };
@@ -134,7 +116,7 @@ export async function exportStatusMd(projectPath: string, data: DevLogData, proj
     lines.push(L("## Project blueprint", "## هيكل المشروع"));
     for (const item of bp) {
       const low = item.toLowerCase();
-      const isDone = doneTexts.has(low) || builtTexts.some(b => b.includes(low) || low.includes(b));
+      const isDone = doneTexts.has(low) || builtTexts.some(b => b.includes(low));   // never the reverse: «login» does not finish «login and billing»
       lines.push(`- [${isDone ? "x" : " "}] ${item}`);
     }
     lines.push("");
@@ -231,7 +213,7 @@ export async function exportStatusMd(projectPath: string, data: DevLogData, proj
     const done = visible.filter(s => s.completed).length;
     if (visible.length > 0) {
       lines.push(`## ${plan.title} (${done}/${visible.length})`);
-      for (const s of visible) lines.push(`- [${s.completed ? "x" : " "}] ${numPrefix(s.num)}${s.text}`);
+      for (const s of visible) lines.push(`- ${s.completed ? "[x]" : s.upcoming || plan.upcoming ? "☾" : "[ ]"} ${numPrefix(s.num)}${s.text}`);
       lines.push("");
     }
   }
@@ -275,7 +257,7 @@ function categorizeNotes(window: TagEntry[]): NoteGroups {
     breaking: dedupTags(window.filter(t => t.breaking && t.tag !== "release")),
     features: dedupTags(window.filter(t => t.tag === "built" && !t.breaking)),
     fixes: dedupTags(window.filter(t => t.tag === "bug fix" && !t.breaking)),
-    security: dedupTags(window.filter(t => t.tag === "security fix")),
+    security: dedupTags(window.filter(t => t.tag === "security fix" && !t.breaking)),
     updates: dedupTags(window.filter(t => t.tag === "update" && !t.breaking)),
   };
 }
@@ -314,7 +296,7 @@ export async function exportGithubMd(projectPath: string, data: DevLogData, proj
   const tags = data.tags
     .filter(t => t.project === name)
     .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
-  if (tags.length === 0) return;
+  if (tags.length === 0 && !existsSync(join(projectPath, ".devlog", "DEVLOG_GITHUB.md"))) return;
 
   const releases = tags.filter(t => t.tag === "release");
   const lastRelease = releases[releases.length - 1];           // chronologically last
@@ -325,6 +307,7 @@ export async function exportGithubMd(projectPath: string, data: DevLogData, proj
 
   const groups = categorizeNotes(since);
   const { breaking: allBreaking, features, fixes, security: securityFixes, updates } = groups;
+  const hasSecurity = since.some(t => t.tag === "security fix");
   const refactors = dedupTags(since.filter(t => t.tag === "refactor" && !t.breaking));
   // `-(feature)` declarations count as minor evidence exactly like the release
   // path; backfilled `[vX.Y.Z]` ones are past history, never evidence (#772).
@@ -343,7 +326,7 @@ export async function exportGithubMd(projectPath: string, data: DevLogData, proj
     totalUserVisible > 0 || featureDecls.length > 0
       ? (suggested.toUpperCase() as "MAJOR" | "MINOR" | "PATCH") : null;
 
-  const suggestedVersion = bump ? `v${computeNextVersion(lastVersion, suggested)}` : lastVersion;
+  const suggestedVersion = bump ? `v${computeNextVersion((await releaseBase(data, name, projectPath)).current, suggested)}` : lastVersion;
 
   // Render
   const lines: string[] = [];
@@ -420,8 +403,9 @@ export async function exportGithubMd(projectPath: string, data: DevLogData, proj
       if (featureDecls.length) parts.push(`${featureDecls.length} feature`);
       reasons.push(`${parts.join(" + ")} → MINOR`);
     } else reasons.push(`fixes/security only → PATCH`);
-    if (securityFixes.length > 0) reasons.push(L("⚠️ contains a security fix — suggest releasing immediately", "⚠️ يحتوي security fix — اقترح الإصدار فوراً"));
+    if (hasSecurity) reasons.push(L("⚠️ contains a security fix — suggest releasing immediately", "⚠️ يحتوي security fix — اقترح الإصدار فوراً"));
     lines.push(`**${L("Why", "السبب")}:** ${reasons.join("; ")}`);
+    for (const t of featureDecls) lines.push(`- ✨ ${t.content}`);
     lines.push("");
   }
 
@@ -464,7 +448,7 @@ export async function exportGithubMd(projectPath: string, data: DevLogData, proj
       ...securityFixes,
       ...fixes,
       ...updates,
-    ].slice().reverse();
+    ].sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
 
     // Headline: if many changes, summarize counts; else use the top item.
     let headline: string;
@@ -512,7 +496,9 @@ export async function exportGithubMd(projectPath: string, data: DevLogData, proj
   // Alerts
   const alerts: string[] = [];
   if (allBreaking.length > 0) alerts.push(L("⚠️ contains breaking changes — warn users explicitly before push", "⚠️ يحتوي breaking — تنبيه صريح للمستخدمين قبل push"));
-  if (securityFixes.length > 0) alerts.push(L("🔒 security fix → suggest an immediate PATCH", "🔒 security fix → اقترح PATCH فوري"));
+  if (hasSecurity) alerts.push(bump === "PATCH"
+    ? L("🔒 security fix → suggest an immediate PATCH", "🔒 security fix → اقترح PATCH فوري")
+    : L(`🔒 security fix → suggest releasing soon (as ${bump})`, `🔒 security fix → اقترح إصدارًا قريبًا (${bump})`));
   if (lastReleaseTime > 0) {
     const days = Math.floor((Date.now() - lastReleaseTime) / 86400000);
     if (days > 14 && totalUserVisible >= 3) alerts.push(L(
@@ -534,10 +520,16 @@ export async function exportGithubMd(projectPath: string, data: DevLogData, proj
 // (#devops-F1): the set of logged tag ids + the last day header written. Avoids
 // reading the (ever-growing) .md on every hook. Bootstraps ONCE from the .md if
 // the index is missing, so introducing it doesn't re-append the whole history.
-async function loadChangelogIndex(file: string, idxFp: string): Promise<{ ids: Set<string>; lastDay: string }> {
+async function loadChangelogIndex(file: string, idxFp: string): Promise<{ ids: Set<string>; lastDay: string; healed?: true }> {
+  let known: string[] = [];
+  let sized = true;
   try {
     const j = JSON.parse(await Bun.file(idxFp).text());
-    return { ids: new Set<string>(j.ids || []), lastDay: j.lastDay || "" };
+    known = j.ids || [];
+    // The two files are written one after the other: the text's length says whether
+    // the index still describes it. An index without one is trusted once, as before.
+    sized = typeof j.size === "number";
+    if (j.size === Bun.file(file).size) return { ids: new Set<string>(known), lastDay: j.lastDay || "" };
   } catch { /* no index yet → bootstrap below */ }
   const ids = new Set<string>();
   let lastDay = "";
@@ -549,7 +541,11 @@ async function loadChangelogIndex(file: string, idxFp: string): Promise<{ ids: S
       if (d) lastDay = d[1];
     }
   } catch { /* no changelog yet either → empty */ }
-  return { ids, lastDay };
+  // Lost at the END of the text (a cut write) → logged again. Missing earlier than
+  // that → someone trimmed old history on purpose, and it stays trimmed. The set
+  // keeps the order of the text: that order is what tells the two apart.
+  const kept = sized ? known.slice(0, known.findLastIndex(k => ids.has(k)) + 1) : known.filter(k => !ids.has(k));
+  return { ids: new Set([...kept, ...ids]), lastDay, healed: true };
 }
 
 async function appendChangelog(devlogDir: string, tags: TagEntry[]) {
@@ -559,17 +555,25 @@ async function appendChangelog(devlogDir: string, tags: TagEntry[]) {
   // rebuild from all tags — restores the old read-the-file behavior, so a
   // manual delete doesn't leave the changelog permanently empty (devops review).
   const mdExists = await Bun.file(file).exists();
-  const { ids: logged, lastDay: prevDay } = mdExists
+  const { ids: logged, lastDay: prevDay, healed } = mdExists
     ? await loadChangelogIndex(file, idxFp)
-    : { ids: new Set<string>(), lastDay: "" };
+    : { ids: new Set<string>(), lastDay: "", healed: undefined };
 
   // Dedup by stable id only — no full-file read, no regex over 500K lines.
   const newTags = tags
     .filter(t => !logged.has(t.id))
     .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
-  if (newTags.length === 0) return;
+  if (newTags.length === 0 && !healed) return;
 
   let append = "";
+  if (healed) {
+    // A cut line of ours goes (it is logged again whole, and half an id comment
+    // would hide all that follows); any other last line only gets its newline.
+    const text = await Bun.file(file).text();
+    const last = text.slice(text.lastIndexOf("\n") + 1);
+    if (/^- \S+ \*\*/.test(last) && !/<!-- id:.+? -->/.test(last)) await Bun.write(file, text.slice(0, text.length - last.length));
+    else if (last) append = "\n";
+  }
   let lastDay = prevDay;
   for (const t of newTags) {
     const day = t.timestamp.split("T")[0];
@@ -588,8 +592,9 @@ async function appendChangelog(devlogDir: string, tags: TagEntry[]) {
   // re-imported with its original id may duplicate its line in the .md;
   // rebuildChangelog heals exactly that, and it writes this same
   // store-intersected shape.
-  const ids = tags.filter(t => logged.has(t.id)).map(t => t.id);
-  await Bun.write(idxFp, JSON.stringify({ ids, lastDay }));
+  const live = new Set(tags.map(t => t.id));
+  const ids = [...logged].filter(id => live.has(id));
+  await Bun.write(idxFp, JSON.stringify({ ids, lastDay, size: Bun.file(file).size }));
 }
 
 // changelogLine + rebuildChangelog(sMigration) moved to ./changelog-rebuild.ts

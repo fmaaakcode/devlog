@@ -62,7 +62,7 @@ function tokens(s: string): string[] {
  * ALL query tokens must hit (AND, not OR): a two-word query narrows, and an OR
  * would silently widen it back to the whole project.
  */
-function matches(e: MapEntry, qTokens: string[]): boolean {
+function matches(e: Omit<MapEntry, "weight" | "lines">, qTokens: string[]): boolean {
   if (!qTokens.length) return true;
   const hay = `${e.path} ${e.purpose} ${e.exports.join(" ")}`.toLowerCase();
   return qTokens.every(t => hay.includes(t));
@@ -88,7 +88,11 @@ export function buildMap(analysis: ProjectAnalysis, query = "", topN = MAP_TOP_N
   }));
   // analyzeProject already returns files in PageRank order; keep it.
   const q = query.trim();
+  // Two-letter names of real subsystems narrow a longer query too; other short
+  // words ("of", "to") stay noise.
+  const short = q.toLowerCase().split(/[^\p{L}\p{N}_]+/u).filter(t => /^(?:ai|ci|cd|db|go|id|io|ip|js|os|qr|ts|ui|ux|ws)$/.test(t));
   let qTokens = tokens(q);
+  if (qTokens.length) qTokens = [...qTokens, ...short];
   if (!qTokens.length && q) {
     // A query made ONLY of short tokens (`ws`, `db`, `ui`, `ci`, `go`) names
     // real subsystems: keep its two-letter tokens rather than dropping them and
@@ -97,7 +101,8 @@ export function buildMap(analysis: ProjectAnalysis, query = "", topN = MAP_TOP_N
     if (!qTokens.length) return { entries: all.slice(0, topN), total: all.length, query: q, fellBack: true };
   }
   if (qTokens.length) {
-    const hit = all.filter(e => matches(e, qTokens));
+    // Every export is searched, not only the six shown.
+    const hit = all.filter((e, i) => matches({ ...e, exports: analysis.files[i].exports }, qTokens));
     if (hit.length) return { entries: hit.slice(0, MAP_MAX_FILTERED), total: all.length, query: q, matched: hit.length };
     return { entries: all.slice(0, topN), total: all.length, query: q, fellBack: true };
   }

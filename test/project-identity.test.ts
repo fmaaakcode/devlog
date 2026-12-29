@@ -91,9 +91,12 @@ describe("resolver — same-named folder without a marker", () => {
     expect(r.name).toBe("app");
   });
 
-  test("registered folder gone, no evidence → unchanged basename fallback (git relocation may still claim it)", () => {
-    const r = resolve({ app: proj("app", "C:/old/app") }, "B:/app", probe({ live: ["B:/app"] }));
-    expect(r).toEqual({ name: "app", cwd: "B:/app", registered: false });
+  test("registered folder gone, no evidence → a project of its own; the same repository keeps the name for git relocation (#1530)", () => {
+    const stored = { ...proj("app", "C:/old/app"), gitRepoSlug: "me/app" };
+    const at = (slug?: string) => resolve({ app: stored }, "B:/app", { ...probe({ live: ["B:/app"] }), repoSlug: () => slug });
+    expect(at()).toEqual({ name: "app-2", cwd: "B:/app", registered: false });
+    expect(at("me/other").name).toBe("app-2");
+    expect(at("me/app")).toEqual({ name: "app", cwd: "B:/app", registered: false });
   });
 });
 

@@ -14,6 +14,7 @@
 //     other talking. What is over the limit waits for the next prompt;
 //   • the text asks for one line to the user and nothing else until they answer.
 
+import { clipUnits } from "./text-clip";
 import { getEffectiveConfig, sessionBaseline, trimInjectionsLog } from "./inject";
 import { currentLang } from "./i18n";
 import { type Arrival, arrivals } from "./inbox";
@@ -56,10 +57,15 @@ export const isWatched = (data: DevLogData, project: string): boolean =>
 
 function describe(a: Arrival): string {
   const flat = a.text.replace(/\s+/g, " ").replace(/</g, "‹").replace(/>/g, "›").trim();
-  const text = flat.length > CLIP ? `${flat.slice(0, CLIP).trimEnd()}…` : flat;
+  const text = flat.length > CLIP ? `${clipUnits(flat, CLIP).trimEnd()}…` : flat;
   const num = a.num != null ? ` #${a.num}` : "";
   if (a.kind === "report") return L(`- report${num} from ${a.from}: «${text}»`, `- بلاغ${num} من ${a.from}: «${text}»`);
   if (a.kind === "fyi") return L(`- news from ${a.from}: «${text}»`, `- خبر من ${a.from}: «${text}»`);
+  if (a.kind === "fixed") {
+    return a.version ? L(`- your report${num} to ${a.from} is fixed and out in ${a.version}: «${text}»`, `- بلاغك${num} إلى ${a.from} أُصلح وصدر في ${a.version}: «${text}»`)
+      : L(`- ${a.from} fixed your report${num}, not released yet: «${text}»`, `- ${a.from} أصلح بلاغك${num}، ولم يصدر بعد: «${text}»`);
+  }
+  if (a.kind === "withdrawn") return L(`- ${a.from} accepted your report${num}, then dropped it: «${text}»`, `- ${a.from} قبل بلاغك${num} ثم أسقطه: «${text}»`);
   return L(`- ${a.from} ${a.kind} your report${num}: «${text}»`, `- ${a.from} ${a.kind === "accepted" ? "قبل" : "رفض"} بلاغك${num}: «${text}»`);
 }
 

@@ -173,12 +173,16 @@ function formatOpenSummary(data: DevLogData, project: string, showUpcoming: bool
       const byPlan: Record<string, number[]> = {};
       for (const s of planSteps) { byPlan[s.planTitle] ||= []; byPlan[s.planTitle].push(s.num); }
       for (const [title, nums] of Object.entries(byPlan)) {
-        out.push(`plan "${safe(title)}": ${nums.map(n => `#${n}`).join(", ")}`);
+        // The next steps come first in a plan, so its line keeps the head.
+        const more = nums.length - MAX_OPEN_PER_LINE;
+        out.push(`plan "${safe(title)}": ${nums.slice(0, MAX_OPEN_PER_LINE).map(n => `#${n}`).join(", ")}${more > 0 ? L(` (+${more} more)`, ` (+${more} أخرى)`) : ""}`);
       }
     }
   }
   if (showUpcoming && upcoming.length) {
-    const nums = upcoming.map(u => typeof u.num === "number" ? `#${u.num}` : "").filter(Boolean).join(", ");
+    const all = upcoming.map(u => typeof u.num === "number" ? `#${u.num}` : "").filter(Boolean);
+    const more = all.length - MAX_OPEN_PER_LINE;
+    const nums = all.slice(-MAX_OPEN_PER_LINE).join(", ") + (more > 0 ? L(` (+${more} more)`, ` (+${more} أخرى)`) : "");
     out.push(L(
       `upcoming (deferred, blocks nothing): ${nums} — pick one up with \`-(todo) #N\`.`,
       `قادمة (مؤجلة، لا توقف شيئًا): ${nums} — تبنَّ واحدة بـ\`-(todo) #N\`.`));
@@ -519,7 +523,11 @@ export function buildContext(
     // Auto-recall is advisory (unlike security) — the toggle governs it too.
     const recallHints = config.userPromptSubmit ? newRecallHints(data, project, ctx.sessionId) : [];
     const mail = openSessionNotices(data, project, ctx.sessionId);
-    if (!wantReminder && secAlerts.length === 0 && recallHints.length === 0 && !mail) return "";
+    // A release the daemon finished on the model's behalf (release-autocheck.ts):
+    // said once, first, then never again. Read before the early exit — it is news
+    // even when nothing else is (#1512).
+    const released = takeReleaseAnnouncement(profile.path, currentLang() === "ar", ctx.sessionId);
+    if (!wantReminder && secAlerts.length === 0 && recallHints.length === 0 && !mail && !released) return "";
     const parts: string[] = mail ? [mail] : [];
     if (secAlerts.length) {
       parts.push(L(
@@ -541,7 +549,8 @@ export function buildContext(
           const ref = typeof s.num === "number" ? `#${s.num} ` : "";
           const when = s.closedAt ? ` — ${L("closed", "أُغلقت")} ${s.closedAt.slice(0, 10)}` : "";
           const where = s.closerFiles?.length ? ` · ${s.closerFiles.join(", ")}` : "";
-          parts.push(`- ${ref}${safe(s.text)}${when}${where}`);
+          const cause = s.cause ? ` — ${L("cause", "السبب")}: ${safe(s.cause)}` : "";
+          parts.push(`- ${ref}${safe(s.text)}${cause}${when}${where}`);
         }
       }
       parts.push(L(
@@ -569,9 +578,6 @@ export function buildContext(
         parts.push(...summary);
       }
     }
-    // A release the daemon finished on the model's behalf (release-autocheck.ts):
-    // said once, first, then never again — the model is otherwise waiting for it.
-    const released = takeReleaseAnnouncement(profile.path, currentLang() === "ar");
     if (released) parts.unshift(safe(released));   // the detail quotes a check's output
     if (!parts.length) return "";
     return ["<devlog-context>", ...parts, "</devlog-context>"].join("\n");
@@ -646,8 +652,9 @@ export function buildContext(
       "the","a","an","of","to","in","on","at","for","and","or","with","by","is","are",
       "add","fix","update","refactor","remove","make","use","do","done","new","old",
       "from","into","this","that","then","when","also","be","have","has",
+      "على","إلى","الى","عند","بعد","قبل","التي","الذي","هذا","هذه","كان","إذا","ثم","مع","بلا","إضافة","إصلاح","تحديث",
     ]);
-    const tokenize = (s: string) => (s.toLowerCase().match(/[a-z][a-z0-9_-]{2,}/g) || []).filter(t => !STOP.has(t));
+    const tokenize = (s: string) => (s.toLowerCase().match(/\p{L}[\p{L}\p{N}_-]{2,}/gu) || []).filter(t => !STOP.has(t));
     const planStepIndex = openPlanSteps(data, project, { numberedOnly: true })
       .map(s => ({ num: s.num as number, tokens: new Set(tokenize(s.text)) }));
     for (const t of built) {

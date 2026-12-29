@@ -55,7 +55,7 @@ export function registerPlan(
   data: DevLogData,
   project: string,
   title: string,
-  steps: PlanStep[],
+  parsed: Array<PlanStep & { sample?: true }>,
   filePath: string,
 ): RegisterPlanResult {
   // Spelling-insensitive: the two producers feed this key independently — the
@@ -63,10 +63,20 @@ export function registerPlan(
   // forward-slashed or case-drifted) while doc-store builds a Windows-canonical
   // one. A raw string match minted a DUPLICATE plan with fresh #N numbers.
   const ownerIdx = data.plans.findIndex(p => pathsEqual(p.file_path, filePath));
+  // An example inside a code block is no step — unless this plan already tracks it
+  // from before the two were told apart: dropping it would lose a numbered item.
+  const real = parsed.filter(s => !s.sample);
+  let steps: PlanStep[] = real;
   if (ownerIdx >= 0) {
     const owner = data.plans[ownerIdx];
     if (owner.project !== project) return { skipped: "different-owner", owner: owner.project };
-    const pairs = matchSteps(owner.steps, steps);
+    const pairs = matchSteps(owner.steps, real);
+    if (real.length < parsed.length) {
+      const taken = new Set(pairs.values());
+      const known = matchSteps(owner.steps.filter(o => !taken.has(o)), parsed.filter(s => s.sample));
+      for (const [s, o] of known) pairs.set(s, o);
+      steps = parsed.filter(s => !s.sample || known.has(s)).map(s => { delete s.sample; return s; });
+    }
     for (const step of steps) {
       const match = pairs.get(step);
       if (match?.completed) step.completed = true;
@@ -103,12 +113,8 @@ export function registerPlan(
  *  which one it is among the twins there. A dropped step has no line in the
  *  file any more, so it is not counted. Take it BEFORE mutating the step. */
 export function stepRef(plan: PlanEntry, step: PlanStep): StepRef {
-  let nth = 0;
-  for (const s of plan.steps) {
-    if (s === step) break;
-    if (!s.dropped && s.text === step.text && s.phase === step.phase) nth++;
-  }
-  return { text: step.text, phase: step.phase, nth };
+  const twins = plan.steps.filter(s => (s === step || !s.dropped) && s.text === step.text && s.phase === step.phase);
+  return { text: step.text, phase: step.phase, nth: twins.indexOf(step), of: twins.length };
 }
 
 // Separator-agnostic: the stored path's spelling follows whichever producer

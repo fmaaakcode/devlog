@@ -5,7 +5,7 @@
 // shrug, and for a class-scoped row (#998) the answer is the coverage number.
 
 import type { AskCtx, AskData as Row } from "./hook-asks";
-import { MIN_CLASS_COVERAGE } from "./rule-effect";
+import { MIN_CLASS_COVERAGE, MIN_REPORTS_FOR_VERDICT } from "./rule-effect";
 
 const day = (s?: string): string => String(s || "").slice(0, 10);
 
@@ -41,9 +41,11 @@ export function rulesLines(rules: Row | undefined, L: AskCtx["L"]): string[] {
       const v = verdictWord[String(r.verdict)] ?? [String(r.verdict), String(r.verdict)];
       let why = "";
       if (r.verdict === "unmeasurable") why = L(" — no report subset this category can claim", " — لا فئة بلاغات تخصّ هذا التصنيف");
-      else if (r.verdict === "insufficient" && r.scope === "class" && (r.coverageBefore < MIN_CLASS_COVERAGE || r.coverageAfter < MIN_CLASS_COVERAGE))
+      else if (r.verdict === "insufficient" && r.scope === "class" && (r.underCovered || r.coverageBefore < MIN_CLASS_COVERAGE || r.coverageAfter < MIN_CLASS_COVERAGE))
         why = L(` — classified ${cov(r.coverageBefore, r.backfilledBefore)}/${cov(r.coverageAfter, r.backfilledAfter)} of reports before/after; backfill the classes first`,
                 ` — المصنَّف ${cov(r.coverageBefore, r.backfilledBefore)}/${cov(r.coverageAfter, r.backfilledAfter)} من بلاغات قبل/بعد؛ عبّئ الفئات أولًا`);
+      else if (r.verdict === "insufficient" && r.beforeRatePerMonth !== null && r.afterRatePerMonth !== null)
+        why = L(` — only ${r.reportsBefore + r.reportsAfter} of the ${MIN_REPORTS_FOR_VERDICT} reports a verdict needs`, ` — ${r.reportsBefore + r.reportsAfter} من أصل ${MIN_REPORTS_FOR_VERDICT} بلاغات يحتاجها الحكم`);
       else if (r.verdict === "insufficient") why = L(" — windows too young", " — النافذتان فتيّتان");
       // #1014: a rated class row still says how much of its coverage is after-the-fact —
       // a verdict standing on backfilled classes is weaker evidence than one the closers wrote.

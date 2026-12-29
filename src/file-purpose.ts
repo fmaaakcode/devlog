@@ -22,6 +22,7 @@
 
 import type { FileAnalysis } from "./analyze";
 import { currentLang } from "./i18n";
+import { clipUnits } from "./text-clip";
 
 /** Longest description we put in a table cell; longer headers are cut on a word
  *  boundary. Sized to keep the generated markdown table readable. */
@@ -74,12 +75,12 @@ function commentText(line: string): string | null {
 function isPreHeader(line: string, inBlock: boolean): { ok: boolean; inBlock: boolean } {
   const t = line.trim();
   if (!t) return { ok: true, inBlock };
-  if (inBlock) return { ok: true, inBlock: !/[)};]\s*$/.test(t) };
+  if (inBlock) return { ok: true, inBlock: !/[)};]\s*$|\bfrom\s+["'][^"']+["']$/.test(t) };
   if (!PRE_HEADER_LINE.test(t)) return { ok: false, inBlock: false };
   // A multi-line import (`import {\n a,\n b,\n} from "x"`) keeps going until its
   // closing brace/paren — otherwise its member lines read as "real code" and
   // abort the scan before the header that follows.
-  const opens = /[{(]\s*$/.test(t) || (/[{(]/.test(t) && !/[)}]\s*(from\b|;|$)/.test(t));
+  const opens = /[{(]\s*$/.test(t) || (/[{(]/.test(t) && !/[)}]\]?\s*(from\b|;|$)/.test(t));
   return { ok: true, inBlock: opens };
 }
 
@@ -139,7 +140,11 @@ export function filePurposeFromHeader(content: string): string {
 
   // Walk past shebang / pragmas / imports to the first comment line.
   for (; i < lines.length; i++) {
-    if (commentText(lines[i]) !== null) break;
+    if (commentText(lines[i]) !== null) {
+      if (inBlock) continue;                        // a note between imported names
+      if (/^\s*\*(?!\/)/.test(lines[i])) return "";   // no comment is open here: `*pointer = …`
+      break;
+    }
     const state = isPreHeader(lines[i], inBlock);
     if (!state.ok) return "";   // real code before any comment → no file header
     inBlock = state.inBlock;
@@ -177,7 +182,7 @@ export function filePurposeFromHeader(content: string): string {
 
   if (s.length > MAX_PURPOSE_CHARS) {
     const cut = s.lastIndexOf(" ", MAX_PURPOSE_CHARS);
-    s = `${s.slice(0, cut > 40 ? cut : MAX_PURPOSE_CHARS).trim()}…`;
+    s = `${clipUnits(s, cut > 40 ? cut : MAX_PURPOSE_CHARS).trim()}…`;
   }
   return s.length >= 12 ? s : "";   // a 3-word stub is noise, not a purpose
 }
@@ -225,11 +230,12 @@ export function describeFile(fa: FileAnalysis): string {
     cache: ["caching", "نظام التخزين المؤقت"], queue: ["queueing", "نظام الطوابير"],
     usage: ["usage info", "معلومات الاستخدام"], cli: ["command-line interface", "واجهة سطر الأوامر"],
   };
+  const endpoints = `${fa.routes.length} ${L("endpoint", "نقطة نهاية")}`;
   const hintPair = nameHints[name.toLowerCase()];
   if (hintPair) {
     const hint = L(hintPair[0], hintPair[1]);
     const extras: string[] = [];
-    if (fa.routes.length > 0) extras.push(`${fa.routes.length} endpoint`);
+    if (fa.routes.length > 0) extras.push(endpoints);
     if (fa.functions.length > 0) extras.push(`${fa.functions.length} ${L("functions", "دالة")}`);
     return extras.length > 0 ? `${hint} (${extras.join(", ")})` : hint;
   }
@@ -237,7 +243,7 @@ export function describeFile(fa: FileAnalysis): string {
   const ui = L("user interface", "واجهة مستخدم");
   const parts: string[] = [];
   if (fa.context === "client") parts.push(ui);
-  if (fa.routes.length > 0) parts.push(`${fa.routes.length} endpoint`);
+  if (fa.routes.length > 0) parts.push(endpoints);
   if (fa.context !== "client" && fa.patterns.includes("HTTP Server")) parts.push(L("server", "سيرفر"));
   if (fa.patterns.includes("WebSocket")) parts.push("WebSocket");
   if (fa.patterns.includes("Database")) parts.push(L("database", "قاعدة بيانات"));

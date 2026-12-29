@@ -27,7 +27,7 @@ const ROOT = join(import.meta.dir, "..");
 const NO_TRANSCRIPT = join(ROOT, "no-codex-transcript", "none.jsonl");
 const SERVER = `http://127.0.0.1:${process.env.DEVLOG_PORT || "7777"}`;
 
-const AR = (process.env.DEVLOG_LANG || "").trim().toLowerCase().startsWith("ar");
+const AR = /^ar(?:$|[-_.])/i.test((process.env.DEVLOG_LANG || "").trim());
 
 async function ping(): Promise<"ours" | "foreign" | "down"> {
   try { return (await (await fetch(`${SERVER}/api/ping`, { signal: AbortSignal.timeout(1000) })).text()) === "ok" ? "ours" : "foreign"; }

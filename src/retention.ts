@@ -19,7 +19,10 @@
 // Pure functions over arrays (the caller owns loading/saving/archiving), which
 // is what makes the cap arithmetic testable without a store.
 
+import { lineDelta } from "./line-delta";
 import { archiveEvents } from "./event-archive";
+import { currentLang } from "./i18n";
+import { pushRejection } from "./tags-service";
 import type { DevLogData, EventEntry } from "./types";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -32,6 +35,18 @@ const PER_PROJECT_MAX_EVENTS = 200;
 // How far past the global cap the hot store may grow while eviction is
 // deferred on archive failure. Past this, memory wins over completeness.
 const EVICTION_DEBT_SLACK = 1000;
+
+// Events dropped with no copy, per project, until reportLostEvents tells the user.
+const lost = new Map<string, number>();
+
+/** Put unreported losses in the next session's context. Runs with the retention
+ *  pass: pushEvent's own save covers events only. */
+export function reportLostEvents(data: DevLogData): void {
+  for (const [project, n] of lost) pushRejection(data, project, "events-lost", currentLang() === "ar"
+    ? `تعذّرت كتابة الأرشيف، فحُذف ${n} من أحداث هذا المشروع القديمة بلا نسخة لحماية الذاكرة. تحقّق من مساحة القرص وصلاحيات مجلد archive في بيانات DevLog.`
+    : `The archive could not be written, so ${n} old event(s) of this project were dropped with no copy to protect memory. Check the disk space and the permissions of DevLog's archive folder.`);
+  lost.clear();
+}
 
 /** Append an event to the hot store, honoring the per-project cap first and the
  *  global MAX_EVENTS_LOG safety net second. Lived in server.ts until the
@@ -68,10 +83,13 @@ export async function pushEvent(
     final = final.slice(final.length - MAX_EVENTS_LOG);
   }
   if (!evicted.length) return;
-  const archived = await archive(evicted);
+  // A warm row was archived in full when it was stripped; again would add an empty twin.
+  const toArchive = evicted.filter(e => !e.archived);
+  const archived = !toArchive.length || await archive(toArchive);
   if (!archived && events.length <= MAX_EVENTS_LOG + EVICTION_DEBT_SLACK) return; // defer a cycle
   if (!archived) {
-    console.error(`[retention] archive still failing at ${events.length} hot events (cap ${MAX_EVENTS_LOG} + slack ${EVICTION_DEBT_SLACK}) — evicting ${evicted.length} event(s) UNARCHIVED to protect memory`);
+    console.error(`[retention] archive still failing at ${events.length} hot events (cap ${MAX_EVENTS_LOG} + slack ${EVICTION_DEBT_SLACK}) — evicting ${toArchive.length} event(s) UNARCHIVED to protect memory`);
+    for (const e of toArchive) lost.set(e.project, (lost.get(e.project) ?? 0) + 1);
   }
   // Mutate in place to preserve the caller's array reference — without
   // spreading `final` (up to MAX_EVENTS_LOG rows) as splice arguments (E4).
@@ -141,10 +159,11 @@ export function pruneEvents(data: DevLogData): { warmed: number; removed: number
 
     // Warm: strip content, keep counts
     if (ts < hotCutoff && e.retention !== "warm") {
+      const delta = lineDelta(e);
       const next: EventEntry = {
         ...e,
-        lines_added: e.lines_added ?? countLines(e.new_string || e.content),
-        lines_removed: e.lines_removed ?? countLines(e.old_string),
+        lines_added: delta.added,
+        lines_removed: delta.removed,
         retention: "warm",
       };
       delete next.old_string;
@@ -264,7 +283,3 @@ function isInProtectedWindow(e: EventEntry, windows: Map<string, ReleaseWindow[]
   return false;
 }
 
-function countLines(s: string | undefined): number {
-  if (!s) return 0;
-  return s.split("\n").length;
-}

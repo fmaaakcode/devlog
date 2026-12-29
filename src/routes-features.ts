@@ -7,6 +7,7 @@
 // and serve the rendered `.devlog/docs/` documents for the dashboard's studies
 // section. Spread into server.ts's routeDefs.
 
+import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { loadData, withData } from "./data";
@@ -42,20 +43,22 @@ async function newestStudyDoc(root: string | undefined): Promise<PrevStudyDoc | 
   if (!root) return null;
   try {
     const docsDir = resolve(join(root, ".devlog", "docs"));
-    let best: { slug: string; name: string; at: string } | null = null;
+    const studies: { slug: string; name: string; at: string }[] = [];
     for (const d of await readIndex(docsDir)) {
       if (d.type !== "report") continue;
       const name = String(d.name || d.slug);
       if (!STUDY_NAME_RE.test(name)) continue;
       const at = String(d.createdAt || d.updatedAt || "");
       if (!at) continue;
-      if (!best || +new Date(at) > +new Date(best.at)) best = { slug: d.slug, name, at };
+      if (/^[\p{L}\p{N}._-]+$/u.test(d.slug)) studies.push({ slug: d.slug, name, at });
     }
-    if (!best || !/^[\p{L}\p{N}._-]+$/u.test(best.slug)) return null;
-    const target = resolve(join(docsDir, `${best.slug}.md`));
-    if (!target.startsWith(docsDir + sep)) return null;
-    const body = await Bun.file(target).text();
-    return { name: best.name, at: best.at, content: `${best.name}\n${body}` };
+    // The newest one that can be READ: a study whose file is gone is no baseline.
+    for (const s of studies.sort((a, b) => +new Date(b.at) - +new Date(a.at))) {
+      const target = resolve(join(docsDir, `${s.slug}.md`));
+      if (!target.startsWith(docsDir + sep) || !existsSync(target)) continue;
+      return { name: s.name, at: s.at, content: `${s.name}\n${await Bun.file(target).text()}` };
+    }
+    return null;
   } catch { return null; }
 }
 

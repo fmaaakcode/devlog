@@ -77,6 +77,6 @@ export async function rebuildChangelog(devlogDir: string, tags: TagEntry[]): Pro
   await Bun.write(join(devlogDir, "DEVLOG_CHANGELOG.md"), out);
   // Keep the append-path dedup index in sync with the freshly rebuilt file.
   await Bun.write(join(devlogDir, ".changelog-index.json"),
-    JSON.stringify({ ids: unique.map(t => t.id), lastDay }));
+    JSON.stringify({ ids: unique.map(t => t.id), lastDay, size: Buffer.byteLength(out) }));
   return unique.length;
 }

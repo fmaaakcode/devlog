@@ -216,7 +216,9 @@ export async function adviseLibraries(
       if (verdict && !verdict.ok) {
         // OSV didn't answer — recommend the maturity pick but say it carries no
         // security certificate, instead of refusing (offline) or lying (clean).
-        out.push({ ...base, verdict: "ok-unverified", suggest: cand.version, suggestAgeDays: ageDays(cand.date, now) });
+        out.push({ ...base, verdict: "ok-unverified", suggest: cand.version, suggestAgeDays: ageDays(cand.date, now),
+          // Known from the registry or from the answers before this one.
+          ...(i > 0 ? { steppedBack: true, vulnNote } : {}), ...(cand.deprecated ? { deprecated: true } : {}) });
         done = true;
       } else if (!verdict || verdict.vulns === 0) {
         out.push({

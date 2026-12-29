@@ -185,7 +185,7 @@ async function readTurnFromTranscript(transcriptPath: string): Promise<{ text: s
           // that drops both fields) → previous boundary's id.
           const hashed = userText ? `h${Bun.hash(userText).toString(36)}` : "";
           turnId = String(obj.uuid || obj.timestamp || hashed || turnId || "");
-          if (userText.trim()) userPrompt = userText.trim();
+          userPrompt = userText.trim();   // an image alone has no words: not the previous turn's
         }
         continue;
       }
@@ -557,7 +557,7 @@ if (msg) {
     // release number from the then-live state. A version-less -(release) in a
     // NEVER-applied queued batch still derives its version from the live log at
     // drain time (#592) — the fingerprint only suppresses true replays.
-    const batchId = `b${Bun.hash(JSON.stringify([sessionId, turnId, freshEntries.map(e => [e.tag, e.content, e.breaking ?? false])])).toString(36)}`;
+    const batchId = `b${Bun.hash(JSON.stringify([cwd, sessionId, turnId, freshEntries.map(e => [e.tag, e.content, e.breaking ?? false])])).toString(36)}`;
     // Narrative layer P1: the turn-opening user words ride the batch — stored
     // ONCE per batch server-side (never per tag). Head-capped: a prompt's ask
     // is at its start, unlike tag context whose summary sits at the tail.

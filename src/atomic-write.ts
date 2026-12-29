@@ -22,16 +22,17 @@ import { open, readdir, rename, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { withLockRetry } from "./fs-retry";
 
-/** Sibling temp path for `path`: `<path>.tmp.<pid>.<ms>`. pid + ms keep two
- *  writers of the same target from colliding on the sibling. */
+let tmpSeq = 0;
+/** Sibling temp path for `path`: `<path>.tmp.<pid>.<ms>.<seq>`. The counter keeps
+ *  two writes of one target in the same millisecond off each other's sibling. */
 export function tmpPathFor(path: string, now = Date.now()): string {
-  return `${path}.tmp.${process.pid}.${now}`;
+  return `${path}.tmp.${process.pid}.${now}.${++tmpSeq}`;
 }
 
 /** Name shapes this writer (and the two older copies it replaced) produce:
- *  `x.tmp.<pid>.<ms>` (data.ts / here) and `x.<pid>.<ms>.tmp` (version-writer,
+ *  `x.tmp.<pid>.<ms>[.<seq>]` (data.ts / here) and `x.<pid>.<ms>.tmp` (version-writer,
  *  doc-store index — kept so their historical orphans are swept too). */
-export const ORPHAN_TMP_RE = /(?:\.tmp\.\d+\.\d+|\.\d+\.\d+\.tmp)$/;
+export const ORPHAN_TMP_RE = /(?:\.tmp\.\d+\.\d+(?:\.\d+)?|\.\d+\.\d+\.tmp)$/;
 
 export async function atomicWriteText(path: string, body: string | Uint8Array): Promise<void> {
   const tmp = tmpPathFor(path);

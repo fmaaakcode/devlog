@@ -23,7 +23,7 @@ export interface DocWriteResult {
   mdPath: string;
   htmlPath: string;
   /** GFM-style checkboxes parsed from the body. Empty for non-plan docs. */
-  steps: PlanStep[];
+  steps: ReturnType<typeof extractCheckboxes>;
   /** Set when the document list was damaged and rebuilt: documents found again. */
   recovered?: number;
 }
@@ -154,12 +154,30 @@ const CHECKBOX_LINE_RE = /^[ \t]*[-*+]\s+\[([ xX])\]\s+(.+?)\s*$/;
 const HEADING_RE = /^(#{1,6})\s+(.+?)\s*$/;
 const PHASE_HEADING_RE = /^(P\d+(?:\.\d+)?)\b/;
 
-interface CheckboxLine { line: number; text: string; completed: boolean; phase?: string }
+interface CheckboxLine { line: number; text: string; completed: boolean; phase?: string; sample?: true }
+
+/** Line numbers inside closed ``` / ~~~ blocks. An unclosed fence is a typo, not
+ *  a reason to lose every step after it. */
+function fencedLines(lines: string[]): Set<number> {
+  const inside = new Set<number>();
+  let open: { mark: string; at: number } | null = null;
+  lines.forEach((l, i) => {
+    const m = l.match(/^\s*(`{3,}|~{3,})(.*)$/);
+    if (!m) return;
+    if (!open) open = { mark: m[1], at: i };
+    else if (m[1][0] === open.mark[0] && m[1].length >= open.mark.length && !m[2].trim()) {
+      for (let k = open.at; k <= i; k++) inside.add(k);
+      open = null;
+    }
+  });
+  return inside;
+}
 
 function checkboxLines(md: string): CheckboxLine[] {
   const out: CheckboxLine[] = [];
   let currentPhase: string | undefined;
-  md.split("\n").forEach((raw, line) => {
+  const all = md.split("\n"), fenced = fencedLines(all);
+  all.forEach((raw, line) => {
     const h = raw.match(HEADING_RE);
     if (h) {
       // Any heading at the section level (### or shallower) resets the
@@ -170,18 +188,23 @@ function checkboxLines(md: string): CheckboxLine[] {
       return;
     }
     const c = raw.match(CHECKBOX_LINE_RE);
-    if (c) out.push({ line, text: c[2].trim(), completed: c[1].toLowerCase() === "x", ...(currentPhase ? { phase: currentPhase } : {}) });
+    if (c) out.push({ line, text: c[2].trim(), completed: c[1].toLowerCase() === "x", ...(currentPhase ? { phase: currentPhase } : {}), ...(fenced.has(line) ? { sample: true as const } : {}) });
   });
+  // A plan written wholly inside one block is a plan, not an example.
+  if (out.every(b => b.sample)) for (const b of out) delete b.sample;
   return out;
 }
 
-export function extractCheckboxes(md: string): PlanStep[] {
+/** Every checkbox. One that only illustrates the format, inside a code block,
+ *  carries `sample`: registerPlan keeps it out of new plans. */
+export function extractCheckboxes(md: string): Array<PlanStep & { sample?: true }> {
   return checkboxLines(md).map(({ line: _line, ...step }) => step);
 }
 
 /** One checkbox in a plan file. `nth` (0-based) picks among lines sharing the
- *  text and phase; a bare string means the first line with that text. */
-export interface StepRef { text: string; phase?: string; nth?: number }
+ *  text and phase, `of` is how many of them are tracked steps; a bare string
+ *  means the first line with that text. */
+export interface StepRef { text: string; phase?: string; nth?: number; of?: number }
 
 // The tag parser blanks inline `…` spans, so a text closer reaches us without
 // them: the fallback match drops the span on both sides.
@@ -193,13 +216,16 @@ const normalizeStepText = (s: string) =>
 // user work was finished that nobody had done. When the file no longer says
 // which of several twins is meant (edited by hand), nothing is touched.
 function findCheckbox(body: string, ref: StepRef | string): CheckboxLine | null {
-  const { text, phase, nth = 0 }: StepRef = typeof ref === "string" ? { text: ref } : ref;
+  const { text, phase, nth = 0, of = 1 }: StepRef = typeof ref === "string" ? { text: ref } : ref;
   const boxes = checkboxLines(body);
   const target = normalizeStepText(text);
   let same = boxes.filter(b => b.text === text.trim());
   if (!same.length && target) same = boxes.filter(b => normalizeStepText(b.text) === target);
   const inPhase = same.filter(b => b.phase === phase);
-  const pool = inPhase.length ? inPhase : phase === undefined || same.length === 1 ? same : [];
+  const found = inPhase.length ? inPhase : phase === undefined || same.length === 1 ? same : [];
+  // Examples count only when the plan tracks them (registered before they were told apart).
+  const real = found.filter(b => !b.sample);
+  const pool = real.length >= of ? real : found;
   return pool[pool.length === 1 ? 0 : nth] ?? null;
 }
 
@@ -225,17 +251,32 @@ export function removeCheckboxFromBody(body: string, ref: StepRef | string): str
   return lines.join("\n");
 }
 
+// One writer per docs folder at a time: each call reads the list, edits it and
+// writes it back, so two at once kept only the later one's entry.
+const docLocks = new Map<string, Promise<unknown>>();
+function oneAtATime<T>(dir: string, fn: () => Promise<T>): Promise<T> {
+  const run = (docLocks.get(dir) ?? Promise.resolve()).then(fn, fn);
+  const settled = run.catch(() => { /* the caller gets the error from run */ });
+  docLocks.set(dir, settled);
+  settled.then(() => { if (docLocks.get(dir) === settled) docLocks.delete(dir); });
+  return run;
+}
+
 // Create or replace a doc. Returns the absolute path of the .html file plus
 // metadata the server uses to keep tag-side bookkeeping in sync.
-export async function writeDoc(
+export function writeDoc(projectPath: string, projectName: string, type: string, rawContent: string): Promise<DocWriteResult> {
+  return oneAtATime(docsDirFor(projectPath), () => writeDocNow(projectPath, projectName, type, rawContent));
+}
+
+async function writeDocNow(
   projectPath: string,
   projectName: string,
   type: string,
   rawContent: string
 ): Promise<DocWriteResult> {
   if (!isValidType(type)) throw new Error(`unknown doc type: ${type}`);
-  if (rawContent.length > MAX_DOC_BYTES) {
-    throw new Error(`doc body too large: ${rawContent.length} bytes (max ${MAX_DOC_BYTES})`);
+  if (Buffer.byteLength(rawContent) > MAX_DOC_BYTES) {
+    throw new Error(`doc body too large: ${Buffer.byteLength(rawContent)} bytes (max ${MAX_DOC_BYTES})`);
   }
 
   const { name, body } = splitNameAndBody(rawContent);
@@ -271,13 +312,17 @@ export async function writeDoc(
 // Append additional content to an existing doc by slug match. Used by
 // -(doc:update) name. The existing doc keeps its type; body grows by
 // `\n\n` + new content. Re-renders HTML.
-export async function appendDoc(
+export function appendDoc(projectPath: string, projectName: string, rawContent: string): Promise<DocWriteResult> {
+  return oneAtATime(docsDirFor(projectPath), () => appendDocNow(projectPath, projectName, rawContent));
+}
+
+async function appendDocNow(
   projectPath: string,
   projectName: string,
   rawContent: string
 ): Promise<DocWriteResult> {
-  if (rawContent.length > MAX_DOC_BYTES) {
-    throw new Error(`update body too large: ${rawContent.length} bytes (max ${MAX_DOC_BYTES})`);
+  if (Buffer.byteLength(rawContent) > MAX_DOC_BYTES) {
+    throw new Error(`update body too large: ${Buffer.byteLength(rawContent)} bytes (max ${MAX_DOC_BYTES})`);
   }
 
   const { name, body } = splitNameAndBody(rawContent);
@@ -294,8 +339,8 @@ export async function appendDoc(
   const mdPath = join(dir, `${slug}.md`);
   const oldBody = await readFile(mdPath, "utf-8");
   const newBody = `${oldBody.trimEnd()}\n\n${body.trim()}\n`;
-  if (newBody.length > MAX_DOC_BYTES) {
-    throw new Error(`merged doc would exceed max size (${newBody.length} > ${MAX_DOC_BYTES})`);
+  if (Buffer.byteLength(newBody) > MAX_DOC_BYTES) {
+    throw new Error(`merged doc would exceed max size (${Buffer.byteLength(newBody)} > ${MAX_DOC_BYTES})`);
   }
 
   meta.updatedAt = new Date().toISOString();
@@ -333,7 +378,11 @@ export async function applyTaskDrop(
 }
 
 // Shared helper: read .md, apply mutation, re-render .html, bump updatedAt.
-async function applyDocMutation(
+function applyDocMutation(projectPath: string, projectName: string, mdPath: string, mutate: (body: string) => string | null): Promise<boolean> {
+  return oneAtATime(docsDirFor(projectPath), () => applyDocMutationNow(projectPath, projectName, mdPath, mutate));
+}
+
+async function applyDocMutationNow(
   projectPath: string,
   projectName: string,
   mdPath: string,

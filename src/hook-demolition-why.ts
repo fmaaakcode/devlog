@@ -12,6 +12,7 @@
 // up as silence in ask:retro instead of vanishing.
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { sessionFile } from "./session-file";
 import { saveLedger, type TurnLedger } from "./turn-ledger";
 
 export interface DemolitionWhyCtx {
@@ -42,7 +43,7 @@ export async function runDemolitionWhy(ctx: DemolitionWhyCtx): Promise<void> {
   try {
     const norm = (p: string) => p.replace(/\\/g, "/").toLowerCase();
     const ackDir = join(ctx.hookStateDir, "demolition-ack");
-    const safeSid = sessionId.replace(/[^a-zA-Z0-9_-]/g, "_");
+    const safeSid = sessionFile(sessionId);
     const acked: string[] = [];
     for (const name of await readdir(ackDir).catch(() => [] as string[])) {
       if (!name.startsWith(`${safeSid}-`)) continue;

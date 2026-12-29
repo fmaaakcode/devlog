@@ -121,7 +121,7 @@ describe("writeDoc / appendDoc / applyTaskCompletion", () => {
   });
 
   test("rejects oversize body", async () => {
-    const huge = `x\n${"y".repeat(60_000)}`;
+    const huge = `x\n${"y".repeat(160_000)}`;
     await expect(writeDoc(TMP, "p", "report", huge)).rejects.toThrow(/too large/);
   });
 

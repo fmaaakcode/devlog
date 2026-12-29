@@ -22,11 +22,14 @@
 // dashboard must work on machines without git on PATH, and a per-scan
 // subprocess is not free.
 
-import { readdir, readFile, access } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { basename, join, extname } from "node:path";
 import { claudeConfigDir, claudeProjectSlug, normalizeSlashes, pathsEqual } from "./path-utils";
 import { nestedManifestDirs } from "./manifest-dirs";
+import { manifestStamps } from "./manifest-freshness";
+import { parseCargoManifest } from "./manifest-check";
+import { readGitRemote } from "./git-remote";
 import { readCiToolchain } from "./ci-toolchain";
 import { declaredCompiler, vendoredGithubRepo } from "./cxx-toolchain";
 import { type ForcedLib, forcedFromPackageJson } from "./manifest-overrides";
@@ -36,62 +39,6 @@ import { detectNugetDeps } from "./nuget-deps";
 import { readIndex as readDocIndex } from "./doc-store";
 import { softFail } from "./soft-fail";
 import type { ProjectProfile, MemoryFile, RuntimeInfo, DevLogData } from "./types";
-
-// Read the project's git remote URL (origin) without spawning git — we just
-// parse `.git/config` directly so the dashboard works on machines that don't
-// have git on PATH (and avoids a per-scan subprocess launch). Returns null
-// when the directory isn't a git repo or has no `[remote "origin"]` block.
-//
-// Supports the common URL forms and folds them into a clean `owner/repo` slug:
-//   - https://github.com/owner/repo(.git)?
-//   - git@github.com:owner/repo(.git)?
-//   - ssh://git@gitlab.com/group/repo(.git)?
-// Anything we don't recognise falls back to slug=undefined while keeping the
-// raw URL — the dashboard can still render "🔗 remote" without a clean label.
-async function readGitInfo(projectPath: string): Promise<{ remote?: string; slug?: string }> {
-  const cfg = join(projectPath, ".git", "config");
-  try {
-    await access(cfg);
-  } catch { return {}; }
-
-  let text: string;
-  try {
-    text = await readFile(cfg, "utf-8");
-  } catch { return {}; }
-
-  // Find the [remote "origin"] section and pull its `url = ...` line. We
-  // intentionally don't pull other remotes — only "origin" is conventional.
-  const sectionRe = /\[remote\s+"origin"\][\s\S]*?(?=\n\[|$)/;
-  const section = text.match(sectionRe);
-  if (!section) return {};
-  const urlMatch = section[0].match(/^\s*url\s*=\s*(.+?)\s*$/m);
-  if (!urlMatch) return {};
-  const remote = urlMatch[1].trim();
-  if (!remote) return {};
-
-  // Try to extract owner/repo for the well-known hosts.
-  const slug = parseRepoSlug(remote);
-  return slug ? { remote, slug } : { remote };
-}
-
-function parseRepoSlug(url: string): string | undefined {
-  // Strip a trailing .git so "owner/repo.git" → "owner/repo".
-  const trimGit = (s: string) => s.replace(/\.git$/i, "");
-
-  // https://host/owner/repo[/...]
-  const https = url.match(/^https?:\/\/[^/]+\/([^/]+\/[^/?#]+)/);
-  if (https) return trimGit(https[1]);
-
-  // ssh://git@host/owner/repo
-  const ssh = url.match(/^ssh:\/\/[^@]+@[^/]+\/([^/]+\/[^/?#]+)/);
-  if (ssh) return trimGit(ssh[1]);
-
-  // git@host:owner/repo
-  const scp = url.match(/^[^@]+@[^:]+:([^/]+\/[^/?#]+)/);
-  if (scp) return trimGit(scp[1]);
-
-  return undefined;
-}
 
 // Shared with tree.ts and analyze.ts (F-5.39): the file count, the tree and
 // the stack map used to carry three drifting copies of this set.
@@ -285,6 +232,7 @@ const MANIFESTS: ManifestSpec[] = [
             lockVersions.set(m[1], m[2]);
           }
           for (const lib of result.libraries) {
+            if (lib.eco !== "crates.io") continue;   // an npm package of the same name is another library
             const exact = lockVersions.get(lib.name);
             if (exact) lib.version = exact;
           }
@@ -519,11 +467,9 @@ export async function detectRuntime(dirPath: string, language: string): Promise<
       let edition = "", version = "";
       const cargo = Bun.file(join(dirPath, "Cargo.toml"));
       if (await cargo.exists()) {
-        const text = await cargo.text();
-        const ed = text.match(/edition\s*=\s*"(\d+)"/);
-        if (ed) edition = ed[1];
-        const rv = text.match(/rust-version\s*=\s*"([^"]+)"/);
-        if (rv) version = rv[1];
+        const pinned = parseCargoManifest(await cargo.text());
+        edition = pinned.edition ?? "";
+        version = pinned.version ?? "";
       }
       // rust-toolchain.toml
       const toolchain = Bun.file(join(dirPath, "rust-toolchain.toml"));
@@ -623,6 +569,7 @@ export async function scanProject(cwd: string, nameFromPath: (p: string) => stri
   // already treats a scan throw as "no fresh profile".
   if (!existsSync(cwd)) throw new Error(`project folder is not accessible: ${cwd}`);
   const name = nameFromPath(cwd);
+  const stamps = await manifestStamps(cwd);   // before the read: an edit during it still counts as new
   const files = await scanDirectory(cwd);
   const totalFiles = Object.values(files).reduce((a, b) => a + b, 0);
   const language = detectLanguage(files);
@@ -674,7 +621,7 @@ export async function scanProject(cwd: string, nameFromPath: (p: string) => stri
 
   // Detect git remote (.git/config). Optional — projects without a git
   // repo (or without an "origin" remote) get nothing extra in the profile.
-  const git = await readGitInfo(cwd);
+  const git = readGitRemote(cwd);
 
   return {
     name,
@@ -689,6 +636,7 @@ export async function scanProject(cwd: string, nameFromPath: (p: string) => stri
     totalFiles,
     directories,
     lastScan: new Date().toISOString(),
+    manifestStamps: stamps,
     ...(runtime && { runtime }),
     ...(ciToolchain && { ciToolchain }),
     ...(aboutFromFile && { about: aboutFromFile }),

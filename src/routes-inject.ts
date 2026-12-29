@@ -26,6 +26,18 @@ type ApiReq = Bun.BunRequest;
 // design (hooks send varied shapes); doInject does the real validation.
 type InjectBody = Record<string, unknown>;
 
+/** The hooks read enforcement from `.devlog/standards-off`, never from here. */
+async function syncStandardsMarker(projPath: string, enforce: boolean): Promise<void> {
+  const marker = join(projPath, ".devlog", ENFORCE_MARKER);
+  try {
+    if (enforce) { await rm(marker, { force: true }); return; }
+    await mkdir(join(projPath, ".devlog"), { recursive: true });
+    await writeFile(marker, `disabled ${new Date().toISOString()}\n`, "utf-8");
+  } catch (e) {
+    console.error("[/api/injection/config standards-marker] error:", e instanceof Error ? e.message : e);
+  }
+}
+
 export interface InjectRouteDeps {
   // The injection orchestrator (scan → resolve → build → log). Stays in server.ts
   // because it wires many server-local scan/migrate helpers; forwarded here.
@@ -101,7 +113,9 @@ export function makeInjectRoutes({ doInject, MAX_INJECTIONS_LOG }: InjectRouteDe
       async GET(req: ApiReq) {
         const url = new URL(req.url);
         const project = url.searchParams.get("project");
-        const limit = Math.min(parseInt(url.searchParams.get("limit") || "50", 10), MAX_INJECTIONS_LOG);
+        const asked = Number(url.searchParams.get("limit") || "50");
+        if (!Number.isInteger(asked) || asked < 1) return Response.json({ error: "limit must be a positive whole number" }, { status: 400 });
+        const limit = Math.min(asked, MAX_INJECTIONS_LOG);
         const data = await loadData();
         let items = data.injections;
         if (project) items = items.filter(i => i.project === project);
@@ -156,7 +170,9 @@ export function makeInjectRoutes({ doInject, MAX_INJECTIONS_LOG }: InjectRouteDe
             const patch = body.config || {};
             const allowed: (keyof InjectionConfig)[] = ["sessionStart", "userPromptSubmit", "preToolUseRead", "outdatedLibs", "describeNudge", "toolchainNews", "upcomingItems", "claudeMd", "contextMd", "standardsEnforce"];
             const clean: Partial<InjectionConfig> = {};
-            for (const k of allowed) if (k in patch) Object.assign(clean, { [k]: !!patch[k] });
+            // "false" is a true string: a value that is no boolean is refused, not guessed.
+            if (allowed.some(k => k in patch && typeof patch[k] !== "boolean")) return Response.json({ error: "Invalid" }, { status: 400 });
+            for (const k of allowed) if (k in patch) Object.assign(clean, { [k]: patch[k] });
             const mail = patch.mailAlert as unknown;
             if (mail === "now" || mail === "prompt" || mail === "off") clean.mailAlert = mail;
             // null = this project follows the global choice again.
@@ -192,17 +208,7 @@ export function makeInjectRoutes({ doInject, MAX_INJECTIONS_LOG }: InjectRouteDe
             if (project && "standardsEnforce" in clean) {
               const projPath = data.projects[project]?.path;
               if (projPath) {
-                const marker = join(projPath, ".devlog", "standards-off");
-                try {
-                  if (clean.standardsEnforce === false) {
-                    await mkdir(join(projPath, ".devlog"), { recursive: true });
-                    await writeFile(marker, `disabled ${new Date().toISOString()}\n`, "utf-8");
-                  } else {
-                    await rm(marker, { force: true });
-                  }
-                } catch (e) {
-                  console.error("[/api/injection/config standards-marker] error:", e instanceof Error ? e.message : e);
-                }
+                await syncStandardsMarker(projPath, clean.standardsEnforce !== false);
                 // Rule telemetry (#787): a project-wide exemption toggle is a
                 // gate decision too — in-process append (same single writer).
                 await appendRuleTelemetry([{
@@ -225,6 +231,10 @@ export function makeInjectRoutes({ doInject, MAX_INJECTIONS_LOG }: InjectRouteDe
         return await withData(async (data) => {
           if (data.projectInjectionConfigs[project]) {
             delete data.projectInjectionConfigs[project];
+            // Back to the default: the marker the hooks read must follow, or the
+            // dashboard says «on» while enforcement stays off.
+            const path = data.projects[project]?.path;
+            if (path) await syncStandardsMarker(path, getEffectiveConfig(data, project).standardsEnforce !== false);
             broadcast("inject", { config: true });
           }
           return Response.json({ ok: true });

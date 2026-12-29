@@ -150,6 +150,15 @@ describe("release guard — the open list", () => {
     expect(again.code).toBe(0);
   });
 
+  test("work opened after the briefing blocks the re-issue in the same session", async () => {
+    openReply = { project: "p", items: [] };
+    const first = await runHook("git push --tags");
+    expect(ackFor(first.sid)).toBe(true);
+    openReply = { project: "p", items: [{ num: 5, tag: "todo", content: "opened since" }] };
+    const second = await runHook("git push --tags", { sid: first.sid });
+    expect([second.code, second.err.includes("#5 opened since")]).toEqual([2, true]);
+  });
+
   test("daemon down: refused, NO ack, and refused again on re-issue", async () => {
     const dead = 1;   // nothing listens on port 1
     const first = await runHook("gh release create v9.9.9", { port: dead });

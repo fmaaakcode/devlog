@@ -180,7 +180,7 @@ describe("the sender learns what happened", () => {
     acceptMessage(d, "helper", 10, "bug");
     expect(outcomeOf(d, m).state).toBe("accepted");
     d.tags.push({ id: "c", project: "helper", tag: "bug fix", content: "#10", cause: "مهلة قصيرة", timestamp: "2099-01-01T00:00:00Z" });
-    expect(outcomeOf(d, m)).toEqual({ state: "fixed", settled: true, detail: "مهلة قصيرة" });
+    expect(outcomeOf(d, m)).toEqual({ state: "fixed", settled: true, detail: "مهلة قصيرة", at: d.tags.at(-1)?.timestamp as string });
     d.tags.push({ id: "r", project: "helper", tag: "release", content: "v3.85.1 — إصلاح", timestamp: "2099-01-02T00:00:00Z" });
     expect(outcomeOf(d, m).version).toBe("v3.85.1");
   });

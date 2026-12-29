@@ -102,7 +102,7 @@ function findCloser(
   const list = e.byText.get(normalizeTagContent(opener.content)) ?? [];
   const from = tsOf(opener);
   const after = list.filter(c => tsOf(c) >= from);
-  const byT = after.find(c => !used.has(c.id)) ?? after[0] ?? list[list.length - 1];
+  const byT = after.find(c => !used.has(c.id)) ?? after[0];   // never one from before the item was opened
   if (byT) used.add(byT.id);
   const byN = typeof opener.num === "number" ? e.byNum.get(opener.num) : undefined;
   if (byT && byN) return tsOf(byT) >= tsOf(byN) ? byT : byN;
@@ -170,7 +170,7 @@ export function closedItems(data: DevLogData, project: string): ClosedItem[] {
       if (typeof s.num !== "number") continue;
       if (openStepNums.has(s.num)) continue;                       // still open
       if (!isStepClosed(s) && !closedByDone.has(s.num)) continue;  // neither closed nor #N-closed
-      const closer = findCloser(closerIdx, planGroup, { content: s.text, num: s.num }, used);
+      const closer = findCloser(closerIdx, planGroup, { content: s.text, num: s.num, timestamp: plan.timestamp }, used);
       out.push({
         num: s.num, kind: "plan-step", text: s.text, planTitle: plan.title, openedAt: plan.timestamp,
         closedBy: closer?.tag ?? "plan-complete", closedAt: closer?.timestamp, closerText: closer?.content,

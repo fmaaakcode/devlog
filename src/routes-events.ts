@@ -7,6 +7,7 @@
 // isRealCwd, MANIFEST_FILES) stay in server.ts and are injected via deps; the rest
 // are shared imports. Spread into server.ts's routeDefs.
 
+import { lineDelta } from "./line-delta";
 import { loadData, withData } from "./data";
 import { resolveProjectFor } from "./project-resolve";
 import { applyRelocation, ensureProjectIdentity } from "./project-identity";
@@ -235,7 +236,8 @@ export function makeEventRoutes({ pushEvent, scheduleRescan, isRealCwd, MANIFEST
           return await withData(async (data) => {
             const attrCwd = attributionCwd(req.headers.get("x-devlog-project-dir") || "", body.cwd || "", isRealCwd);
             const { name: project } = resolveProjectFor(data, attrCwd);
-            const events = data.events.filter(e => e.session_id === sessionId);
+            // Its own previous summary is no work of the session.
+            const events = data.events.filter(e => e.session_id === sessionId && e.type !== "session-summary");
             if (events.length === 0) return Response.json({ ok: true, empty: true });
 
             const timestamps = events.map(e => +new Date(e.timestamp)).sort((a, b) => a - b);
@@ -249,12 +251,9 @@ export function makeEventRoutes({ pushEvent, scheduleRescan, isRealCwd, MANIFEST
             for (const e of withShellWrites(events, data.projects[project]?.path)) {
               if ((e.type === "change" || e.type === "create") && e.file_path) {
                 files.add(normalizeSlashes(e.file_path));
-                const a = (typeof e.lines_added === "number") ? e.lines_added
-                  : (e.type === "create" ? (e.content?.split("\n").length || 0) : (e.new_string?.split("\n").length || 0));
-                const r = (typeof e.lines_removed === "number") ? e.lines_removed
-                  : (e.type === "create" ? 0 : (e.old_string?.split("\n").length || 0));
-                added += a;
-                removed += r;
+                const delta = lineDelta(e);
+                added += delta.added;
+                removed += delta.removed;
               }
             }
 

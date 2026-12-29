@@ -1,8 +1,11 @@
+import { lineDelta } from "./line-delta";
 import { mkdir } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DevLogData, ProjectProfile, TagEntry, EventEntry } from "./types";
 import { isPathInside, makeAbsenceJudge, normalizeSlashes, pathsEqual } from "./path-utils";
 import { diskExists } from "./disk-probe";
+import { atomicWriteText } from "./atomic-write";
 import { isStepClosed, normalizeTagContent, openTodos, openBugs } from "./data";
 import { pairFixes, toItems, type ReleaseItem } from "./release-items";
 import { currentLang } from "./i18n";
@@ -111,11 +114,6 @@ interface DiffStats {
  *  path-utils.makeAbsenceJudge — shared with ask:why and «الأكثر كسرًا» (#858). */
 type AbsenceJudge = (abs: string) => true | undefined;
 
-function lineCount(s: string | undefined | null): number {
-  if (typeof s !== "string" || s.length === 0) return 0;
-  return s.split("\n").length;
-}
-
 /**
  * Per-file line stats for one release window.
  *
@@ -159,14 +157,7 @@ function computeDiff(events: EventEntry[], project: string, start: number, end: 
     }
     if (!absFor.has(key) && /^(?:[a-zA-Z]:)?\//.test(abs)) absFor.set(key, abs);
     const f = byFile.get(key) || { added: 0, removed: 0, edits: 0 };
-    // Prefer pre-computed counts (warm/cold retention), else derive from
-    // captured strings (hot events still hold the raw content).
-    const added = (typeof e.lines_added === "number")
-      ? e.lines_added
-      : (e.type === "create" ? lineCount(e.content) : lineCount(e.new_string));
-    const removed = (typeof e.lines_removed === "number")
-      ? e.lines_removed
-      : (e.type === "create" ? 0 : lineCount(e.old_string));
+    const { added, removed } = lineDelta(e);
     f.added += added;
     f.removed += removed;
     f.edits += 1;
@@ -442,11 +433,11 @@ export function collectRelease(data: DevLogData, projectName: string, target: Ta
   const inRange = (kinds: string[]) => tagsInRange(data.tags, projectName, start, end, kinds);
   const items = (kinds: string[]) => toItems(inRange(kinds), p.path);
 
-  const releases = projectTags
-    .filter(t => t.tag === "release")
-    .sort((a, b) => +new Date(a.timestamp) - +new Date(b.timestamp));
-  const prevIdx = releases.findIndex(r => r.timestamp === target.timestamp) - 1;
-  const prev = prevIdx >= 0 ? releases[prevIdx] : null;
+  // By time, not by finding the target in the log: the next-release preview is
+  // not in it, and must still link to the last page under its recorded name.
+  const prev = projectTags
+    .filter(t => t.tag === "release" && +new Date(t.timestamp) < end)
+    .sort((a, b) => +new Date(a.timestamp) - +new Date(b.timestamp)).pop();
 
   // «قادم» snapshot: the deferred items open right now (release time).
   const upcoming: NonNullable<ReleaseFacts["upcoming"]> = [
@@ -516,7 +507,7 @@ export function generateReleaseHtml(data: DevLogData, projectName: string, targe
  *  instead of whatever a possibly-pruned store recomputes. `opts.banner` is
  *  trusted HTML injected at the top of the page (the live next-release preview
  *  marks itself with it, #490); baked pages pass nothing. */
-export function renderReleaseHtml(facts: ReleaseFacts, opts?: { banner?: string }): string {
+export function renderReleaseHtml(facts: ReleaseFacts, opts?: { banner?: string; linkPrev?: boolean }): string {
   const { project: projectName, version, summary, prevVersion, context } = facts;
   const contextLine = context.sessions > 0
     ? `<span><b>${L("Context", "السياق")}:</b> ${L("developed over", "طُوِّر خلال")} ${countPhrase(context.days, ["one day", "days"], ["يوم واحد", "يومين", "أيام", "يومًا"])} ${L("across", "عبر")} ${countPhrase(context.sessions, ["one session", "sessions"], ["جلسة واحدة", "جلستين", "جلسات", "جلسة"])}</span>`
@@ -537,7 +528,7 @@ ${opts?.banner ?? ""}
     ${summary ? `<p class="dl-release-summary">${esc(summary)}</p>` : ""}
     <div class="dl-release-meta">
       <span><b>${L("Date", "التاريخ")}:</b> <time datetime="${esc(isoDay(facts.date))}">${esc(fmtDate(facts.date))}</time></span>
-      ${prevVersion ? `<span><b>${L("Previous release", "الإصدار السابق")}:</b> <a href="${esc(safeVerSlug(prevVersion))}.html" data-version="${esc(prevVersion)}">${esc(prevVersion)}</a></span>` : ""}
+      ${prevVersion ? `<span><b>${L("Previous release", "الإصدار السابق")}:</b> ${opts?.linkPrev === false ? esc(prevVersion) : `<a href="${esc(safeVerSlug(prevVersion))}.html" data-version="${esc(prevVersion)}">${esc(prevVersion)}</a>`}</span>` : ""}
       ${contextLine}
     </div>
   </header>
@@ -722,27 +713,38 @@ export async function writeReleaseHtml(data: DevLogData, projectName: string, ta
   // erase history the store no longer holds — adopt the previously persisted
   // facts instead. (The 2026-07-06 bulk regen wiped 58 baked diff tables this
   // way; the JSON twin is now the durable record that makes regen lossless.)
-  try {
-    const prev = await Bun.file(join(dir, `${slug}.json`)).json();
-    if (facts.diff.filesChanged === 0
-        && typeof prev?.diff?.filesChanged === "number" && prev.diff.filesChanged > 0) {
-      facts.diff = prev.diff;
-      if ((prev.context?.sessions ?? 0) > facts.context.sessions) facts.context = prev.context;
+  const path = join(dir, `${slug}.html`);
+  const twin = join(dir, `${slug}.json`);
+  if (existsSync(twin)) {
+    let prev: Partial<ReleaseFacts> | null = null;
+    try { prev = JSON.parse(readFileSync(twin, "utf8")); } catch (e) {
+      // Nothing to recompute from and nothing readable to adopt: the page on disk
+      // is the last record of those numbers, so it stays.
+      if (facts.diff.filesChanged === 0 && existsSync(path)) {
+        console.error(`[release page] ${twin} is unreadable and its events are gone — the page is left as it is: ${(e as Error)?.message}`);
+        return path;
+      }
     }
-    // The «قادم» snapshot is frozen at first bake: a regen months later would
-    // otherwise overwrite "what was promised then" with "what is deferred now".
-    if (Array.isArray(prev?.upcoming)) {
-      if (prev.upcoming.length) facts.upcoming = prev.upcoming;
+    if (prev) {
+      // Losing PART of the events shrinks the numbers just as losing all empties them.
+      const size = (d?: DiffStats) => [d?.filesChanged ?? 0, (d?.added ?? 0) + (d?.removed ?? 0)];
+      const [was, now] = [size(prev.diff), size(facts.diff)];
+      if (prev.diff && (was[0] > now[0] || (was[0] === now[0] && was[1] > now[1]))) facts.diff = prev.diff;
+      if (prev.context && prev.context.sessions > facts.context.sessions) facts.context = prev.context;
+      // The «قادم» snapshot is frozen at first bake: a regen months later would
+      // otherwise overwrite "what was promised then" with "what is deferred now".
+      // No list then means nothing was promised, not that nobody looked.
+      if (prev.upcoming?.length) facts.upcoming = prev.upcoming;
       else delete facts.upcoming;
     }
-  } catch { /* no prior json — a fresh release, nothing to preserve */ }
+  }
 
-  const path = join(dir, `${slug}.html`);
-  await Bun.write(path, renderReleaseHtml(facts));
   // Machine-readable twin (vX.Y.Z.json) — the SAME adopted facts the HTML
   // rendered from, so an agent reads the release without scraping markup and
-  // the next regeneration finds the preserved diff here.
-  await Bun.write(join(dir, `${slug}.json`), JSON.stringify(facts, null, 2));
+  // the next regeneration finds the preserved diff here. Written first: a page
+  // whose twin failed would have nothing to protect it on the next bake.
+  await atomicWriteText(twin, JSON.stringify(facts, null, 2));
+  await atomicWriteText(path, renderReleaseHtml(facts));
   await writeReleaseIndex(data, projectName);
   await writeManifest(data, projectName);
   return path;

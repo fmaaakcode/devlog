@@ -39,6 +39,27 @@ export function fileMatches(stored: string, query: string): boolean {
   return s.endsWith(`/${q}`);
 }
 
+/** Does a stored path name THIS file of the project? An absolute query is that
+ *  file only. A relative one is read from the project root when that file is
+ *  known — `exists`, or on record — so `core.ts` never collects `src/core.ts`
+ *  (#1515); a short name that is no root file still matches by its ending, and
+ *  so do paths stored under another root (an import, a moved folder). */
+export function fileMatcher(data: DevLogData, project: string, query: string, exists = false): (stored: string) => boolean {
+  const low = (p: string) => norm(p).toLowerCase();
+  const isAbs = (p: string) => /^([a-z]:)?\//.test(p);
+  const root = low(data.projects[project]?.path || "").replace(/\/+$/, "");
+  const q = low(query).replace(/^\.\//, "");
+  if (!q || !root) return s => fileMatches(s, query);
+  const inRoot = (p: string) => p.startsWith(`${root}/`);
+  if (isAbs(q)) return s => { const p = low(s); return p === q || (inRoot(q) && p === q.slice(root.length + 1)); };
+  const full = `${root}/${q}`;
+  const known = exists
+    || data.tags.some(t => t.project === project && t.files?.some(f => low(f) === full))
+    || data.events.some(e => e.project === project && !!e.file_path && low(e.file_path) === full);
+  if (!known) return s => fileMatches(s, q);
+  return s => { const p = low(s); return p === full || p === q || (isAbs(p) && !inRoot(p) && fileMatches(p, q)); };
+}
+
 // ─── Session story memory (audit 2026-08-13, أ‑5) ────────────────────────────
 // "A file's story injects at most once per session" used to be checked against
 // data.injections — an array trimmed to its last 100 entries GLOBALLY across
@@ -113,8 +134,7 @@ export function sessionTouchedFiles(data: DevLogData, sessionId: string | undefi
     const ms = +new Date(t.timestamp) || 0;
     if (ms > since) since = ms;
   }
-  const seen = new Set<string>();
-  const files: string[] = [];
+  const files = new Map<string, string>();   // in order of the LAST edit
   // Shell writes count too (shell-write-events): resolved against the project
   // root so a `sed -i src/x.ts` links the same file an Edit would.
   for (const e of withShellWrites(data.events, data.projects[project]?.path)) {
@@ -124,11 +144,10 @@ export function sessionTouchedFiles(data: DevLogData, sessionId: string | undefi
     const f = norm(e.file_path);
     if (isNoisePath(f)) continue;
     const key = f.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    files.push(f);
+    files.delete(key);
+    files.set(key, f);
   }
-  return files.slice(-MAX_LINKED_FILES);
+  return [...files.values()].slice(-MAX_LINKED_FILES);
 }
 
 export interface FileStory {
@@ -140,13 +159,14 @@ export interface FileStory {
 }
 
 export function buildFileStory(data: DevLogData, project: string, filePath: string): FileStory {
+  const isIt = fileMatcher(data, project, filePath);
   const tags = data.tags
-    .filter(t => t.project === project && t.files?.some(f => fileMatches(f, filePath)))
+    .filter(t => t.project === project && t.files?.some(isIt))
     .reverse();
   const events = withShellWrites(data.events, data.projects[project]?.path)
     .filter(e => e.project === project
       && (e.type === "change" || e.type === "create")
-      && !!e.file_path && fileMatches(e.file_path, filePath))
+      && !!e.file_path && isIt(e.file_path))
     .reverse();
   return { file: norm(filePath), tags, events };
 }

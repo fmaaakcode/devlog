@@ -20,7 +20,7 @@
 // a new layout, this is the file that must learn it too.
 
 import { readdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { MANIFEST_FILES, nestedManifestDirs } from "./manifest-dirs";
 import { isWorkflowFile, workflowDir } from "./ci-toolchain";
 import { NUGET_LOCKFILE, NUGET_SHARED_FILES, isNugetManifest } from "./nuget-deps";
@@ -53,6 +53,31 @@ export function isFreshnessHit(root: string, dir: string, name: string): boolean
 }
 
 const listDirSafe = (dir: string): string[] => { try { return readdirSync(dir); } catch { return []; } };
+
+type StatMs = (path: string) => Promise<number | null>;
+export const fileMtime: StatMs = async p => (await Bun.file(p).stat().catch(() => null))?.mtimeMs ?? null;
+
+/** Every freshness-relevant file under `root` with its modification time, keyed by
+ *  its path inside the project. */
+export async function manifestStamps(root: string, statMs: StatMs = fileMtime, listDir: (dir: string) => string[] = listDirSafe): Promise<Record<string, number>> {
+  const wf = workflowDir(root);
+  const paths = [
+    ...freshnessDirs(root).flatMap(dir => [...new Set([...FRESHNESS_FILES, ...listDir(dir).filter(isNugetManifest)])].map(f => join(dir, f))),
+    ...listDir(wf).filter(isWorkflowFile).map(n => join(wf, n)),
+  ];
+  const times = await Promise.all(paths.map(p => statMs(p)));
+  return Object.fromEntries(paths.flatMap((p, i) => (times[i] === null ? [] : [[relative(root, p).replaceAll("\\", "/"), times[i] as number]])));
+}
+
+/** What moved since `stamps` were taken — by comparison, not by age: a deleted file
+ *  has no time at all, and a restored one an old time, so "newer than the last
+ *  scan" missed both. Null when nothing did, or when the project folder itself is
+ *  out of reach (an unplugged drive deleted nothing). */
+export async function changedStamp(root: string, stamps: Record<string, number>, statMs: StatMs = fileMtime): Promise<string | null> {
+  if ((await statMs(root)) === null) return null;
+  const now = await manifestStamps(root, statMs);
+  return [...Object.keys(now), ...Object.keys(stamps)].find(k => now[k] !== stamps[k]) ?? null;
+}
 
 /**
  * The first freshness-relevant file modified after `sinceMs`, or null when the

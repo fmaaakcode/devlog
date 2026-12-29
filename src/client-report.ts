@@ -12,6 +12,7 @@
 // Same dual-language policy as inject.ts: English by default, Arabic when
 // DEVLOG_LANG=ar (the report language follows the developer's working language).
 
+import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { atomicWriteText } from "./atomic-write";
 import { join } from "node:path";
@@ -51,6 +52,8 @@ export interface ClientReportFacts {
     runtime: string;
     libsTotal: number;
     libsOutdated: number;
+    /** Every counted library was checked and is on its newest version. */
+    libsCurrent: boolean;
     securityOpen: number;
     vulnScanDate: string;
   };
@@ -96,6 +99,10 @@ export function collectClientReport(data: DevLogData, project: string): ClientRe
     openBugs(tags).filter(t => !t.upcoming).length +
     openPlanSteps(data, project).filter(s => !s.planUpcoming).length;
 
+  // One set of libraries for every number in the line: what the product runs on.
+  const libs = (p.libraries || []).filter(l => !l.dev);
+  const libNames = new Set(libs.map(l => l.name));
+
   return {
     project,
     description: p.description || "",
@@ -112,8 +119,9 @@ export function collectClientReport(data: DevLogData, project: string): ClientRe
       language: p.language || "",
       framework: p.framework || "",
       runtime: p.runtime ? `${p.runtime.name} ${p.runtime.version}` : "",
-      libsTotal: (p.libraries || []).filter(l => !l.dev).length,
-      libsOutdated: openOutdatedLibs(p).length,
+      libsTotal: libs.length,
+      libsOutdated: openOutdatedLibs(p).filter(l => libNames.has(l.name)).length,
+      libsCurrent: libs.every(l => p.vulnResults?.[l.name]?.isLatest === true),
       securityOpen: openSecurity(tags).length,
       vulnScanDate: p.vulnScanDate || "",
     },
@@ -253,8 +261,10 @@ ${techLine}
     ? (f.stack.libsOutdated
       ? L(`Built on ${f.stack.libsTotal} third-party libraries; ${f.stack.libsOutdated} have a newer version available (scheduled maintenance).`,
           `مبني على ${f.stack.libsTotal} مكتبة؛ ${f.stack.libsOutdated} منها لها إصدار أحدث متاح (صيانة مجدولة).`)
-      : L(`Built on ${f.stack.libsTotal} third-party libraries, all up to date.`,
-          `مبني على ${f.stack.libsTotal} مكتبة، كلها محدّثة.`))
+      : f.stack.libsCurrent
+      ? L(`Built on ${f.stack.libsTotal} third-party libraries, all up to date.`,
+          `مبني على ${f.stack.libsTotal} مكتبة، كلها محدّثة.`)
+      : L(`Built on ${f.stack.libsTotal} third-party libraries.`, `مبني على ${f.stack.libsTotal} مكتبة.`))
     : "";
   // Reassurance-level only: a count and a scan date. Never advisory IDs,
   // package names or severities — that detail stays inside the team.
@@ -306,6 +316,8 @@ ${reliabilitySection}
 export async function writeClientReport(data: DevLogData, project: string): Promise<string> {
   const p = data.projects[project];
   if (!p?.path) throw new Error(`project path missing: ${project}`);
+  // Same rule as every other export (#1058): never bring back a deleted folder.
+  if (!existsSync(p.path)) throw new Error(`project folder missing: ${p.path}`);
   const html = renderClientReportHtml(collectClientReport(data, project));
   const dir = join(p.path, ".devlog");
   await mkdir(dir, { recursive: true });

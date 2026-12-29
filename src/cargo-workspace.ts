@@ -1,9 +1,9 @@
 // Shared Cargo.toml helpers used by BOTH the dependency scanner (scanner.ts →
 // OSV vuln scan) and the release version writer (version-writer.ts →
-// workspace-aware Cargo.lock sync). Line-oriented on purpose — DevLog carries
-// zero runtime deps, so no TOML library; the regexes cover the layouts Cargo
-// itself emits and documents.
+// workspace-aware Cargo.lock sync). Read with Bun's own TOML parser; the
+// line-oriented regexes stay for a manifest caught mid-edit, which is not TOML yet.
 
+import { parseToml, tomlTable, type TomlTable } from "./toml";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -48,6 +48,27 @@ export function classifyDepHeader(header: string): { dev: boolean; single?: stri
  * skipped — the caller resolves exact versions from Cargo.lock afterwards.
  */
 export function parseCargoDeps(text: string): CargoDep[] {
+  const toml = parseToml(text);
+  return toml ? tomlDeps(toml) : lineDeps(text);
+}
+
+/** The dependency tables of `table`, then of its `[workspace]` and `[target.*]`. A
+ *  renamed dependency counts under the package it really is. */
+function tomlDeps(table: TomlTable): CargoDep[] {
+  const out: CargoDep[] = [];
+  for (const [key, value] of Object.entries(table)) {
+    const cls = classifyDepHeader(key);
+    for (const [name, spec] of cls ? Object.entries(tomlTable(value)) : []) {
+      const { version, package: real } = typeof spec === "string" ? { version: spec, package: undefined } : tomlTable(spec);
+      if (typeof version === "string" && version) out.push({ name: typeof real === "string" ? real : name, version, dev: cls?.dev ?? false });
+    }
+    if (key === "workspace") out.push(...tomlDeps({ dependencies: tomlTable(value).dependencies }));
+    if (key === "target") for (const t of Object.values(tomlTable(value))) out.push(...tomlDeps(tomlTable(t)));
+  }
+  return out;
+}
+
+function lineDeps(text: string): CargoDep[] {
   const out: CargoDep[] = [];
   const boundaries: { header: string | null; start: number; contentStart: number }[] = [];
   for (const m of text.matchAll(/^[ \t]*\[[^\n]*$/gm)) {
@@ -64,16 +85,16 @@ export function parseCargoDeps(text: string): CargoDep[] {
     if (cls.single) {
       // Section form: the version lives on its own line inside the block;
       // `workspace = true` inheritance has no version here → skipped.
-      const v = block.match(/^[ \t]*version\s*=\s*"([^"]+)"/m);
+      const v = block.match(/^[ \t]*version\s*=\s*["']([^"']+)["']/m);
       if (v) out.push({ name: cls.single, version: v[1], dev: cls.dev });
       continue;
     }
     for (const line of block.split("\n")) {
       const t = line.trim();
       if (!t || t.startsWith("#")) continue;
-      const dm = t.match(/^([a-zA-Z0-9_-]+)\s*=\s*"([^"]+)"/) ||
-                 t.match(/^([a-zA-Z0-9_-]+)\s*=\s*\{.*version\s*=\s*"([^"]+)"/) ||
-                 t.match(/^([a-zA-Z0-9_-]+)\.version\s*=\s*"([^"]+)"/);
+      const dm = t.match(/^([a-zA-Z0-9_-]+)\s*=\s*["']([^"']+)["']/) ||
+                 t.match(/^([a-zA-Z0-9_-]+)\s*=\s*\{[^}#]*version\s*=\s*["']([^"']+)["']/) ||
+                 t.match(/^([a-zA-Z0-9_-]+)\.version\s*=\s*["']([^"']+)["']/);
       if (dm) out.push({ name: dm[1], version: dm[2], dev: cls.dev });
     }
   }
@@ -81,6 +102,11 @@ export function parseCargoDeps(text: string): CargoDep[] {
 }
 
 function parseWorkspaceStringArray(rootText: string, key: string): string[] {
+  const toml = parseToml(rootText);
+  if (toml) {
+    const list = tomlTable(toml.workspace)[key];
+    return Array.isArray(list) ? list.filter((x): x is string => typeof x === "string").map(p => p.replace(/^(?:\.\/)+/, "")).filter(Boolean) : [];
+  }
   const wsBlock = rootText.match(/\[workspace\][\s\S]*?(?=\n\[|$)/);
   if (!wsBlock) return [];
   // Anchored to the start of a line: bare `members\s*=` also matched inside

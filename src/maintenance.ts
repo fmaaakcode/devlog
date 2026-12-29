@@ -45,7 +45,7 @@ export function orphanCounts(data: DevLogData): Map<string, OrphanCount> {
   // is a wounded registry (projects.json quarantined at load, or stores restored
   // before it), not a world where every project was deleted. Judging that state
   // would report every live project as an orphan and offer a full-store sweep.
-  if (registered.size === 0 && (data.tags.length || data.events.length || data.plans.length || data.worklog.length)) {
+  if (registered.size === 0 && (data.tags.length || data.events.length || data.plans.length || data.worklog.length || data.prompts?.length)) {
     return new Map();
   }
   const counts = new Map<string, OrphanCount>();
@@ -142,7 +142,7 @@ export async function cleanupOldBackups(dataDir: string, maxAgeDays = 30): Promi
   const cutoff = Date.now() - maxAgeDays * 24 * 60 * 60 * 1000;
   let removed = 0;
   for (const f of entries) {
-    if (!f.includes(".bak")) continue;
+    if (!/\.bak(?:$|-)/.test(f)) continue;   // report.bakery.txt is nobody's backup
     const fp = join(dataDir, f);
     try {
       if ((await stat(fp)).mtimeMs < cutoff) { await unlink(fp); removed++; }
@@ -223,7 +223,8 @@ export const TOMBSTONE_MS = 30 * 24 * 3600 * 1000;
  *  hiccup must never qualify a live project for deletion. Injectable for tests. */
 export function isTombstone(project: ProjectProfile, maxAgeMs = TOMBSTONE_MS, exists: ExistsProbe = diskExists): boolean {
   if (!project.disconnectedSince) return false;
-  if (Date.now() - new Date(project.disconnectedSince).getTime() <= maxAgeMs) return false;
+  // An unreadable date gives NaN, which must not pass for "long enough ago".
+  if (!(Date.now() - Date.parse(project.disconnectedSince) > maxAgeMs)) return false;
   return !!project.path && !exists(project.path);
 }
 

@@ -11,7 +11,7 @@
 // Anything short of a full identity match — connection refused, timeout, other
 // pid, other dir — means the lock is stale and the caller may take over.
 
-import { readFileSync, writeFileSync, rmSync, existsSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 export interface DaemonLockInfo {
@@ -45,26 +45,50 @@ async function lockIsLive(holder: DaemonLockInfo, dataDir: string): Promise<bool
   }
 }
 
+function readHolder(file: string): DaemonLockInfo | null {
+  try { return JSON.parse(readFileSync(file, "utf8")) as DaemonLockInfo; }
+  catch { return null; }   // absent, unreadable or garbled → nobody to respect
+}
+
+/** A daemon takes the lock before it listens, so for its first moments it answers
+ *  no probe. Its process running + a fresh lock = starting up, not abandoned. */
+const STARTING_MS = 10_000;
+function isStarting(holder: DaemonLockInfo): boolean {
+  const age = Date.now() - Date.parse(holder.startedAt);
+  if (!(age >= 0 && age < STARTING_MS)) return false;
+  try { process.kill(holder.pid, 0); return true; }
+  catch (e) { return (e as { code?: string })?.code === "EPERM"; }
+}
+
 /**
  * Take the single-writer lock for `dataDir`, or report the live holder.
- * Stale locks (dead process, freed port, foreign server) are overwritten.
- * Best-effort on write: an unwritable data dir must not block the daemon —
- * the lock is a guard against misconfiguration, not a correctness primitive.
+ * Stale locks (dead process, freed port, foreign server) are overwritten; a
+ * holder that is still starting is waited for. The folder is created first: on
+ * a first run it did not exist, the write failed silently, and two daemons each
+ * believed they were alone. Best-effort on write: a folder that cannot be
+ * written must not block the daemon (it cannot save there either).
  */
 export async function acquireDaemonLock(dataDir: string, port: number): Promise<{ ok: true } | { ok: false; holder: DaemonLockInfo }> {
   const file = daemonLockPath(dataDir);
-  try {
-    if (existsSync(file)) {
-      const holder = JSON.parse(readFileSync(file, "utf8")) as DaemonLockInfo;
-      if (holder.pid !== process.pid && await lockIsLive(holder, dataDir)) {
-        return { ok: false, holder };
-      }
+  for (;;) {
+    const holder = readHolder(file);
+    if (holder && holder.pid !== process.pid) {
+      if (await lockIsLive(holder, dataDir)) return { ok: false, holder };
+      if (isStarting(holder)) { await Bun.sleep(150); continue; }
+      if (readHolder(file)?.pid !== holder.pid) continue;   // someone took it during the probe
     }
-  } catch { /* unreadable/garbled lock → stale, take over */ }
-  try {
-    writeFileSync(file, JSON.stringify({ pid: process.pid, port, dataDir, startedAt: new Date().toISOString() } satisfies DaemonLockInfo));
-  } catch { /* read-only data dir — still fine for this run */ }
-  return { ok: true };
+    try {
+      mkdirSync(dataDir, { recursive: true });
+      writeFileSync(file, JSON.stringify({ pid: process.pid, port, dataDir, startedAt: new Date().toISOString() } satisfies DaemonLockInfo));
+    } catch (e) {
+      console.error(`[lock] cannot write ${file} (${(e as Error)?.message}) — running without the single-daemon guard`);
+      return { ok: true };
+    }
+    // Two daemons can reach the write together; the last one owns the file, the
+    // other sees that here and goes back to waiting on it.
+    await Bun.sleep(60);
+    if (readHolder(file)?.pid === process.pid) return { ok: true };
+  }
 }
 
 /** Delete the lock iff THIS process owns it — ordering-safe during restart,

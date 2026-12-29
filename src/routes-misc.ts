@@ -6,7 +6,7 @@
 // machines). All shared imports, so makeMiscRoutes() takes no injected
 // server state. Spread into server.ts's routeDefs.
 
-import { loadData, withData, cleanupMissingProjects, DATA_DIR, PORT, PLUGIN_MODE } from "./data";
+import { emptyData, loadData, withData, cleanupMissingProjects, DATA_DIR, PORT, PLUGIN_MODE } from "./data";
 import { buildExportBundle, validateBundle, applyImportBundle, mergeArchiveBundle, type TransferBundle } from "./project-transfer";
 import { backupStores } from "./maintenance";
 import { clearArchive } from "./event-archive";
@@ -113,15 +113,9 @@ export function makeMiscRoutes(): Record<string, unknown> {
         // then resumed and wrote its stale snapshot BACK over the wipe (the
         // client had already seen ok:true).
         await withData(async (data) => {
-          data.projects = {}; data.events = []; data.tags = []; data.plans = [];
-          data.worklog = []; data.injections = []; data.descendants = [];
-          data.projectInjectionConfigs = {};
-          data.injectionConfig = {};   // no deltas = every setting on its default (#810)
-          data.rejections = []; data.migrations = {};
-          data.prompts = [];   // the user's own words — the one meta.json field the wipe skipped (#1060)
-          // Without this, a re-sent old tag batch after a full wipe is dropped
-          // as "already-processed replay" — clear must actually mean zero.
-          data.processedBatches = [];
+          // Every field, from the one definition of empty: a hand-kept list here
+          // missed prompts (#1060), then messages and standing orders.
+          Object.assign(data, emptyData());
         });
         // The stores outside meta/tags/events/plans/projects (#1060): every cold
         // archive month + the undo trail, and the rule-telemetry JSONL. Left

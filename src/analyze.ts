@@ -36,7 +36,8 @@ const L = <T>(en: T, ar: T): T => (currentLang() === "ar" ? ar : en);
 import { CONTENT_PATTERNS, corroboratedPatterns } from "./analyze-patterns";
 import { describeFile, filePurposeFromHeader } from "./file-purpose";
 import { softFail } from "./soft-fail";
-import { stripCodeComments } from "./code-comments";
+import { codeViews } from "./code-comments";
+import { extractDataTypes, extractImports } from "./analyze-extract";
 import { buildFileIndex, resolveImports } from "./import-resolve";
 import { extractThreads, extractSecurity } from "./analyze-signals";
 import { ANALYZE_SKIP_DIRS, isTestFile, readDevignore } from "./skip-dirs";
@@ -59,6 +60,9 @@ const MAX_WALK_DEPTH = 8;
 // here like in the other two walkers, so repo-specific noise (audit reports,
 // scratch folders) has one switch instead of a hardcoded name.
 const SKIP_DIRS = ANALYZE_SKIP_DIRS;
+// Module spellings of the same two languages: read as what they are.
+const EXT_ALIAS: Record<string, string> = { mjs: "js", cjs: "js", mts: "ts", cts: "ts" };
+const extOf = (path: string): string => { const e = extname(path).toLowerCase().replace(".", ""); return EXT_ALIAS[e] ?? e; };
 const SOURCE_EXT = new Set(["ts", "tsx", "js", "jsx", "py", "rs", "go", "java", "kt", "cs", "cpp", "c", "cc", "cxx", "h", "hpp", "hxx", "rb", "php", "swift", "dart", "vue", "svelte", "css", "html", "htm", "cu", "cuh"]);
 
 export interface FunctionInfo {
@@ -161,59 +165,13 @@ async function collectSourceFiles(dir: string, base: string, skipLib: boolean, s
         // (`x.test.ts`, `x_test.go`, `test_x.py`), which the folder rule
         // never saw and which charted a suite as the most-depended-on
         // production code (F-5.6).
-        if (/\.min\.\w+$|\.bundle\.\w+$|\.map$|\.d\.ts$/i.test(entry.name)) continue;
+        if (/\.min\.\w+$|\.bundle\.\w+$|\.map$|\.d\.[cm]?ts$/i.test(entry.name)) continue;
         if (isTestFile(entry.name)) continue;
-        const ext = extname(entry.name).toLowerCase().replace(".", "");
-        if (SOURCE_EXT.has(ext)) files.push(full);
+        if (SOURCE_EXT.has(extOf(entry.name))) files.push(full);
       }
     }
   } catch (e) { softFail(`analyze.collectSourceFiles(${dir})`, e); } // unreadable dir → return what we collected
   return files;
-}
-
-function extractImports(content: string, ext: string): string[] {
-  const imports: string[] = [];
-  if (["ts", "tsx", "js", "jsx", "vue", "svelte"].includes(ext)) {
-    // The import clause is identifiers / `{…}` / `*` / `as` / commas and
-    // whitespace — including NEWLINES: `.*?` without a multiline flag never
-    // crossed a line, so every formatter-wrapped import lost its edge (#1075).
-    // Bounding the clause to those shapes (instead of `[\s\S]*?`) keeps a stray
-    // `export` far above from spanning down to an unrelated `from`. Each
-    // alternative is anchored with a lookahead so a word or a whitespace run can
-    // be consumed exactly one way — without that the clause backtracked
-    // exponentially on `export const …` blocks that never reach a `from`.
-    const LOCAL = String.raw`((?:\.|\$lib\/|@\/|~\/)[^'"\n]+)`;
-    const CLAUSE = String.raw`(?:[\w$*]+(?![\w$*])|\{[^}]*\}|,|\s+(?!\s))*?`;
-    for (const m of content.matchAll(new RegExp(String.raw`(?:^|[;}\s])(?:import|export)\s+(?:type\s+)?${CLAUSE}\s*from\s+['"]${LOCAL}['"]`, "g"))) {
-      imports.push(m[1]);
-    }
-    // Side-effect imports and dynamic import()
-    for (const m of content.matchAll(new RegExp(String.raw`(?:^|[;}\s])import\s+['"]${LOCAL}['"]`, "g"))) imports.push(m[1]);
-    for (const m of content.matchAll(new RegExp(String.raw`\bimport\s*\(\s*['"]${LOCAL}['"]\s*\)`, "g"))) imports.push(m[1]);
-    for (const m of content.matchAll(new RegExp(String.raw`require\s*\(\s*['"]${LOCAL}['"]\s*\)`, "g"))) {
-      imports.push(m[1]);
-    }
-  } else if (ext === "py") {
-    for (const m of content.matchAll(/^(?:from|import)\s+(\S+)/gm)) {
-      if (!m[1].startsWith("__")) imports.push(m[1]);
-    }
-  } else if (ext === "rs") {
-    // Keep the FULL path (`crate::app::state`): the old `(\w+)` kept only the
-    // first segment, so every `use` resolved to `app` (#1080).
-    for (const m of content.matchAll(/^\s*(?:pub(?:\([^)]*\))?\s+)?(?:mod|use)\s+((?:\w+::)*\w+)/gm)) {
-      imports.push(m[1]);
-    }
-  } else if (ext === "go") {
-    for (const m of content.matchAll(/import\s+(?:\w+\s+)?["']([^"']+)["']/g)) {
-      imports.push(m[1]);
-    }
-  } else if (["cpp", "cc", "cxx", "c", "h", "hpp", "hxx", "cu", "cuh"].includes(ext)) {
-    // C/C++: #include "local.h" (not <system>)
-    for (const m of content.matchAll(/^#include\s+"([^"]+)"/gm)) {
-      imports.push(m[1]);
-    }
-  }
-  return [...new Set(imports)];
 }
 
 function extractExports(content: string, ext: string): string[] {
@@ -224,6 +182,13 @@ function extractExports(content: string, ext: string): string[] {
     }
     for (const m of content.matchAll(/export\s+default\s+(?:function|class)\s+(\w+)/g)) {
       exports.push(`${m[1]} (default)`);
+    }
+    // `export { a, b as cost }`: the name others import is the last one.
+    for (const m of content.matchAll(/export\s+(?:type\s+)?\{([^}]*)\}/g)) {
+      for (const part of m[1].split(",")) {
+        const name = part.trim().split(/\s+/).pop() ?? "";
+        if (/^\w+$/.test(name) && name !== "default" && !exports.includes(name)) exports.push(name);
+      }
     }
     // Detect non-exported classes (common in client JS)
     for (const m of content.matchAll(/^class\s+(\w+)/gm)) {
@@ -298,7 +263,7 @@ function detectContext(content: string, filePath: string): "server" | "client" |
 function isLibraryFile(content: string, filePath: string, skipLib: boolean): boolean {
   // Root lib/ only — `/lib\//` anywhere also hit src/lib/, zlib/, tslib/ (#1074, #1182).
   if (skipLib && /^lib\//.test(filePath)) return true;
-  if (/vendor\/|third.?party/i.test(filePath)) return true;
+  if (/(?:^|\/)(?:vendor|third[-_ ]?party)\//i.test(filePath)) return true;   // a folder, not thirdPartyOrders.ts
   const lines = content.split("\n");
   // Very long average line = probably minified/bundled
   if (lines.length < 10 && content.length > 5000) return true;
@@ -363,7 +328,7 @@ function extractWrites(body: string): string[] {
   if (/Response\.json|return.*Response|res\.json|res\.send/.test(body)) writes.push("response");
   if (/broadcast\(/.test(body)) writes.push("websocket");
   if (/console\.log/.test(body)) writes.push("console");
-  if (/\.push\(|\.splice\(|\.filter\(.*=/.test(body)) writes.push("array mutation");
+  if (/\.push\(|\.splice\(/.test(body)) writes.push("array mutation");
   return writes;
 }
 
@@ -442,15 +407,21 @@ function detectPatterns(content: string, ctx: "server" | "client" | "shared" | "
 function extractRoutes(content: string): { method: string; path: string }[] {
   const routes: { method: string; path: string }[] = [];
   for (const m of content.matchAll(/"(\/(?:api|ws)[a-zA-Z0-9_/:.-]*)":\s*\{\s*(?:async\s+)?(GET|POST|PUT|DELETE|PATCH)/g)) {
-    if (!routes.some(r => r.path === m[1] && r.method === m[2])) {
-      routes.push({ method: m[2], path: m[1] });
+    // Every method of the route object, up to the next route key (#1518).
+    const rest = content.slice(m.index + m[0].length - m[2].length);
+    const next = rest.search(/["'`]\/[^"'`\n]*["'`]\s*:/);
+    const block = next < 0 ? rest : rest.slice(0, next);
+    const more = [...block.matchAll(/(?:^|[{},]|\n)[ \t]*(?:async\s+)?(GET|POST|PUT|DELETE|PATCH)\s*[(:]/g)].map(x => x[1]);
+    for (const method of [m[2], ...more]) {
+      if (!routes.some(r => r.path === m[1] && r.method === method)) routes.push({ method, path: m[1] });
     }
   }
-  for (const m of content.matchAll(/\.(get|post|put|delete|patch)\s*\(\s*['"](\/[^'"]+)['"]/gi)) {
-    routes.push({ method: m[1].toUpperCase(), path: m[2] });
-  }
-  for (const m of content.matchAll(/@(?:app|router)\.(get|post|put|delete|route)\s*\(\s*['"](\/[^'"]+)['"]/gi)) {
-    routes.push({ method: m[1].toUpperCase(), path: m[2] });
+  // A route is a decorator, or a call that also passes a handler: `map.get("/x")`
+  // only reads a key.
+  for (const m of content.matchAll(/(@[\w.]+)?\.(get|post|put|delete|patch|route)\s*\(\s*['"](\/[^'"]*)['"]\s*(,?)/gi)) {
+    if (!m[1] && (!m[4] || /route/i.test(m[2]))) continue;
+    const route = { method: m[2].toUpperCase(), path: m[3] };
+    if (!routes.some(r => r.path === route.path && r.method === route.method)) routes.push(route);
   }
   return routes;
 }
@@ -575,75 +546,6 @@ function extractIPC(content: string, filePath: string): IPCMessage[] {
   return messages;
 }
 
-// Extract data types (structs, enums, interfaces)
-function extractDataTypes(content: string, ext: string, filePath: string): DataType[] {
-  const types: DataType[] = [];
-  const file = filePath.split("/").pop() || filePath;
-
-  if (ext === "rs") {
-    // Rust structs
-    for (const m of content.matchAll(/(?:pub\s+)?struct\s+(\w+)\s*\{([^}]*)\}/gs)) {
-      const fields = [...m[2].matchAll(/(?:pub\s+)?(\w+)\s*:/g)].map(f => f[1]);
-      if (fields.length > 0) types.push({ name: m[1], kind: "struct", fields, file });
-    }
-    // Rust enums
-    for (const m of content.matchAll(/(?:pub\s+)?enum\s+(\w+)\s*\{([^}]*)\}/gs)) {
-      const variants = [...m[2].matchAll(/(\w+)/g)].map(v => v[1]).filter(v => v[0] === v[0].toUpperCase());
-      if (variants.length > 0) types.push({ name: m[1], kind: "enum", fields: variants, file });
-    }
-  }
-
-  if (["ts", "tsx"].includes(ext)) {
-    // TypeScript interfaces
-    for (const m of content.matchAll(/(?:export\s+)?interface\s+(\w+)\s*\{([^}]*)\}/gs)) {
-      const fields = [...m[2].matchAll(/(\w+)\s*[?:]?\s*:/g)].map(f => f[1]);
-      if (fields.length > 0) types.push({ name: m[1], kind: "interface", fields, file });
-    }
-    // TypeScript type with object shape
-    for (const m of content.matchAll(/(?:export\s+)?type\s+(\w+)\s*=\s*\{([^}]*)\}/gs)) {
-      const fields = [...m[2].matchAll(/(\w+)\s*[?:]?\s*:/g)].map(f => f[1]);
-      if (fields.length > 0) types.push({ name: m[1], kind: "type", fields, file });
-    }
-  }
-
-  if (ext === "py") {
-    for (const m of content.matchAll(/class\s+(\w+).*?:\s*\n((?:\s+.+\n)*)/g)) {
-      const fields = [...m[2].matchAll(/self\.(\w+)\s*=/g)].map(f => f[1]).filter(f => !f.startsWith("_"));
-      if (fields.length > 0) types.push({ name: m[1], kind: "class", fields, file });
-    }
-  }
-
-  if (["cpp", "cc", "cxx", "c", "h", "hpp", "hxx", "cu", "cuh"].includes(ext)) {
-    // C++ classes with members
-    for (const m of content.matchAll(/^class\s+(\w+)\s*(?::\s*(?:public|private|protected)\s+\w+)?\s*\{([\s\S]*?)\n\};/gm)) {
-      const fields: string[] = [];
-      // Member variables
-      for (const f of m[2].matchAll(/(?:std::\w+|int|bool|float|double|char|string|wstring|vector|unique_ptr|shared_ptr|HWND|HANDLE|\w+_t|\w+Ptr|ComPtr)\s*[<*&]?\s*[>]?\s+(\w+)\s*[;=]/g)) {
-        if (!fields.includes(f[1])) fields.push(f[1]);
-      }
-      // Methods (declarations)
-      for (const f of m[2].matchAll(/(?:virtual\s+)?(?:\w+[*&\s]+)(\w+)\s*\(/g)) {
-        if (!["if", "for", "while", "return", "class"].includes(f[1]) && !fields.includes(f[1])) {
-          fields.push(`${f[1]}()`);
-        }
-      }
-      if (fields.length > 0) types.push({ name: m[1], kind: "class", fields, file });
-    }
-    // C++ structs
-    for (const m of content.matchAll(/^struct\s+(\w+)\s*\{([^}]*)\}/gm)) {
-      const fields = [...m[2].matchAll(/(?:\w+[*&\s]+)(\w+)\s*[;=]/g)].map(f => f[1]);
-      if (fields.length > 0) types.push({ name: m[1], kind: "struct", fields, file });
-    }
-    // C++ enums
-    for (const m of content.matchAll(/^enum\s+(?:class\s+)?(\w+)\s*(?::\s*\w+)?\s*\{([^}]*)\}/gm)) {
-      const variants = [...m[2].matchAll(/(\w+)/g)].map(v => v[1]).filter(v => v[0] === v[0].toUpperCase() || /^[A-Z_]+$/.test(v));
-      if (variants.length > 0) types.push({ name: m[1], kind: "enum", fields: variants, file });
-    }
-  }
-
-  return types;
-}
-
 // Root lib/ is compiled output only when the package says so: sources live in
 // src/, or package.json points main/types/exports into lib/. A Next.js/T3 app
 // with `lib/` beside `app/` and no src/ keeps its utilities analyzed (#1074).
@@ -665,7 +567,9 @@ export async function analyzeProject(projectPath: string): Promise<ProjectAnalys
   // matched by bare substring it also hit USER files named export/analyze/…
   // (src/export.ts is a common name), silently dropping their patterns, routes
   // and security detection in every scanned project (R9 F5).
-  const isSelfScan = existsSync(join(projectPath, "src", "tag-parser.ts"));
+  // The file alone is not proof either: any project may own a tag-parser.ts.
+  let isSelfScan = false;
+  try { isSelfScan = existsSync(join(projectPath, "src", "tag-parser.ts")) && JSON.parse(readFileSync(join(projectPath, "package.json"), "utf8")).name === "devlog"; } catch { /* no readable manifest → not DevLog */ }
   const walkStats: WalkStats = { skippedDirs: [] };
   const sourceFiles = await collectSourceFiles(projectPath, projectPath, skipLib, walkStats);
   if (walkStats.skippedDirs.length > 0) {
@@ -688,7 +592,7 @@ export async function analyzeProject(projectPath: string): Promise<ProjectAnalys
   const fileContents: { fullPath: string; rel: string; ext: string; content: string; symbols: CodeSymbol[]; includes: string[] }[] = [];
   for (const fullPath of sourceFiles) {
     const rel = normalizeSlashes(relative(projectPath, fullPath));
-    const ext = extname(fullPath).toLowerCase().replace(".", "");
+    const ext = extOf(fullPath);
     try {
       const content = await Bun.file(fullPath).text();
       const { symbols, includes } = extractSymbols(content, ext);
@@ -709,27 +613,31 @@ export async function analyzeProject(projectPath: string): Promise<ProjectAnalys
   // Import edges resolve to exact project paths (import-resolve.ts); the index
   // covers every analyzed file so cross-directory imports find their target.
   const analyzed = fileContents.filter(f => !isLibraryFile(f.content, f.rel, skipLib));
-  const fileIndex = buildFileIndex(analyzed.map(f => f.rel));
+  let goModule: string | undefined;
+  try { goModule = readFileSync(join(projectPath, "go.mod"), "utf8").match(/^module\s+(\S+)/m)?.[1]; } catch { /* not a Go module root */ }
+  const fileIndex = buildFileIndex(analyzed.map(f => f.rel), goModule);
 
   // Second pass: deep analysis using tokenizer symbols
   for (const { rel, ext, content, symbols, includes } of analyzed) {
     const lines = content.split("\n");
-    const lineCount = lines.length;
+    // Lines as an editor's status or `wc` counts them: the final newline ends the
+    // last line, it does not start another.
+    const lineCount = content ? lines.length - (content.endsWith("\n") ? 1 : 0) : 0;
     totalLines += lineCount;
     // Text signatures run over code only — comments and prose are where the
     // false positives lived (#1076, #1077, #1079).
-    const code = stripCodeComments(content, ext);
+    const { code, bare } = codeViews(content, ext);
+    const bareLines = bare.split("\n");
 
     const ctx = detectContext(content, rel);
-    // Drop only the literal self-import "./file". The old substring filter
-    // (`!i.includes("./file")`) wrongly dropped legitimate imports like
-    // "./file-utils" / "./file-watcher" with no comment (R3 P5).
-    const imports = extractImports(content, ext).filter(i => i !== "./file");
+    // A self-import is dropped by the resolver, on the resolved path; filtering the
+    // text "./file" here lost every real import of a module named file.
+    const imports = extractImports(code, bare, ext);
     // Merge C++ includes from tokenizer
     if (includes.length > 0) {
       for (const inc of includes) { if (!imports.includes(inc)) imports.push(inc); }
     }
-    const exports = extractExports(content, ext);
+    const exports = extractExports(code, ext);
     // Merge exports from tokenizer symbols
     for (const s of symbols) {
       if (s.isExported) {
@@ -741,7 +649,9 @@ export async function analyzeProject(projectPath: string): Promise<ProjectAnalys
     // Skip pattern detection for files that contain detection code (false
     // positives) — self-scan only (R9 F5, see isSelfScan above).
     const isDetector = isSelfScan && /analyze|tokenizer|symbols|export|scanner|manifest/.test(rel);   // + scanner/manifest: they name CMakeLists to DETECT it (#794)
-    const patterns = isDetector ? [] : detectPatterns(code, ctx, ext === "html" || ext === "htm");
+    // A sentence that names Bun.serve is not a server: that label needs code.
+    const servesInCode = /Bun\.serve\b|createServer\b|\blisten\b/i.test(bare);
+    const patterns = isDetector ? [] : detectPatterns(code, ctx, ext === "html" || ext === "htm").filter(p => p !== "HTTP Server" || servesInCode);
     const routes = isDetector ? [] : extractRoutes(code);
 
     // Convert tokenizer symbols → FunctionInfo (skip type-only symbols)
@@ -753,7 +663,7 @@ export async function analyzeProject(projectPath: string): Promise<ProjectAnalys
         // Extract body text from source lines for deep analysis
         const bodyStart = Math.max(0, s.line - 1);
         const bodyEnd = Math.min(lineCount, s.endLine);
-        const body = lines.slice(bodyStart, bodyEnd).join("\n");
+        const body = bareLines.slice(bodyStart, bodyEnd).join("\n");   // comments and quoted text call nothing
         const bodyLines = bodyEnd - bodyStart;
 
         const calls = extractCalls(body, allFunctionNames);
@@ -783,10 +693,10 @@ export async function analyzeProject(projectPath: string): Promise<ProjectAnalys
     // Extract threads, IPC, data types, security (skip detector files)
     if (!isDetector) {
       allThreads.push(...extractThreads(code, rel));
-      allIPC.push(...extractIPC(content, rel));
+      allIPC.push(...extractIPC(code, rel));
       allSecurity.push(...extractSecurity(code, rel));
     }
-    allDataTypes.push(...extractDataTypes(content, ext, rel));
+    allDataTypes.push(...extractDataTypes(code, bare, ext, rel));
 
     // Build call graph
     for (const fn of functions) {
@@ -825,7 +735,7 @@ export async function analyzeProject(projectPath: string): Promise<ProjectAnalys
       // main.rs / main.py / main.go / main.c with main function
       if (/^main\.\w+$/.test(fname)) return true;
       // JS/TS: imports others but no one imports it (true entry)
-      if (["ts", "tsx", "js", "jsx"].includes(fname.split(".").pop() || "")) {
+      if (["ts", "tsx", "js", "jsx"].includes(extOf(fname))) {
         if (f.imports.length > 2 && (importedBy[f.path] || 0) === 0) return true;
       }
       // Has Bun.serve / app.listen (server entry) — patterns come from the
@@ -849,7 +759,7 @@ export async function analyzeProject(projectPath: string): Promise<ProjectAnalys
   // PageRank: rank files by importance
   const fileRanks = pageRankFiles(files, graph);
   // PageRank: rank functions by importance
-  const fnRanks = pageRankFunctions(files, callGraphEntries);
+  const fnRanks = pageRankFunctions(files, callGraphEntries, graph);
 
   // Attach ranks onto the scan structs for serialization to the frontend.
   // `rank` isn't on the scan types (computed post-scan via PageRank), so these
@@ -897,7 +807,7 @@ export function computeImportedBy(
   const importedBy: Record<string, number> = {};
   for (const [from, targets] of Object.entries(graph)) {
     for (const p of new Set(targets)) {
-      if (p === from || !known.has(p)) continue;
+      if (p === from || !known.has(p) || !known.has(from)) continue;
       importedBy[p] = (importedBy[p] || 0) + 1;
     }
   }

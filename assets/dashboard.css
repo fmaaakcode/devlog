@@ -161,6 +161,13 @@
             border-inline-start: 1px solid var(--border);
         }
         .topbar:not(.has-project) .tb-project { display: none; }
+        /* Narrow window: two rows instead of buttons past the edge (the bar cannot scroll). */
+        @media (max-width: 700px) {
+            .topbar { flex-wrap: wrap; height: auto; min-height: 48px; padding: 8px 12px; gap: 6px 10px; }
+            .topbar-left { flex: 1 1 100%; flex-wrap: wrap; gap: 6px; }
+            .topbar .brand-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+            .topbar .tb-sep, .topbar-logo { display: none; }
+        }
 
         /* ===== Dependencies button + popup ===== */
         .deps-btn {

@@ -19,8 +19,9 @@ import { join } from "node:path";
 import { DATA_DIR, PORT } from "./data";
 import { normalizePath } from "./path-utils";
 import { holdRestart } from "./freshness";
-import { CHECK_SCRIPT, verifyStamp, type StepResult, type StampStatus } from "./release-check";
+import { CHECK_SCRIPT, readStamp, verifyStamp, type StepResult, type StampStatus } from "./release-check";
 import { runStepAsync } from "./post-release";
+import { releaseProblems } from "./release-wake";
 import { notifyDesktop, releaseToast } from "./desktop-notify";
 import { notifyPhone, releaseMessage } from "./phone-notify";
 
@@ -44,6 +45,8 @@ export interface PendingRelease {
   /** Why it stopped (failed / refused) — the check's tail or the pipeline's answer. */
   detail?: string;
   version?: string;
+  /** Recorded, but not complete: a page or a manifest that was not written. */
+  problems?: string[];
   finishedAt?: string;
   /** The prompt-time announcement was delivered once; never repeat it. */
   announced?: true;
@@ -101,7 +104,7 @@ export function autoCheckAllowed(status: StampStatus, pending: PendingRelease | 
 
 /** What the re-post answers with — only the fields this module reads. */
 export interface RepostAnswer {
-  release?: { version: string } | null;
+  release?: ({ version: string } & Parameters<typeof releaseProblems>[0]) | null;
   releaseBlocked?: { openItems?: Array<{ num?: number; tag: string; content?: string }> } | null;
   releaseUnverified?: { verdict: { status: string } } | null;
   releaseDowngrade?: { version: string; latest: string } | null;
@@ -118,6 +121,14 @@ export interface AutoCheckDeps {
   notify?: (rec: PendingRelease) => unknown;
 }
 
+export interface AutoCheckRequest {
+  root: string; project: string; cwd: string; sessionId?: string;
+  /** As the model wrote them: re-posting must decide the version again. */
+  tag: string; content: string;
+  /** The entry's other fields (breaking, model, context), re-posted untouched. */
+  extra?: Record<string, unknown>;
+}
+
 const defaultRunCheck = (root: string): Promise<StepResult> =>
   runStepAsync({ name: "release-check", cmd: ["bun", CHECK_SCRIPT, root] }, root);
 
@@ -132,7 +143,7 @@ const defaultRepost = async (body: Record<string, unknown>): Promise<RepostAnswe
 /** Run the check, then re-post the release. Returns the final record; the
  *  caller (the release stage) does NOT await it — the check runs for minutes. */
 export async function runAutoCheck(
-  req: { root: string; project: string; tag: string; content: string; cwd: string; sessionId?: string },
+  req: AutoCheckRequest,
   deps: AutoCheckDeps = {},
 ): Promise<PendingRelease> {
   // Minutes of work after the POST returned — the self-restart must wait for it.
@@ -156,11 +167,15 @@ const defaultNotify = (rec: PendingRelease): Promise<unknown> => {
 };
 
 async function autoCheckRound(
-  req: { root: string; project: string; tag: string; content: string; cwd: string; sessionId?: string },
+  req: AutoCheckRequest,
   deps: AutoCheckDeps,
 ): Promise<PendingRelease> {
   const log = deps.log ?? ((): void => undefined);
-  const fail = deps.onFail ?? (async (): Promise<void> => undefined);
+  // Recording the reason is a courtesy; a store that refuses it must not leave the
+  // request «checking» forever, which blocks every later release.
+  const fail = async (...a: Parameters<NonNullable<AutoCheckDeps["onFail"]>>): Promise<void> => {
+    try { await deps.onFail?.(...a); } catch (e) { log(`✗ could not record the failure: ${(e as Error)?.message || e}`); }
+  };
   const prior = readPending(req.root);
   const attempt = prior && prior.content === req.content && prior.status !== "released" ? prior.attempt + 1 : 1;
   const rec: PendingRelease = {
@@ -175,7 +190,8 @@ async function autoCheckRound(
   };
 
   log(`▶ release auto-check (attempt ${attempt}) for -(${req.tag}) ${req.content.slice(0, 80)}`);
-  const res = await (deps.runCheck ?? defaultRunCheck)(req.root);
+  const res = await (deps.runCheck ?? defaultRunCheck)(req.root)
+    .catch((e): StepResult => ({ name: "release-check", cmd: "", ok: false, ms: 0, tail: String((e as Error)?.message || e) }));
   log(`${res.ok ? "✓" : "✗"} release check (${res.ms}ms)`);
   if (!res.ok) {
     const detail = `-(${req.tag}) ${req.content.slice(0, 80)} — the release check FAILED, nothing released:\n${res.tail}`;
@@ -184,7 +200,9 @@ async function autoCheckRound(
   }
   const verdict = await verifyStamp(req.root);
   if (verdict.status !== "ok" && verdict.status !== "no-checks") {
-    const detail = `-(${req.tag}) ${req.content.slice(0, 80)} — the check passed but the stamp is '${verdict.status}' (the tree changed while it ran); re-emit -(release) for one more round.`;
+    const files = (await readStamp(req.root))?.changedDuring;
+    const moved = files?.length ? `: ${files.join(", ")}` : "";
+    const detail = `-(${req.tag}) ${req.content.slice(0, 80)} — the check passed but the stamp is '${verdict.status}' (the tree changed while it ran${moved}); re-emit -(release) for one more round.`;
     await fail("release-check", detail);
     return finish("failed", { detail });
   }
@@ -193,7 +211,7 @@ async function autoCheckRound(
   try {
     answer = await (deps.repost ?? defaultRepost)({
       cwd: req.cwd, session_id: req.sessionId, batch_id: `autocheck-${attempt}-${crypto.randomUUID()}`,
-      entries: [{ tag: req.tag, content: req.content }],
+      entries: [{ ...req.extra, tag: req.tag, content: req.content }],
     });
   } catch (e) {
     const detail = `-(${req.tag}) ${req.content.slice(0, 80)} — check green, but re-posting the release failed: ${(e as Error)?.message || e}`;
@@ -202,7 +220,8 @@ async function autoCheckRound(
   }
   if (answer.release?.version) {
     log(`✓ released ${answer.release.version} after a green check`);
-    return finish("released", { version: answer.release.version });
+    const problems = releaseProblems(answer.release);
+    return finish("released", { version: answer.release.version, ...(problems.length ? { problems } : {}) });
   }
   let detail: string;
   if (answer.releaseBlocked?.openItems?.length) {
@@ -220,21 +239,43 @@ async function autoCheckRound(
   return finish("refused", { detail });
 }
 
-/** Has the outcome reached the model already? And: it just did, by another road
- *  (release-wake.ts), so the next prompt must not repeat it. */
-export const wasAnnounced = (root: string): boolean => readPending(root)?.announced === true;
-export function markAnnounced(root: string): void {
+type Ref = Pick<PendingRelease, "requestedAt">;
+/** Has THIS request's outcome reached the model already? And: it just did, by
+ *  another road (release-wake.ts), so the next prompt must not repeat it. Both
+ *  name the request: a late delivery must not silence the one that followed it. */
+export const wasAnnounced = (root: string, of: Ref): boolean => {
   const p = readPending(root);
-  if (p && p.status !== "checking") writePending(root, { ...p, announced: true });
+  return p?.requestedAt === of.requestedAt && p.announced === true;
+};
+export function markAnnounced(root: string, of: Ref): void {
+  const p = readPending(root);
+  if (p?.requestedAt === of.requestedAt && p.status !== "checking") writePending(root, { ...p, announced: true });
+}
+
+/** How long an outcome is kept for the session that asked, before any session of
+ *  the project may carry it (the asking one was probably closed). */
+export const OWNER_MS = 10 * 60_000;
+
+/** The finished outcome this session should be told, or null. Pure read. */
+export function pendingAnnouncement(root: string, sessionId?: string, now = Date.now()): PendingRelease | null {
+  if (!root || !existsSync(join(root, PENDING_REL))) return null;
+  const p = readPending(root);
+  if (!p || p.status === "checking" || p.announced) return null;
+  if (p.sessionId && sessionId && p.sessionId !== sessionId && now - Date.parse(p.finishedAt || "") < OWNER_MS) return null;
+  return p;
 }
 
 /** The one-time prompt-context line for a finished auto-check; marks it
  *  announced. Sync, because buildContext is. Null when nothing to say. */
-export function takeReleaseAnnouncement(root: string, ar: boolean): string | null {
-  if (!root || !existsSync(join(root, PENDING_REL))) return null;
-  const p = readPending(root);
-  if (!p || p.status === "checking" || p.announced) return null;
+export function takeReleaseAnnouncement(root: string, ar: boolean, sessionId?: string): string | null {
+  const p = pendingAnnouncement(root, sessionId);
+  if (!p) return null;
   writePending(root, { ...p, announced: true });
+  if (p.status === "released" && p.problems?.length) {
+    return ar
+      ? `⚠ الإصدار ${p.version} سُجِّل بعد فحص أخضر، لكنه غير مكتمل: ${p.problems.join("؛ ")}. أخبر المستخدم، ولا تعد إصداره.`
+      : `⚠ Release ${p.version} was recorded after a green check, but it is incomplete: ${p.problems.join("; ")}. Tell the user; do not re-emit it.`;
+  }
   if (p.status === "released") {
     return ar
       ? `✓ الإصدار ${p.version} سُجِّل تلقائيًّا بعد فحص أخضر شغّله الـdaemon (طلبتَه ${p.requestedAt}); خطوات ما بعده بدأت. لا تعد إصداره.`

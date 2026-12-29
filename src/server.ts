@@ -26,10 +26,11 @@ import { acquireDaemonLock, releaseDaemonLock } from "./daemon-lock";
 import { wsClients, broadcast } from "./broadcast";
 import { applyPreservedScan, freshOrRelocatedProfile } from "./scanner";
 import { makeRescanScheduler } from "./rescan-scheduler";
-import { FRESHNESS_FILES, watchedDirs, isFreshnessHit, firstChangedSince } from "./manifest-freshness";
+import { FRESHNESS_FILES, watchedDirs, isFreshnessHit, firstChangedSince, changedStamp, fileMtime } from "./manifest-freshness";
 import { parseHookEvent, attributionCwd } from "./hooks";
 import { exportStatusMd, generateStackMd } from "./export";
 import { rebuildChangelogsMigration } from "./changelog-rebuild";
+import { pendingAnnouncement } from "./release-autocheck";
 import { buildContext, getEffectiveConfig, isDynamicTypeEnabled, markCarried, openSessionNotices, newSecurityAlerts, shownRejectionIds, startNotices, trimInjectionsLog } from "./inject";
 import { primerFor } from "./primer";
 import { migrateLegacyData } from "./migrate";
@@ -39,7 +40,7 @@ import { carryRelocated, healStore } from "./project-heal";
 import { resolveProjectFor } from "./project-resolve";
 import { applyRelocation, ensureProjectIdentity } from "./project-identity";
 import { startVersionCheckLoop } from "./version-check";
-import { markWarmArchived, pruneEvents, pushEvent, restorePrune, rowsToArchive } from "./retention";
+import { markWarmArchived, pruneEvents, pushEvent, reportLostEvents, restorePrune, rowsToArchive } from "./retention";
 import { archiveEvents, archiveUndone } from "./event-archive";
 import { pathsEqual, isPathInside, normalizeSlashes, isRealCwd } from "./path-utils";
 import { withLockRetry } from "./fs-retry";
@@ -113,8 +114,8 @@ async function checkAndRescanIfStale(name: string) {
     // Manifests AND lockfiles, root AND nested layouts (#861) — see
     // manifest-freshness.ts for why the old root-manifests-only probe left
     // whole layouts with no time bound on their staleness.
-    const changed = await firstChangedSince(project.path, lastScanMs,
-      async p => (await Bun.file(p).stat().catch(() => null))?.mtimeMs ?? null);
+    const changed = project.manifestStamps ? await changedStamp(project.path, project.manifestStamps)
+      : await firstChangedSince(project.path, lastScanMs, fileMtime);
     if (changed) {
       console.log(`[sweep] ${name}: ${changed} changed since last scan`);
       scheduleRescan(project.path, name);
@@ -225,7 +226,7 @@ async function doInject(body: Record<string, unknown>) {
       // Bypass the toggles: a high-severity finding or mail that arrived mid-session;
       // buildContext keeps the ordinary reminder behind the toggle.
       const wantAlert = type === "SessionStart" ? startNotices(data, name).length > 0
-        : type === "UserPromptSubmit" && (newSecurityAlerts(data, name, sessionId).length > 0 || !!openSessionNotices(data, name, sessionId));
+        : type === "UserPromptSubmit" && (newSecurityAlerts(data, name, sessionId).length > 0 || !!openSessionNotices(data, name, sessionId) || !!pendingAnnouncement(stored.path, sessionId));
       const usual = isDynamicTypeEnabled(config, type) || isOpenCmd || wantOutdated || wantDescribe;
       // A file's story injects at most once per session — the first Read is
       // the "position recall" moment; every later Read of the same file would
@@ -661,6 +662,7 @@ async function runRetention(reason: string) {
     let before = 0; let after = 0;
     const r = await withData(async (data) => {
       before = (data.events || []).length;
+      reportLostEvents(data);
       const res = pruneEvents(data);
       // Archive-before-delete, now archive-before-strip too: the store must not
       // persist a removal OR a content strip until the archive holds the full

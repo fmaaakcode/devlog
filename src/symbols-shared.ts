@@ -40,18 +40,6 @@ export function groupText(group: Token): string {
 // Simplify params: strip types, keep names
 export function simplifyParams(raw: string, ext: string): string {
   if (!raw) return "()";
-  if (["ts", "tsx", "js", "jsx"].includes(ext)) {
-    // Remove type annotations, keep names
-    const parts = raw.split(",").map(p => {
-      let clean = p.trim();
-      // Remove generics first
-      let prev = "";
-      while (prev !== clean) { prev = clean; clean = clean.replace(/<[^<>]*>/g, ""); }
-      clean = clean.replace(/:\s*.+$/, "").replace(/\s*=\s*.+$/, "").trim();
-      return clean;
-    }).filter(Boolean);
-    return `(${parts.join(", ")})`;
-  }
   if (["cpp", "cc", "cxx", "c", "h", "hpp", "hxx", "cu", "cuh"].includes(ext)) {
     const parts = raw.split(",").map(p => {
       const trimmed = p.trim();

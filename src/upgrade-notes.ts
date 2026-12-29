@@ -203,7 +203,8 @@ export async function writeDoc(projectPath: string, name: string, text: string):
   const dir = join(projectPath, ".devlog", "upgrades");
   await mkdir(dir, { recursive: true });
   await writeFile(join(dir, ".gitignore"), "*\n");
-  const file = `${name.replace(/^@/, "").replace(/[^\w.-]+/g, "-")}.md`;
+  // `@demo/kit` and `demo-kit` are two packages: "+" is legal in neither name.
+  const file = `${name.replace(/[^\w.@-]+/g, "+")}.md`;
   await atomicWriteText(join(dir, file), text);
   return `.devlog/upgrades/${file}`;
 }
@@ -294,7 +295,7 @@ export async function prepareUpgrade(input: UpgradeInput, deps: Partial<UpgradeD
   // After the notes, so their line ranges stay as computed.
   const text = "holes" in holes && holes.holes ? `${doc.text}\n${renderHoles(name, holes.holes)}` : doc.text;
   let file: string | undefined;
-  if (text.length > INLINE_CAP) file = await writeDoc(input.projectPath, name, text).catch(() => undefined);
+  if (text.length > INLINE_CAP) file = await writeDoc(input.projectPath, eco === "npm" ? name : `${name}+${eco}`, text).catch(() => undefined);
 
   const versions = got.notes.map((n, i): UpgradeVersion => ({
     version: n.version, date: n.date, ageDays: ageDays(n.date, now), source: n.source, url: n.url,

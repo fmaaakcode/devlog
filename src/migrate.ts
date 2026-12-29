@@ -1,7 +1,8 @@
 import { existsSync } from "node:fs";
-import { mkdir, copyFile, readdir } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { atomicWriteText } from "./atomic-write";
 import { DATA_DIR, PLUGIN_MODE } from "./data";
 
 // The split-layout data files DevLog persists (see data.ts F map).
@@ -17,6 +18,22 @@ const DATA_FILES = ["tags.json", "events.json", "plans.json", "meta.json", "proj
 // files and left the compressed months and the undo trail behind.
 const ARCHIVE_FILE_RE = /^(events|undone)-\d{4}-\d{2}\.jsonl(\.gz)?$/;
 
+/** Whole file or nothing: a plain copy cut short left a torn store that the retry
+ *  then skipped as "already there". */
+const copyWhole = async (src: string, dest: string) => atomicWriteText(dest, await readFile(src));
+
+/** A store already at the destination is kept — unless it is not readable JSON,
+ *  in which case it is set aside (never deleted) and the source is copied. */
+async function keepsExisting(dest: string): Promise<boolean> {
+  if (!existsSync(dest)) return false;
+  try { JSON.parse(await readFile(dest, "utf8")); return true; }
+  catch (e) {
+    if (!(e instanceof SyntaxError)) throw e;   // unreadable now ≠ corrupt
+    await rename(dest, `${dest}.corrupt-${new Date().toISOString().replace(/[:.]/g, "-")}`);
+    return false;
+  }
+}
+
 /** Copy the archive months that `destDir/archive` lacks. Returns the copied
  *  names as `archive/<file>` so the caller's log names them. Best-effort per
  *  file order; a missing source dir is simply "nothing to copy". */
@@ -30,7 +47,7 @@ async function copyArchive(srcDir: string, destDir: string): Promise<string[]> {
   for (const f of files) {
     const dest = join(destDir, "archive", f);
     if (existsSync(dest)) continue;
-    await copyFile(join(srcDir, "archive", f), dest);
+    await copyWhole(join(srcDir, "archive", f), dest);
     copied.push(`archive/${f}`);
   }
   return copied;
@@ -59,7 +76,7 @@ export async function migrateDataFiles(srcDir: string, destDir: string): Promise
     // history stores do: a crash after projects.json landed is unretryable.
     if (f === "projects.json") copied.push(...await copyArchive(srcDir, destDir));
     const s = join(srcDir, f);
-    if (existsSync(s) && !existsSync(join(destDir, f))) { await copyFile(s, join(destDir, f)); copied.push(f); }
+    if (existsSync(s) && !(await keepsExisting(join(destDir, f)))) { await copyWhole(s, join(destDir, f)); copied.push(f); }
   }
   return copied;
 }

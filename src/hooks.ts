@@ -102,6 +102,7 @@ const FAIL_COUNT_RE = /(?:^|[^\w.])([1-9]\d*)\s+fail(?:ed|ures?|ing)?\b/i;
 // test whose NAME contains it (`✓ returns FAIL when input empty`) read as a
 // red suite — and the marker check runs before the pass summary can rescue it.
 const FAIL_MARK_RE = /^(?:--- )?FAIL(?:ED)?(?::|\s|$)/m;
+const PASSED_LINE_RE = /^[ \t]*(?:[✓✔√]|\(pass\)|ok \d|--- PASS|test .* \.\.\. ok).*$/gm;
 const PASS_RE = /\b\d+\s+pass(?:ed|ing)?\b|\b0\s+fail(?:ed)?\b|\ball tests passed\b/i;
 
 export function commandOutcome(resp: unknown, command: string): { exit_code?: number; ok?: boolean } {
@@ -118,7 +119,9 @@ export function commandOutcome(resp: unknown, command: string): { exit_code?: nu
     .map(f => (typeof r[f] === "string" ? (r[f] as string).slice(-4000) : ""))
     .join("\n");
   if (!text.trim()) return {};
-  if (FAIL_COUNT_RE.test(text) || FAIL_MARK_RE.test(text)) return { ok: false };
+  // A passed test's line carries its NAME, which may say «1 failure».
+  const counts = text.replace(PASSED_LINE_RE, "");
+  if (FAIL_COUNT_RE.test(counts) || FAIL_MARK_RE.test(text)) return { ok: false };
   if (PASS_RE.test(text)) return { ok: true };
   return {};
 }

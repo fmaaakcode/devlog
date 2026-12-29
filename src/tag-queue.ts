@@ -43,6 +43,11 @@ export async function migrateLegacyQueues(queueDir: string, legacyDirs: string[]
 
 export const REJECTED_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
+let queued = 0;
+/** The drain replays in name order; the counter keeps two batches parked in the
+ *  same millisecond in the order they were written. */
+const queueName = () => `${Date.now()}-${String(++queued).padStart(5, "0")}-${crypto.randomUUID().slice(0, 8)}.json`;
+
 /** Remove `.json.rejected` files older than 30 days (by mtime). Best-effort:
  *  a file that cannot be stat'ed or unlinked is left for the next run. */
 export async function pruneRejected(queueDir: string, names: string[], log: (s: string) => unknown, now = Date.now()): Promise<number> {
@@ -103,7 +108,7 @@ export function makeTagQueue(queueDir: string, server: string, log: (s: string) 
     },
 
     async enqueueTags(body: string) {
-      const fname = `${Date.now()}-${crypto.randomUUID().slice(0, 8)}.json`;
+      const fname = queueName();
       await Bun.write(join(queueDir, fname), body);
       await log(`queued to disk: ${fname}`);
     },
@@ -115,7 +120,7 @@ export function makeTagQueue(queueDir: string, server: string, log: (s: string) 
     // filter above, so a poisoned batch still can't dam the queue (#768 stands).
     // The message lives here, next to the parking, so the two can't drift.
     async rejectBatch(body: string, status: number, count: number, L) {
-      const fname = `${Date.now()}-${crypto.randomUUID().slice(0, 8)}.json.rejected`;
+      const fname = `${queueName()}.rejected`;
       await Bun.write(join(queueDir, fname), body);
       await log(`quarantined rejected batch (${status}): ${fname}`);
       return `\n[devlog tags-rejected]\n${L(

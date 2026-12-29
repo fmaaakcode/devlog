@@ -34,7 +34,7 @@ const GRANDFATHERED: Record<string, number> = {
   // header was unaddable without this. data.ts took the other route in the same
   // pass — it was split (tag semantics → open-items.ts) and needed no raise,
   // which is the preferred move whenever the file has a real seam.
-  "analyze.ts": 940,   // 934 → 940 for #906: L(en, ar) pairs on describeFn/threads — zero new logic (same disclosed exception as release-html.ts below). Wave 3 split threads/security into analyze-signals.ts (1018 → 888); the cap stays until the next seam.
+  "analyze.ts": 816,   // 940 → 816: imports and data types moved to analyze-extract.ts. Before that:  // 934 → 940 for #906: L(en, ar) pairs on describeFn/threads — zero new logic (same disclosed exception as release-html.ts below). Wave 3 split threads/security into analyze-signals.ts (1018 → 888); the cap stays until the next seam.
   // export.ts graduated 2026-09-06 (audit round 10, wave 3): generateStackMd
   // moved to export-stack.ts and the file dropped 950 → 595 — its #892 raise
   // (858 → 880) is retired.

@@ -73,7 +73,7 @@ export interface VersionReject {
 // manual release tag look different from the manifest, so the writer
 // "corrected" the manifest to the truncated form — destroying custom formats
 // owned by external tooling (#664, proven live on bumpManifests).
-const VERSION_RE = /v?(\d+\.\d+\.\d+(?:\.\d+)*(?:-[\w.]+)?(?:\+[\w.]+)?)/;
+const VERSION_RE = /v?(\d+\.\d+\.\d+(?:\.\d+)*(?:-[\w.-]+)?(?:\+[\w.-]+)?)/;
 
 export function extractVersion(content: string): string | null {
   const first = (content || "").split("\n")[0].trim();

@@ -12,6 +12,7 @@
 // folder says which project. No file = a helper inside the same session, a cloud
 // session or another machine: not ours to log.
 
+import { clipUnits } from "./text-clip";
 import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -42,7 +43,9 @@ export async function sessionAddresses(dir = join(claudeConfigDir(), "sessions")
 export function folderOf(sessions: SessionAddress[], to: string): string | null {
   const bare = to.trim().replace(/\s+\[[^\]]*\]$/, "");   // `name [ref]`, as ListAgents prints it
   if (!bare) return null;
-  return sessions.filter(s => s.name === bare || s.sessionId === bare).sort((a, b) => b.at - a.at)[0]?.cwd ?? null;
+  // An id names one session; another session may have been NAMED the same text.
+  const byId = sessions.filter(s => s.sessionId === bare);
+  return (byId.length ? byId : sessions.filter(s => s.name === bare)).sort((a, b) => b.at - a.at)[0]?.cwd ?? null;
 }
 
 export interface DirectMessage { to: string; text: string; id: string }
@@ -79,7 +82,7 @@ export function recordDirect(data: DevLogData, fromFolder: string, toFolder: str
   data.messages.push({
     id: msg.id, kind: "direct",
     from: { id: idOf(sender), name: from, path: sender.path }, to: { id: idOf(data.projects[to]), name: to },
-    text: safe.length > DIRECT_MAX ? `${safe.slice(0, DIRECT_MAX).trimEnd()}…` : safe,
+    text: safe.length > DIRECT_MAX ? `${clipUnits(safe, DIRECT_MAX).trimEnd()}…` : safe,
     status: "accepted", timestamp: now, readAt: now,
     ...(sessionId ? { session_id: sessionId } : {}),
   });

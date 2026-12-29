@@ -197,7 +197,9 @@ export function backfillCorpus(data: DevLogData, project: string): {
   for (const t of tags) {
     if (t.tag !== "feature") continue;
     const mk = parseVersionMarker(t.content);
-    if (mk?.version) { covered.add(mk.version.replace(/^v/i, "")); continue; }
+    // A marker naming no recorded release falls back to the time, as in featureList.
+    const pinned = mk && releases.find(r => sameVersion(r.version, mk.version));
+    if (pinned) { covered.add(pinned.version.replace(/^v/i, "")); continue; }
     const rel = releases.find(r => r.ms >= +new Date(t.timestamp));
     if (!rel) continue;
     const rm = typeof t.num === "number" ? removedAt.get(t.num) : undefined;

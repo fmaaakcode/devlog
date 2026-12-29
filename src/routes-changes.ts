@@ -2,15 +2,16 @@
 // task 3.1). The "changes" group answers "what code changed?" — recent edits,
 // last-N, one event's full diff, and a session's edits. It depends only on the
 // shared data layer + path helper, so makeChangesRoutes() takes no injected
-// server state. summarizeChange + countLines were server-local helpers used
+// server state. summarizeChange was a server-local helper used
 // ONLY by these handlers, so they move here with the routes. Spread into
 // server.ts's routeDefs.
 
+import { lineDelta } from "./line-delta";
 import { isAbsolute, join } from "node:path";
 import { loadData } from "./data";
 import { isPathInside, makeAbsenceJudge, normalizeSlashes } from "./path-utils";
 import { diskExists } from "./disk-probe";
-import { buildFileStory, fileMatches } from "./file-story";
+import { buildFileStory, fileMatcher } from "./file-story";
 import { buildFileWhy } from "./file-why";
 import { archiveMonthsFor, buildRecent, recentWindowStart } from "./recent";
 import { resolveProjectFor } from "./project-resolve";
@@ -24,11 +25,6 @@ export const MAX_ARCHIVED_STORY = 500;
 
 type ApiReq = Bun.BunRequest;
 
-function countLines(s: string | undefined): number {
-  if (!s) return 0;
-  return s.split("\n").length;
-}
-
 // Compact a raw edit event into the dashboard/recall shape: line +/- counts, a
 // 3-line snippet, and a has_full_content flag (so the UI knows a diff is fetchable).
 // Warm events (#1056) carry their counts in lines_added/lines_removed — the
@@ -40,8 +36,7 @@ export function summarizeChange(e: EventEntry) {
   const newStr = e.new_string || "";
   const content = e.content || "";
   const isCreate = e.type === "create" || e.tool === "Create";
-  const linesAdded = e.lines_added ?? (isCreate ? countLines(content) : countLines(newStr));
-  const linesRemoved = e.lines_removed ?? (isCreate ? 0 : countLines(oldStr));
+  const { added: linesAdded, removed: linesRemoved } = lineDelta(e);
   const snippet = (newStr || content || oldStr).split("\n").slice(0, 3).join("\n").slice(0, 240);
   return {
     id: e.id,
@@ -90,8 +85,8 @@ export function makeChangesRoutes(): Record<string, unknown> {
         );
         if (project) items = items.filter(e => e.project === project);
         if (file) {
-          const norm = normalizeSlashes(file).toLowerCase();
-          items = items.filter(e => normalizeSlashes(e.file_path).toLowerCase().endsWith(norm));
+          const isIt = fileMatcher(data, project || "", file);   // whole names: a.ts is not ba.ts
+          items = items.filter(e => isIt(e.file_path || ""));
         }
         items = items.slice(-n).reverse().map(summarizeChange);
         return Response.json({ items, count: items.length });
@@ -111,11 +106,12 @@ export function makeChangesRoutes(): Record<string, unknown> {
         const data = await loadData();
         const story = buildFileStory(data, project, path);
         const archived: EventEntry[] = [];
+        const isIt = fileMatcher(data, project, path);
         if (url.searchParams.get("deep") === "1") {
           for (const month of await listArchiveMonths()) {
             for (const e of await readArchiveMonth(month)) {
               if (e.project === project && (e.type === "change" || e.type === "create")
-                && e.file_path && fileMatches(e.file_path, path)) archived.push(e);
+                && e.file_path && isIt(e.file_path)) archived.push(e);
             }
           }
           archived.reverse();
@@ -210,19 +206,20 @@ export function makeChangesRoutes(): Record<string, unknown> {
         const excludeSession = url.searchParams.get("exclude") || undefined;
         // #1138: the hot store keeps ~200 events per project; a session older
         // than that read "no files, no commands" as if it had touched nothing.
-        // First pass (hot only) fixes the window; the cold archive months it
-        // spans are then merged in and the digest rebuilt. Archive reads are
-        // best-effort — a failed month leaves that session marked as unknown,
-        // never as idle.
-        const hot = buildRecent(data, project, { sessions, days, excludeSession });
-        const needsArchive = hot.sessions.some(s => !s.eventsKnown);
-        if (!needsArchive) return Response.json(hot);
-        const months = archiveMonthsFor(recentWindowStart(hot));
+        // The cold archive is therefore always merged in: one event left in the hot
+        // store said nothing about the rest of its session, and a session wholly in
+        // the archive was not even on the list (#1527). Newest month first, until the
+        // digest has the sessions asked for and no older month can add to them.
+        // Best-effort: an unreadable month leaves its sessions as they were.
         const archivedEvents: EventEntry[] = [];
-        for (const m of months) {
-          try { archivedEvents.push(...await readArchiveMonth(m)); } catch { /* unreadable month — stays unknown */ }
+        let digest = buildRecent(data, project, { sessions, days, excludeSession });
+        for (const month of (await listArchiveMonths()).sort().reverse()) {
+          const complete = !!digest.window.days || digest.sessions.length >= (digest.window.sessions || 1);
+          if (complete && !archiveMonthsFor(recentWindowStart(digest) - 2 * 86_400_000).includes(month)) break;
+          try { archivedEvents.push(...(await readArchiveMonth(month)).filter(e => e.project === project)); } catch { continue; }
+          digest = buildRecent(data, project, { sessions, days, excludeSession, archivedEvents });
         }
-        return Response.json(buildRecent(data, project, { sessions, days, excludeSession, archivedEvents }));
+        return Response.json(digest);
       },
     },
 

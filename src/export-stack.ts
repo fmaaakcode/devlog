@@ -30,6 +30,8 @@ const INFERENCE_NOTE = (tail?: string): string => L(
 // touched it again — 35 of 55 tracked maps were empty, and DevLog's own sat 27
 // days stale while the dashboard read it as the source of truth.
 const STACK_HASH_RE = /\n<!-- devlog:stack ([0-9a-f]+) -->\s*$/;
+/** The trailer anywhere: with text after it, someone wrote below the map. */
+const STACK_MARK_RE = /\n<!-- devlog:stack [0-9a-f]+ -->/;
 function stackBodyHash(body: string): string {
   return Bun.hash(body).toString(16);
 }
@@ -39,6 +41,7 @@ function stackTrailer(body: string): string {
 /** True when an existing stack file may be overwritten by an automatic regeneration. */
 export function stackFileIsGenerated(content: string): boolean {
   const m = content.match(STACK_HASH_RE);
+  if (!m && STACK_MARK_RE.test(content)) return false;   // a note added at the end is a hand edit (#1513)
   if (!m) {
     // Legacy files (pre-trailer): the empty-analysis residue of the old lib/
     // skip (R9 F2) is regenerated; a legacy file WITH content is treated as
@@ -51,6 +54,15 @@ export function stackFileIsGenerated(content: string): boolean {
   return stackBodyHash(body) === m[1];
 }
 
+/** Keep a copy of a map about to be overwritten; an existing copy is never replaced. */
+async function archiveStack(devlogDir: string, text: string): Promise<void> {
+  for (let n = 1; ; n++) {
+    const file = join(devlogDir, n === 1 ? "DEVLOG_STACK.legacy.md" : `DEVLOG_STACK.legacy-${n}.md`);
+    if (!existsSync(file)) { await Bun.write(file, text); return; }
+    if (await Bun.file(file).text() === text) return;
+  }
+}
+
 export async function generateStackMd(projectPath: string, project: ProjectProfile, force = false) {
   const devlogDir = join(projectPath, ".devlog");
   const stackFile = join(devlogDir, "DEVLOG_STACK.md");
@@ -58,16 +70,18 @@ export async function generateStackMd(projectPath: string, project: ProjectProfi
   // Regenerate unless the existing file carries manual edits (see
   // stackFileIsGenerated); force = explicit regen from the dashboard button.
   const file = Bun.file(stackFile);
-  if (!force && await file.exists()) {
+  if (await file.exists()) {
     const current = await file.text().catch(() => "");
-    if (current && !stackFileIsGenerated(current)) return;
+    const edited = !!current && !stackFileIsGenerated(current);
+    if (edited && !force) return;
     // A legacy file (no trailer) with real content is overwritten exactly once
     // — and archived first, as every overwrite of user-repo data is (§0.6):
     // it MAY carry hand edits the old generate-once contract promised to keep.
     // The empty-analysis residue of the old lib/ skip (R9 F2) has nothing to keep.
-    if (current && !STACK_HASH_RE.test(current) && !/\| 0 (?:سطر \| 0 دالة|lines \| 0 functions)/.test(current)) {
-      const legacy = join(devlogDir, "DEVLOG_STACK.legacy.md");
-      if (!existsSync(legacy)) await Bun.write(legacy, current).catch(() => { /* archive is best-effort; the regeneration itself is the fix */ });
+    // The dashboard button may overwrite a hand edit — archived the same way.
+    if (edited || current && !STACK_HASH_RE.test(current) && !/\| 0 (?:سطر \| 0 دالة|lines \| 0 functions)/.test(current)) {
+      try { await archiveStack(devlogDir, current); }
+      catch (e) { console.error(`[stack] ${stackFile} not regenerated — its old text could not be archived: ${(e as Error)?.message}`); if (force) throw e; return; }
     }
   }
   if (!existsSync(projectPath)) return;   // same rule as exportStatusMd (#1058/#1063): never create the project folder
@@ -111,8 +125,11 @@ export async function generateStackMd(projectPath: string, project: ProjectProfi
     if (project.files.cu) qualifiers.push("CUDA");
   }
   if (langs.includes("TypeScript") || langs.includes("JavaScript")) {
-    const bunLock = await Bun.file(join(projectPath, "bun.lockb")).exists() || await Bun.file(join(projectPath, "bunfig.toml")).exists();
-    if (bunLock || (tsFiles > 0 && !project.libraries.some(l => l.name === "typescript"))) qualifiers.push("Bun");
+    // What the project declares, then what its lockfile shows — never a guess from
+    // a dependency that is not there.
+    const has = (f: string) => existsSync(join(projectPath, f));
+    if (project.runtime?.name) qualifiers.push(project.runtime.name.replace(/^Node$/, "Node.js"));
+    else if (has("bun.lock") || has("bun.lockb") || has("bunfig.toml")) qualifiers.push("Bun");
     else if (await Bun.file(join(projectPath, "package-lock.json")).exists()) qualifiers.push("Node.js");
     else if (await Bun.file(join(projectPath, "yarn.lock")).exists()) qualifiers.push("Yarn");
     else if (await Bun.file(join(projectPath, "pnpm-lock.yaml")).exists()) qualifiers.push("pnpm");
@@ -146,17 +163,22 @@ export async function generateStackMd(projectPath: string, project: ProjectProfi
   lines.push("");
 
   // Libraries
+  // One library in two versions says which folder each belongs to.
+  const libLine = (l: ProjectProfile["libraries"][number]): string => {
+    const twice = project.libraries.some(o => o.name === l.name && o.version !== l.version);
+    return `- ${l.name} \`${l.version}\`${twice ? ` ← \`${l.dir || "."}\`` : ""}`;
+  };
   const prodLibs = project.libraries.filter(l => !l.dev);
   const devLibs = project.libraries.filter(l => l.dev);
   if (project.libraries.length > 0) {
     lines.push(L("## Libraries", "## المكتبات"));
     if (prodLibs.length > 0) {
-      for (const l of prodLibs) lines.push(`- ${l.name} \`${l.version}\``);
+      for (const l of prodLibs) lines.push(libLine(l));
     }
     if (devLibs.length > 0) {
       lines.push("");
       lines.push("**Dev:**");
-      for (const l of devLibs) lines.push(`- ${l.name} \`${l.version}\``);
+      for (const l of devLibs) lines.push(libLine(l));
     }
     lines.push("");
   }
@@ -191,14 +213,13 @@ export async function generateStackMd(projectPath: string, project: ProjectProfi
   if (filesWithFns.length > 0) {
     lines.push(L("## Key functions", "## الدوال الرئيسية"));
     for (const f of filesWithFns) {
-      const fname = f.path.split("/").pop()?.replace(/\.\w+$/, "") || f.path;
       // Sort functions by rank
       const sortedFns = [...f.functions].sort((a, b) => {
         const ra = analysis.fnRanks?.[`${f.path}:${a.name}`] || 0;
         const rb = analysis.fnRanks?.[`${f.path}:${b.name}`] || 0;
         return rb - ra;
       });
-      lines.push(`### ${fname}`);
+      lines.push(`### ${f.path}`);   // the full path: a/index.ts and b/index.ts are two owners
       for (const fn of sortedFns) {
         const fnRank = analysis.fnRanks?.[`${f.path}:${fn.name}`] || 0;
         const bar = importanceLabel(fnRank, maxFnRank);

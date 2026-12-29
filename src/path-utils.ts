@@ -14,7 +14,7 @@
 
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { existsSync } from "node:fs";
+import { statSync } from "node:fs";
 
 /**
  * A cwd that may become a PROJECT: non-empty, absolute, and present on disk. A
@@ -27,7 +27,8 @@ import { existsSync } from "node:fs";
  * Empty cwd stays legal (callers already gate on it).
  */
 export function isRealCwd(cwd: string): boolean {
-  return !!cwd && isAbsolute(cwd) && existsSync(cwd);
+  if (!cwd || !isAbsolute(cwd)) return false;
+  try { return statSync(cwd).isDirectory(); } catch { return false; }   // a file is no project
 }
 
 // Claude's config root. Honors CLAUDE_CONFIG_DIR (set when ~/.claude is

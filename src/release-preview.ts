@@ -44,7 +44,7 @@ function previewBanner(intent: ReleaseIntent, blockers: ReleaseOpenItem[]): stri
        <ul style="margin:6px 0 0;padding-inline-start:20px;color:var(--c-security);font-size:0.9em">
          ${blockers.map(b => `<li>${typeof b.num === "number" ? `#${b.num} ` : ""}${esc(b.content.slice(0, 90))}${b.planTitle ? ` <span style="opacity:0.7">(${L("plan", "خطة")}: ${esc(b.planTitle)})</span>` : ""}</li>`).join("\n         ")}
        </ul>`
-    : `<p style="margin:10px 0 0;color:var(--c-built)">${L("✓ No open items — the release is ready whenever you ask for it.", "✓ لا عناصر مفتوحة — الإصدار جاهز متى طلبته.")}</p>`;
+    : `<p style="margin:10px 0 0;color:var(--c-built)">${L("✓ No open items — the checks run when you ask for the release.", "✓ لا عناصر مفتوحة — تُشغَّل الفحوص عند طلب الإصدار.")}</p>`;
   return `
   <section class="dl-preview-banner" style="border:1px dashed var(--c-update);background:color-mix(in srgb, var(--c-update) 7%, transparent);border-radius:10px;padding:14px 18px;margin-bottom:18px">
     <strong style="color:var(--c-update)">${L("⚠ Live preview — this release has not shipped and nothing is written to disk", "⚠ معاينة حية — هذا الإصدار لم يُصدر بعد ولا يُكتب شيء على القرص")}</strong>
@@ -77,13 +77,12 @@ export async function buildReleasePreview(data: DevLogData, project: string): Pr
     timestamp: new Date().toISOString(),
   };
   const facts = collectRelease(data, project, target);
-  // The synthetic target isn't in data.tags, so collectRelease can't find its
-  // predecessor by timestamp — the intent already knows what we're bumping FROM.
-  // Baked pages carry the `v` prefix in their filenames (safeVerSlug of the tag
-  // content), while intent.from is stripped — restore it so the link resolves.
-  if (!facts.prevVersion && intent.from !== "0.0.0") facts.prevVersion = `v${intent.from}`;
+  // No recorded release before it → the number comes from a manifest and has no
+  // page, so it is shown without a link.
+  const linkPrev = !!facts.prevVersion;
+  if (!linkPrev && intent.from !== "0.0.0") facts.prevVersion = `v${intent.from}`;
 
   const blockers = detectReleaseOpenItems(data, project, [])?.openItems ?? [];
-  const html = renderReleaseHtml(facts, { banner: previewBanner(intent, blockers) });
+  const html = renderReleaseHtml(facts, { banner: previewBanner(intent, blockers), linkPrev });
   return { html, facts, intent, blockers };
 }

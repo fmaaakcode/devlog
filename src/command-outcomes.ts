@@ -117,6 +117,9 @@ export function applyShellOutcomes(events: EventEntry[], sessionId: string, outc
   if (!open.length) return 0;
   const byToolUse = new Map<string, EventEntry>();
   for (const e of open) if (e.tool_use_id) byToolUse.set(e.tool_use_id, e);
+  // A result sent before is sent again with every stop. Its own command has its
+  // verdict; looking for another by text gave it to a later run of the same line.
+  const settledIds = new Set(events.filter(e => e.type === "command" && e.session_id === sessionId && e.ok !== undefined && e.tool_use_id).map(e => e.tool_use_id));
   const consumed = new Set<EventEntry>();
   let updated = 0;
   const settle = (e: EventEntry, o: ShellOutcome) => {
@@ -126,13 +129,14 @@ export function applyShellOutcomes(events: EventEntry[], sessionId: string, outc
     updated++;
   };
   for (const o of outcomes.slice(-MAX_OUTCOMES_PER_POST)) {
+    if (settledIds.has(o.tool_use_id)) continue;
     const exact = byToolUse.get(o.tool_use_id);
     if (exact && !consumed.has(exact)) { settle(exact, o); continue; }
     // Text fallback: the first unconsumed event without a tool_use_id whose
     // stored text equals what the hook would have stored for this command.
     const text = storedText(o.command);
     const byText = open.find(e => !e.tool_use_id && !consumed.has(e) && e.command === text);
-    if (byText) settle(byText, o);
+    if (byText) { settle(byText, o); byText.tool_use_id = o.tool_use_id; }   // known by its id from now on
   }
   return updated;
 }
