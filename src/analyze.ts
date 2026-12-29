@@ -146,7 +146,7 @@ async function collectSourceFiles(dir: string, base: string, skipLib: boolean, s
     // hide those entries. Same rule the tree and the file count already apply.
     const ignore = await readDevignore(dir);
     if (ignore.skipDir && depth > 0) return [];
-    const entries = await readdir(dir, { withFileTypes: true });
+    const entries = (await readdir(dir, { withFileTypes: true })).sort((a, b) => (a.name < b.name ? -1 : 1));   // each file system has its own order (#1533)
     for (const entry of entries) {
       if (entry.name.startsWith(".")) continue;
       if (SKIP_DIRS.has(entry.name)) continue;

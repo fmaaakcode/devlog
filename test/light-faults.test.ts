@@ -71,6 +71,7 @@ describe("old events", () => {
     expect([seen, events.length]).toEqual([["1"], 200]);
   });
   test("events dropped because the archive failed are reported once", async () => {
+    reportLostEvents(mk({}));   // losses an earlier test file left unreported (#1532)
     const d = mk({ events: Array.from({ length: 11_000 }, (_, i) => ev(i)) });
     await pushEvent(d.events, ev(11_000), async () => false);
     reportLostEvents(d); reportLostEvents(d);
