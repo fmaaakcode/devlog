@@ -21,6 +21,8 @@
 
 import { readdir, readFile, mkdir } from "node:fs/promises";
 import { atomicWriteText } from "./atomic-write";
+import { blankCode } from "./code-blank";
+import { withFileLock } from "./file-lock";
 import { addAck, listAcks } from "./standards-ack";
 import { join } from "node:path";
 import { claudeConfigDir, normalizeSlashes } from "./path-utils";
@@ -167,9 +169,7 @@ export function parseRuleCommands(msg: string): RuleCommand[] {
   // inline-code span out of stored rules (rust #3 lost both command names,
   // security #7 / design #3 lost the category name) — the same defect
   // tag-parser fixed for 288 tags, left unpatched on this parallel copy.
-  const stripped = msg
-    .replace(/```[\s\S]*?```/g, m => " ".repeat(m.length))
-    .replace(/`[^`\n]*`/g, m => " ".repeat(m.length));
+  const stripped = blankCode(msg);
   const alt = RULE_COMMANDS.map(escapeRegex).join("|");
   // Body = the following NON-BLANK lines, up to the next `-(...)` line, a blank
   // line, or end-of-message. Requiring each body line to contain a non-space
@@ -346,7 +346,6 @@ export async function addRule(cat: string, text: string, cwd?: string, scopeArg?
       const axisDir = twin.axis === "(root)" ? projDir : join(projDir, twin.axis);
       const path = join(axisDir, `${twin.category}.md`);
       await mkdir(axisDir, { recursive: true });
-      if (!(await Bun.file(path).exists())) await atomicWriteText(path, categoryTemplate(twin.category));
       entry = { category: twin.category, axis: twin.axis, path, scope: "project" };
     }
   }
@@ -356,7 +355,15 @@ export async function addRule(cat: string, text: string, cwd?: string, scopeArg?
       `category "${cat}" does not exist${scope === "global" ? " in the global library" : ""}. Create it first with -(rule:new) ${hint}<axis>/${cat}`,
       `التصنيف "${cat}" غير موجود${scope === "global" ? " في المكتبة العامة" : ""}. أنشئه أولاً بـ -(rule:new) ${hint}<محور>/${cat}`) };
   }
-  const raw = await readFile(entry.path, "utf-8");
+  const target = entry;
+  return withFileLock(target.path, () => appendRule(target, ruleText));
+}
+
+/** The read → edit → write cycle of addRule. Runs under the file's lock, and
+ *  the new project file is seeded in here too: seeding outside it could land
+ *  the empty template over a rule another session had just written. */
+async function appendRule(entry: Pick<CatalogEntry, "category" | "path" | "scope">, ruleText: string): Promise<AddResult> {
+  const raw = await Bun.file(entry.path).exists() ? await readFile(entry.path, "utf-8") : categoryTemplate(entry.category);
   const lines = raw.split("\n");
   const { headingIdx, bullets } = locateRules(lines);
 
@@ -488,13 +495,17 @@ export async function createCategory(axisRaw: string, cat: string, cwd?: string,
   // so on a transient read error `-(rule:new) languages/rust` sailed past the
   // duplicate check and REPLACED rust.md with the empty template. The disk is
   // the authority for "already exists" — ask it directly before writing.
-  if (await Bun.file(target).exists()) {
+  await mkdir(dir, { recursive: true });
+  const taken = await withFileLock(target, async () => {
+    if (await Bun.file(target).exists()) return true;
+    await atomicWriteText(target, categoryTemplate(category));
+    return false;
+  });
+  if (taken) {
     return { ok: false, message: L(
       `category file already exists at ${target} — the catalog scan could not list it; nothing was overwritten. Use -(rule:add) to extend it.`,
       `ملف التصنيف موجود فعلًا في ${target} — تعذّر على مسح الكتالوج إدراجه، ولم يُستبدل شيء. استخدم -(rule:add) للإضافة إليه.`) };
   }
-  await mkdir(dir, { recursive: true });
-  await atomicWriteText(target, categoryTemplate(category));
   const place = scope === "project" ? L("project-local category", "تصنيف خاص بالمشروع") : L("global category", "تصنيف عام");
   const under = scope === "project" ? `.devlog/standards/${axis}/` : `${axis}/`;
   return { ok: true, message: L(
@@ -519,6 +530,10 @@ export async function removeRule(cat: string, num: number, cwd?: string, scopeAr
   // an explicit `global:` never touches the project file.
   const entry = findCategory(catalog, cat, scope, scope === "project");
   if (!entry) return { ok: false, message: L(`category "${cat}" does not exist.`, `التصنيف "${cat}" غير موجود.`) };
+  return withFileLock(entry.path, () => cutRule(entry, num));
+}
+
+async function cutRule(entry: CatalogEntry, num: number): Promise<RemoveResult> {
   const raw = await readFile(entry.path, "utf-8");
   const lines = raw.split("\n");
   const { bullets } = locateRules(lines);
@@ -750,7 +765,8 @@ export async function runRuleCommands(cmds: RuleCommand[], cwd?: string, events?
       parts.push(listAcks(cwd || ""));
     } else if (c.cmd === "rule:rm") {
       const { scope, rest } = splitScopePrefix(c.argLine);
-      const m = rest.match(/^(\S+)\s+#?(\d+)/);
+      // The number must be the WHOLE argument: `#1.5` or `#1 #2` used to remove #1.
+      const m = rest.match(/^(\S+)\s+#?(\d+)$/);
       if (!m) { parts.push(L("⚠ syntax: -(rule:rm) [global:]<category> #N", "⚠ الصيغة: -(rule:rm) [global:]<تصنيف> #N")); continue; }
       const r = await removeRule(m[1], parseInt(m[2], 10), cwd, scope);
       // `detail` = the removed rule's text: `#N` slides after every removal,

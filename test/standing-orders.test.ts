@@ -65,15 +65,32 @@ describe("the modes", () => {
     expect(errands(d, "helper")).toEqual([]);
   });
 
-  test("news and answers no longer interrupt, but ride along with work", () => {
+  test("«as soon as it arrives» covers news and answers in every mode: mentioned, never acted on", async () => {
+    for (const m of ["check", "do"] as const) {
+      const d = world();
+      d.injectionConfig = { mailAlert: "now" };
+      mode(d, m);
+      send(d, "fyi:helper", "published");
+      const news = wake(d, "helper");
+      expect(news).toContain("news from github: «published»");
+      expect(news).toContain("STOP: no tools");
+      expect(wake(d, "helper")).toBe("");          // once
+      send(d, "to:github", "please", "helper");
+      await Bun.sleep(3);
+      rejectMessage(d, "github", 10, "no");
+      expect(wake(d, "helper")).toContain("github rejected your report #10");
+      expect(wake(d, "helper")).toBe("");
+    }
+  });
+
+  test("«with my next message»: news and answers wait, but ride along with work", () => {
     const d = world();
-    d.injectionConfig = { mailAlert: "now" };
+    d.injectionConfig = { mailAlert: "prompt" };
     mode(d, "check");
     send(d, "fyi:helper", "published");
-    expect(wake(d, "helper")).toBe("");
     send(d, "to:github", "please", "helper");
     rejectMessage(d, "github", 10, "no");
-    expect(wake(d, "helper")).toBe("");           // an answer is never acted on
+    expect(wake(d, "helper")).toBe("");
     send(d, "to:helper", "broken");
     const text = wake(d, "helper");
     expect(text).toContain("only mention it");
@@ -111,6 +128,7 @@ describe("standing orders", () => {
     expect(ordersOf(d, "github")).toEqual([]);
     expect(say(d, "github", "order:release", "ارفعه حسب منهجيتك").text).toContain("#10");
     expect(handleOrderTag(d, "github", "order:remove", "#10", "<task-notification>").ok).toBe(false);
+    for (const bad of ["#10.5", "#10abc", "#1"]) expect(say(d, "github", "order:remove", bad).ok).toBe(false);
     expect(say(d, "github", "order:remove", "#10").ok).toBe(true);
     expect(ordersOf(d, "github")).toEqual([]);
   });

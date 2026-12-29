@@ -16,6 +16,7 @@
 // applies the once-per-session/once-per-file gating, and logs the injection.
 
 import type { DevLogData, InjectionConfig, ProjectProfile, TagEntry, InjectionEntry } from "./types";
+import { blankCode } from "./code-blank";
 import { roleNews } from "./project-role";
 import { specialistDuty } from "./primer";
 import { takeReleaseAnnouncement } from "./release-autocheck";
@@ -480,9 +481,7 @@ export function buildContext(
   // `?open` in a longer prompt doesn't false-fire the injection — the trigger a
   // bare `/\?open\b/` anywhere caused (plugin-review #6). Mirrors the standalone-
   // line + code-strip guard the assistant-side `-(ask:open)` already uses.
-  const strippedPrompt = (ctx.userPrompt || "")
-    .replace(/```[\s\S]*?```/g, "")
-    .replace(/`[^`\n]*`/g, "");
+  const strippedPrompt = blankCode(ctx.userPrompt || "");
   const promptHasOpenCmd = type === "UserPromptSubmit" && /^[ \t]*\?open[ \t]*$/im.test(strippedPrompt);
   if (promptHasOpenCmd) {
     const detailed = formatOpenDetailed(data, project);

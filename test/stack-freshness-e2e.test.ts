@@ -153,9 +153,25 @@ describe("GET /api/projects-summary sidebar fields (#373)", () => {
 });
 
 describe("POST /api/cleanup-tombstones (opt-in sweep)", () => {
+  test("the list names what could go and what each log holds", async () => {
+    const { projects } = await asJson(await fetch(`${BASE}/api/tombstones`));
+    expect(projects.map((p: { name: string }) => p.name)).toEqual(["ghost"]);
+    expect(projects[0].tags).toBeGreaterThan(0);
+  });
+
+  test("without names nothing is deleted; a live or unknown name is skipped", async () => {
+    for (const body of ["{}", '{"names":[]}', '{"days":1}']) {
+      expect((await fetch(`${BASE}/api/cleanup-tombstones`, { method: "POST", headers: JSON_HEADERS, body })).status).toBe(400);
+    }
+    const r = await asJson(await fetch(`${BASE}/api/cleanup-tombstones`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ names: ["real", "nobody"] }) }));
+    expect(r.removed).toEqual([]);
+    expect(r.skipped).toEqual(["real", "nobody"]);
+    expect((await asJson(await fetch(`${BASE}/api/tombstones`))).projects).toHaveLength(1);
+  });
+
   test("removes only long-disconnected projects with a still-missing folder", async () => {
     const r = await fetch(`${BASE}/api/cleanup-tombstones`, {
-      method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ days: 30 }),
+      method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ days: 30, names: ["ghost", "recent", "real"] }),
     });
     expect(r.status).toBe(200);
     const body = await asJson(r);
@@ -170,7 +186,7 @@ describe("POST /api/cleanup-tombstones (opt-in sweep)", () => {
   });
 
   test("second sweep is a no-op", async () => {
-    const r = await fetch(`${BASE}/api/cleanup-tombstones`, { method: "POST", headers: JSON_HEADERS, body: "{}" });
+    const r = await fetch(`${BASE}/api/cleanup-tombstones`, { method: "POST", headers: JSON_HEADERS, body: '{"names":["ghost"]}' });
     expect((await asJson(r)).removed).toEqual([]);
   });
 });
@@ -230,7 +246,7 @@ describe("orphan names report + explicit purge (#375)", () => {
 describe("cleanup-tombstones days clamping [1, 3650]", () => {
   test("a huge days value clamps to 3650 instead of overflowing into a never-matching window", async () => {
     const r = await fetch(`${BASE}/api/cleanup-tombstones`, {
-      method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ days: 1e12 }),
+      method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ days: 1e12, names: ["recent"] }),
     });
     const body = await asJson(r);
     expect(body.days).toBe(3650);
@@ -239,7 +255,7 @@ describe("cleanup-tombstones days clamping [1, 3650]", () => {
 
   test("a sub-day value clamps to 1 (and the 5-day tombstone now qualifies)", async () => {
     const r = await fetch(`${BASE}/api/cleanup-tombstones`, {
-      method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ days: 0.25 }),
+      method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ days: 0.25, names: ["recent"] }),
     });
     const body = await asJson(r);
     expect(body.days).toBe(1);

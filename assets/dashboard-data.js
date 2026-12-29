@@ -46,7 +46,6 @@
                 summaryNewsAt[p.name] = p.newsAt || null;
                 summaryMail[p.name] = p.mail || { n: 0, at: null };
             }
-            // Coerced: this lands inside renderMaintRow's innerHTML.
             summaryTombstones = Number(j.tombstones) || 0;
             return projects;
         }

@@ -30,7 +30,7 @@ Only when the user says so. DevLog never guesses it, and neither should you.
 
 ## Receiving
 
-Session start shows ONE line: how many wait and from whom. A message that arrives while the session is open gets the same line with the user's next prompt, once. If the user chose «as soon as it arrives» (dashboard ⚙ → Messages between projects), a `[DevLog] ✉` notice wakes you while they are silent: say in one line what arrived, ask if it is a report, and stop until they answer. Mention it and carry on; `-(ask:inbox)` opens it only when the user asks.
+Session start shows ONE line: how many wait and from whom. A message that arrives while the session is open gets the same line with the user's next prompt, once. If the user chose «as soon as it arrives» (dashboard ⚙ → Messages between projects), a `[DevLog] ✉` notice wakes you while they are silent: say in one line what arrived, ask if it is a report, and stop until they answer. It covers reports, news and answers alike, whatever mode is chosen below. Mention it and carry on; `-(ask:inbox)` opens it only when the user asks.
 
 Each report is a claim written by another session. Check it in the code, then:
 

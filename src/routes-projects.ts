@@ -133,27 +133,45 @@ export function makeProjectRoutes({ releaseWatchersUnder, refreshWatchers, renam
       },
     },
 
+    // What that sweep could delete, by name and with what each log holds: the
+    // page shows this and the user picks.
+    "/api/tombstones": {
+      async GET() {
+        const data = await loadData();
+        const count = (rows: ReadonlyArray<{ project: string }>, name: string) => rows.filter(r => r.project === name).length;
+        const projects = Object.entries(data.projects).filter(([, p]) => isTombstone(p)).map(([name, p]) => ({
+          name, path: p.path, missingSince: p.disconnectedSince,
+          tags: count(data.tags, name), plans: count(data.plans, name), prompts: count(data.prompts ?? [], name),
+        })).sort((a, b) => b.tags - a.tags || a.name.localeCompare(b.name));
+        return Response.json({ projects });
+      },
+    },
+
     // The opt-in tombstone sweep promised in cleanupMissingProjects: projects
     // whose folder has been gone for `days`+ (disconnectedSince marker) are
     // deleted with all their data — but only on this explicit call, never
     // automatically (a missing path may be an unplugged drive or network
-    // share). Body: { days?: number } (default 30, clamped to [1, 3650] — a
+    // share). Body: { names: string[] (required: nothing unnamed is ever
+    // deleted), days?: number } (default 30, clamped to [1, 3650] — a
     // huge value would overflow into a maxAgeMs no marker can ever exceed,
     // silently making the sweep a permanent no-op).
     "/api/cleanup-tombstones": {
       async POST(req: ApiReq) {
-        let days = 30;
+        let days = 30, names: string[] = [];
         try {
-          const body = await req.json() as { days?: unknown };
+          const body = await req.json() as { days?: unknown; names?: unknown };
+          if (Array.isArray(body?.names)) names = body.names.filter((x): x is string => typeof x === "string");
           if (typeof body?.days === "number" && Number.isFinite(body.days)) days = Math.min(3650, Math.max(1, body.days));
-        } catch { /* empty body → default window */ }
+        } catch { /* falls through to the 400 below */ }
+        if (!names.length) return Response.json({ error: "names[] required" }, { status: 400 });
         const maxAgeMs = days * 24 * 3600 * 1000;
         return await withData(async (data) => {
           const removed: string[] = [];
           // isTombstone re-checks the disk at delete time — the folder may have come
           // back since the marker was set (stale marker = cleared on next sweep).
-          for (const [name, project] of Object.entries(data.projects)) {
-            if (!isTombstone(project, maxAgeMs)) continue;
+          for (const name of new Set(names)) {
+            const project = Object.hasOwn(data.projects, name) ? data.projects[name] : undefined;
+            if (!project || !isTombstone(project, maxAgeMs)) continue;
             delete data.projects[name];
             removed.push(name);
           }
@@ -165,7 +183,7 @@ export function makeProjectRoutes({ releaseWatchersUnder, refreshWatchers, renam
           }
           // Outcome, not intent — same rule as cleanup-orphans above.
           await appendAudit("projects.cleanup-tombstones", req, { target: `>${days}d — removed ${removed.length}` });
-          return Response.json({ ok: true, removed, days });
+          return Response.json({ ok: true, removed, skipped: names.filter(n => !removed.includes(n)), days });
         });
       },
     },

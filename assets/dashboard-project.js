@@ -1,6 +1,7 @@
         import { data, activeProject, setActiveProject, headerBuilt, setHeaderBuilt, setCachedTree, setFullRenderNeeded } from "./dashboard-state.js";
         import { API, esc,  destructiveHeaders, uiAlert, uiConfirm, uiPrompt, activeSessionsByProject, httpErrorText } from "./dashboard-core.js";
-        import { summaryTagCounts, summaryVulnClass, summaryLastActivity, summaryTombstones, ACTIVE_WINDOW_MS, fetchProjectView, refreshActiveView, hideScanCard } from "./dashboard-data.js";
+        import { patchCleanupItem } from "./dashboard-cleanup.js";
+        import { summaryTagCounts, summaryVulnClass, summaryLastActivity, ACTIVE_WINDOW_MS, fetchProjectView, refreshActiveView, hideScanCard } from "./dashboard-data.js";
         import { patchSessions } from "./dashboard-panels.js";
         import { kindBadge, newMail, patchInboxButton } from "./dashboard-inbox.js";
         import { gitBadgeHtml, topbarLeftHtml } from "./dashboard-topbar.js";
@@ -53,11 +54,7 @@
             if (names.length === 0) {
                 setListHtml(elActive, "active", `<div class="sidebar-empty">${tr("side.empty")}</div>`);
                 setListHtml(elOther, "other", '');
-                // #401: the orphan/tombstone sweep must still render with an EMPTY
-                // registry — that corrupted-registry case (names in the stores but no
-                // project entries) is exactly what it was built for. Running it here
-                // also clears a stale row left over from when projects existed.
-                renderMaintRow();
+                patchCleanupItem();   // hides it once the last project is gone
                 return;
             }
             // Recency ships precomputed in the summary (#379) — both modes.
@@ -83,41 +80,7 @@
 
             setListHtml(elActive, "active", renderCard(tr("side.active"), active, tr("side.activeEmpty")));
             setListHtml(elOther, "other", renderCard(tr("side.other"), other, tr("side.otherEmpty")));
-            renderMaintRow();
-        }
-
-        // Sweep buttons (#375/#380) — visible only when there's something to
-        // clean; counts arrive with the summary in both modes.
-        // The orphan-names sweep and the untagged/partially-tagged session
-        // counters (#434/#558) were pulled from this row pending a redesign of
-        // that surface; their server APIs and summary fields are intact.
-        function renderMaintRow() {
-            const el = document.getElementById('maintRow');
-            if (!el) return;
-            const btn = (action, label) =>
-                `<button data-action="${action}" style="width:100%;text-align:${uiDir() === 'rtl' ? 'right' : 'left'};background:none;border:1px dashed var(--border);border-radius:6px;color:var(--text2);font-size:0.7em;padding:5px 10px;cursor:pointer;margin-top:6px">${label}</button>`;
-            let h = '';
-            if (summaryTombstones > 0) h += btn('cleanup-tombstones', tr("maint.tombstones", { n: summaryTombstones }));
-            // Always-on: fold a bundle exported on another machine into this
-            // store (the ⤓ button on each project row produces that file).
-            h += btn('import-project', tr("maint.import"));
-            el.innerHTML = h;
-            el.style.display = h ? '' : 'none';
-        }
-
-        export async function cleanupTombstones() {
-            if (!(await uiConfirm(tr("maint.tombConfirm"), { okText: tr("core.deleteForever") }))) return;
-            try {
-                const r = await fetch(`${API}/api/cleanup-tombstones`, {
-                    method: 'POST',
-                    headers: await destructiveHeaders({ 'Content-Type': 'application/json' }),
-                    body: '{}',
-                });
-                const j = await r.json().catch(() => ({}));
-                if (!r.ok) { uiAlert(j.error || tr("maint.sweepFail")); return; }
-                uiAlert(j.removed?.length ? tr("maint.removed", { list: j.removed.join('، ') }) : tr("maint.nothing"));
-            } catch { uiAlert(tr("err.connGeneric")); }
-            refreshActiveView(true);
+            patchCleanupItem();
         }
 
         // Import a bundle produced by the ⤓ export button on another machine.

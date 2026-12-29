@@ -2,6 +2,7 @@
 // future server-side validation. Pulling it out of parse-tags.js so it can
 // be unit-tested without spawning Bun-as-stdin.
 
+import { blankCode, blankFences, dropFences } from "./code-blank";
 import { escapeRegex } from "./regex-escape";
 
 export const ALLOWED_TAGS = [
@@ -151,9 +152,7 @@ export function parseTags(msg: string): ParsedTag[] {
   // match against `stripped` but slice the content from `msg`, keeping
   // inline code inside tag content intact (288 tags were destroyed by
   // extracting from the stripped text).
-  const stripped = msg
-    .replace(/```[\s\S]*?```/g, m => " ".repeat(m.length))
-    .replace(/`[^`\n]*`/g, m => " ".repeat(m.length))
+  const stripped = blankCode(msg)
     // A head that is NOT a head in the ORIGINAL text (#805's isRealTagHead: an
     // inline-code residue or prose sits between the bullet and `(`) is
     // neutralized HERE, in the detection copy, so it can be neither a head NOR
@@ -209,7 +208,7 @@ export function parseTags(msg: string): ParsedTag[] {
     // (the old code got this right by accident: stripping left spaces that
     // trim() ate). doc:* bodies are markdown by design and keep their fences.
     let content = msg.slice(span[0], span[1]);
-    if (!tag.startsWith("doc:")) content = content.replace(/```[\s\S]*?```/g, "");
+    if (!tag.startsWith("doc:")) content = dropFences(content);
     content = content.trim();
     // Stable identity for single-line tags: everything past the first line is
     // turn-echo, not content (see SINGLE_LINE_TAGS). Matches what ingest-side
@@ -286,9 +285,7 @@ export interface NearMiss { head: string; suggestion: string }
  */
 export function nearMissTags(msg: string): NearMiss[] {
   if (!msg) return [];
-  const stripped = msg
-    .replace(/```[\s\S]*?```/g, m => " ".repeat(m.length))
-    .replace(/`[^`\n]*`/g, m => " ".repeat(m.length));
+  const stripped = blankCode(msg);
   const known = [...ALLOWED_TAGS, ...COMMAND_HEADS];
   const out: NearMiss[] = [];
   const seen = new Set<string>();
@@ -331,7 +328,7 @@ export function nearMissTags(msg: string): NearMiss[] {
  */
 export function backtickedCommandLines(msg: string): string[] {
   if (!msg) return [];
-  const noFences = msg.replace(/```[\s\S]*?```/g, m => " ".repeat(m.length));
+  const noFences = blankFences(msg);
   const out: string[] = [];
   const seen = new Set<string>();
   for (const m of noFences.matchAll(/^[ \t]*`(-\s*\(([^)\n]{2,40})\)[^`\n]*)`[ \t]*$/gm)) {

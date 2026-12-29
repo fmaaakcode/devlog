@@ -10,8 +10,10 @@
 //       `cargo-edition:2021`   → only this specific value is acknowledged
 
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { atomicWriteText } from "./atomic-write";
+import { withFileLock } from "./file-lock";
 import { currentLang } from "./i18n";
 
 // i18n policy (#906): ack messages ride the same rule-command channel as
@@ -76,11 +78,14 @@ export async function addAck(cwd: string, key: string): Promise<AckResult> {
   const dl = findDevlogDir(cwd) ?? join(cwd, ".devlog");
   await mkdir(dl, { recursive: true });
   const file = join(dl, ACK_MARKER);
-  let lines: string[] = [];
-  try { lines = (await readFile(file, "utf-8")).split("\n").map(s => s.trim()).filter(Boolean); } catch { /* new file */ }
-  if (lines.some(l => l.toLowerCase() === k.toLowerCase())) return { ok: true, message: L(`already present: ${k}`, `موجود مسبقاً: ${k}`) };
-  lines.push(k);
-  await writeFile(file, `${lines.join("\n")}\n`, "utf-8");
+  const added = await withFileLock(file, async () => {
+    let lines: string[] = [];
+    try { lines = (await readFile(file, "utf-8")).split("\n").map(s => s.trim()).filter(Boolean); } catch { /* new file */ }
+    if (lines.some(l => l.toLowerCase() === k.toLowerCase())) return false;
+    await atomicWriteText(file, `${[...lines, k].join("\n")}\n`);
+    return true;
+  });
+  if (!added) return { ok: true, message: L(`already present: ${k}`, `موجود مسبقاً: ${k}`) };
   return { ok: true, message: L(
     `acknowledged as intentional (no longer blocked in this project): ${k}`,
     `أُكّد كمتعمّد (لن يُحجب بعد الآن في هذا المشروع): ${k}`) };

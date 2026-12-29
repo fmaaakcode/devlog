@@ -60,7 +60,8 @@
 - `/api/inbox/:project/:num` — answer a waiting report, body `{ action: "accept", as: "bug"|"todo"|"security" }` or `{ action: "reject", reason }`; 409 when already answered (POST; `routes-inbox.ts`)
 - `/api/orders/:project` — the user's standing orders for mail that reaches this project: list (GET), add with `{ on: "release"|"report"|"news", from?, text }`, `from` a project name or path, absent = any (POST; `routes-orders.ts`)
 - `/api/orders/:project/:num` — `{ action: "pause"|"resume"|"remove" }` (POST; `routes-orders.ts`)
-- `/api/cleanup-tombstones` — opt-in sweep of projects whose folder has been missing 30+ days (POST, audited, token-gated when enabled)
+- `/api/tombstones` — projects whose folder has been missing 30+ days, with how many tags/plans each log holds (GET)
+- `/api/cleanup-tombstones` — deletes the logs of the named ones (POST `{ names: [...] }`, required; audited, token-gated when enabled)
 - `/api/orphan-projects` — store names with no registry entry + their tag/event/plan counts (GET)
 - `/api/cleanup-orphans` — purge store data for an explicit list of orphan names; registered names are refused (POST, audited, token-gated when enabled)
 

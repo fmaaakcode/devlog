@@ -371,15 +371,25 @@ export const DICT = {
   "side.otherEmpty": { en: "None", ar: "لا يوجد" },
 
   // ===== maintenance / import =====
-  "maint.tombstones": { en: "🪦 Projects missing from disk 30+ days ({n})", ar: "🪦 مشاريع مفقودة من القرص 30+ يومًا ({n})" },
-  "maint.import": { en: "⤒ Import a project log (JSON export file)", ar: "⤒ استيراد سجل مشروع (ملف تصدير JSON)" },
-  "maint.tombConfirm": {
-    en: "Permanently delete projects whose folder has been gone from disk for 30+ days, with all their data (tags/events/plans)?",
-    ar: "حذف المشاريع التي اختفى مجلدها من القرص منذ 30+ يومًا نهائيًا بكل بياناتها (تاقات/أحداث/خطط)؟",
+  "maint.import": { en: "Import a project log", ar: "استيراد سجل مشروع" },
+  "maint.importTitle": { en: "Adds a project's log exported from another computer (JSON file)", ar: "يضيف سجل مشروع صدّرته من جهاز آخر (ملف JSON)" },
+  "clean.menu": { en: "Clean up deleted projects ({n})", ar: "تنظيف المشاريع المحذوفة ({n})" },
+  "clean.title": { en: "Clean up deleted projects", ar: "تنظيف المشاريع المحذوفة" },
+  "clean.warn": { en: "What you tick has its DevLog record deleted for good.", ar: "ما تحدده ينحذف سجله من DevLog نهائيًا، ولا يمكن استرجاعه." },
+  "clean.warnSub": {
+    en: "Its tags, events and plans go. No file on your computer is touched: these projects' folders have been gone for 30+ days. If you only moved a folder, leave it unticked.",
+    ar: "تنحذف تاقاته وأحداثه وخططه. ملفاتك على الجهاز لا تُمَس، فمجلدات هذه المشاريع مختفية منذ أكثر من 30 يومًا. إذا كنت نقلت مجلدًا لمكان آخر فقط، فلا تحدده.",
   },
-  "maint.sweepFail": { en: "Sweep failed", ar: "فشل الكنس" },
-  "maint.removed": { en: "Removed: {list}", ar: "حُذفت: {list}" },
-  "maint.nothing": { en: "Nothing eligible for deletion (folders returned or markers are recent)", ar: "لا شيء مؤهلًا للحذف (المجلدات عادت أو العلامات حديثة)" },
+  "clean.withLog": { en: "Has a record", ar: "فيها سجل" },
+  "clean.empty": { en: "Empty", ar: "فاضية" },
+  "clean.holds": { en: "{tags} tags · {plans} plans", ar: "{tags} تاق · {plans} خطة" },
+  "clean.nothing": { en: "empty", ar: "فاضي" },
+  "clean.go": { en: "Delete the ticked records ({n})", ar: "حذف سجل المحدد ({n})" },
+  "clean.none": { en: "Nothing to clean up.", ar: "لا يوجد شيء للتنظيف." },
+  "clean.more": { en: "• and {n} more", ar: "• و{n} غيرها" },
+  "clean.confirm": { en: "⚠️ The DevLog record of {n} project(s) will be deleted for good and cannot be brought back. Files on your computer are not touched. Go ahead?", ar: "⚠️ سينحذف سجل {n} مشروع من DevLog نهائيًا، ولا يمكن استرجاعه. ملفاتك على الجهاز لا تُمَس. متأكد؟" },
+  "clean.done": { en: "Deleted the record of {n} project(s).", ar: "انحذف سجل {n} مشروع." },
+  "clean.skipped": { en: "Left alone, their folders are back: {list}", ar: "لم تُحذف لأن مجلداتها رجعت: {list}" },
   "imp.badJson": { en: "The file is not valid JSON", ar: "الملف ليس JSON صالحًا" },
   "imp.wrongKind": {
     en: "This is not a DevLog export file — export it with the ⤓ button next to the project name on the other machine.",

@@ -155,8 +155,11 @@ export const ASK_ROWS: AskRow[] = [
   {
     key: "ask:lib",
     label: "lib-advice",
-    re: /^[ \t]*-\s*\(ask:lib\)[ \t]+(\S[^\n]*?)[ \t]*$/gm,
-    cmd: m => `ask:lib ${m[1]}`,
+    // The argument is optional HERE and checked in serve: detection reads the
+    // code-blanked copy, where a fully backticked name is all spaces, so a
+    // pattern demanding a visible character dropped the ask in silence.
+    re: /^[ \t]*-\s*\(ask:lib\)(?:[ \t]+([^\n]+?))?[ \t]*$/gm,
+    cmd: m => `ask:lib ${(m[1] || "").trim()}`,
     path: "/api/lib-advice",
     timeoutMs: 25000,
     serve: async (hits: AskHit[], ctx: AskCtx) => {
@@ -169,7 +172,12 @@ export const ASK_ROWS: AskRow[] = [
       // leave nothing behind to loop on. Any batch failing = the whole ask
       // failed and unserved (#860 voice), so a retry re-asks everything.
       const LIB_CAP = 8;
-      const names = [...new Set(hits.flatMap(h => h.m[1].trim().split(/[ \t]+/).filter(Boolean)))];
+      const names = [...new Set(hits.flatMap(h => (h.m[1] || "").trim().split(/[ \t]+/).filter(Boolean)))];
+      if (!names.length) {
+        for (const h of hits) await ctx.markAskServed(h.cmd);
+        ctx.feedback.push(`\n[devlog lib-advice]\n${ctx.L("ask:lib needs a library name, e.g. -(ask:lib) hono", "ask:lib يحتاج اسم مكتبة، مثل -(ask:lib) hono")}\n`);
+        return;
+      }
       const batches: string[][] = [];
       for (let i = 0; i < names.length; i += LIB_CAP) batches.push(names.slice(i, i + LIB_CAP));
       const replies = await Promise.all(batches.map(b => fetch(
@@ -183,10 +191,16 @@ export const ASK_ROWS: AskRow[] = [
         noteAskFailure("lib-advice", `HTTP ${bad.status}`, ctx);
         return;
       }
+      // Read every body BEFORE recording: a torn or item-less reply throws to
+      // serveRows, whose note says "re-emit to retry" — true only while unmarked.
+      const items: Row[] = [];
+      for (const r of replies) {
+        const got = (await r.json() as { items?: Row[] } | null)?.items;
+        if (!Array.isArray(got)) throw new Error("reply carried no items");
+        items.push(...got);
+      }
       // Record only now every batch succeeded (#398).
       for (const h of hits) await ctx.markAskServed(h.cmd);
-      const items: Row[] = [];
-      for (const r of replies) items.push(...((await r.json() as { items?: Row[] }).items || []));
       const L = ctx.L;
       // One line per verdict — src/lib-advice-lines.ts (pure, every verdict covered).
       const lines = formatLibAdviceLines(items as LibAdviceItem[], L);
@@ -213,12 +227,12 @@ export const ASK_ROWS: AskRow[] = [
   {
     key: "ask:search",
     label: "recall",
-    re: /^[ \t]*-\s*\(ask:search\)[ \t]+(\S[^\n]*?)[ \t]*$/gm,
-    cmd: m => `ask:search ${m[1]}`,
+    re: /^[ \t]*-\s*\(ask:search\)(?:[ \t]+([^\n]+?))?[ \t]*$/gm,   // optional like ask:lib; preflight answers an empty one
+    cmd: m => `ask:search ${(m[1] || "").trim()}`,
     path: "/api/recall",
     mode: "each",
     preflight: (m, ctx) => {
-      const q = m[1].replace(/^all:[ \t]*/, "");
+      const q = (m[1] || "").replace(/^all:[ \t]*/, "");
       return q.trim() ? null : {
         note: ctx.L("empty search query — write the question after ask:search (or after all:).",
                     "سؤال بحث فارغ — اكتب السؤال بعد ask:search (أو بعد all:)."),

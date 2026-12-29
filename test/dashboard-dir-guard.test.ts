@@ -27,6 +27,7 @@ const JS_FILES = [
   "assets/dashboard-inbox.js",
   "assets/dashboard-mail-alert.js",
   "assets/dashboard-cards.js",
+  "assets/dashboard-cleanup.js",
 ];
 
 const stripCssComments = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
@@ -53,7 +54,6 @@ describe("direction guard — LTR/RTL parity at the source level (#712)", () => 
     // sidebar to the LEFT screen edge in English. The inset must be logical.
     const css = stripCssComments(await Bun.file(join(ROOT, "assets/dashboard.css")).text());
     expect(css).toMatch(/\.project-list \{[^}]*margin-inline-start: 16px/);
-    expect(css).toMatch(/#maintRow \{[^}]*margin-inline-start: 16px/);
   });
 
   test("JS templates: no numeric margin-right and no LTR-forced right alignment (#740)", async () => {

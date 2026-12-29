@@ -3,6 +3,7 @@
 import { readdir, readFile, appendFile, mkdir, stat, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { parseTags } from "./src/tag-parser.ts";
+import { blankCode } from "./src/code-blank.ts";
 import { claudeConfigDir } from "./src/path-utils.ts";
 import { entryKey, keepLastRelease, loadLedger, saveLedger, subtractConsumed, sweepAckDirs, sweepLegacyStateDirs, sweepTurnState } from "./src/turn-ledger.ts";
 import { makeTagQueue, isPermanentReject, migrateLegacyQueues } from "./src/tag-queue.ts";
@@ -691,9 +692,7 @@ if (msg) {
 // decision/insight/story was recorded. Never blocks; fail-open throughout.
 await runDemolitionWhy({ msg, sessionId, cwd, server: SERVER, hookStateDir: HOOK_DIR_STATE, ledger, ledgerFile, L, log, feedback, budget });
 
-const strippedMsg = msg
-  .replace(/```[\s\S]*?```/g, (s: string) => " ".repeat(s.length))
-  .replace(/`[^`\n]*`/g, (s: string) => " ".repeat(s.length));
+const strippedMsg = blankCode(msg);
 
 await serveAsks(ASK_ROWS, {
   msg, strippedMsg, cwd, sessionId, server: SERVER, lang: LANG,

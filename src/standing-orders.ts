@@ -98,7 +98,7 @@ export function handleOrderTag(data: DevLogData, project: string, tag: string, c
       `\`-(${tag})\` لم يُطبَّق: التعليمات المخصصة يغيّرها المستخدم وحده، وهو لم يفتح هذا الدور. يقدر يغيّرها من اللوحة: ⚙ ← الرسائل.`) };
   }
   if (tag === "order:remove") {
-    const num = Number(content.match(/^\s*#(\d+)/)?.[1]);
+    const num = Number(content.match(/^\s*#(\d+)(?!\.?\w)/)?.[1]);   // `#1.5` names nothing, not #1
     return changeOrder(data, project, num, "remove") ? { ok: true, text: L(`✓ standing order #${num} removed.`, `✓ حُذفت التعليمة المخصصة #${num}.`) }
       : { ok: false, text: L("`-(order:remove)` matched no standing order of this project: write its number, `#N`.", "`-(order:remove)` لم يطابق تعليمة في هذا المشروع: اكتب رقمها `#N`.") };
   }
@@ -140,14 +140,13 @@ export function errands(data: DevLogData, project: string): Errand[] {
   return out;
 }
 
-/** Mail the user does not want to be interrupted for: a «quiet» order, or — outside
- *  the classic mode — anything that asks nothing of them. */
+/** Mail a «quiet» order covers. Nothing else is quiet: what to DO with a report
+ *  (mailAction) says nothing about WHEN the user hears of news and answers. */
 export function isQuiet(data: DevLogData, project: string, messageId: string): boolean {
   const m = (data.messages || []).find(x => x.id === messageId);
-  if (!m) return false;
-  if (m.to.id !== data.projects[project]?.id) return mailActionOf(data, project) !== "ask";   // an answer to our own report
+  if (!m || m.to.id !== data.projects[project]?.id) return false;   // an answer to our own report
   const order = orderFor(ordersOf(data, project), m);
-  return order ? QUIET.test(order.text) : m.kind === "fyi" && mailActionOf(data, project) !== "ask";
+  return !!order && QUIET.test(order.text);
 }
 
 /** Must a silent session of this project be watched, whatever the alert timing? */

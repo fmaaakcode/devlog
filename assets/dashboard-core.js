@@ -4,7 +4,7 @@
 // TypeError at click time.
 import { data, activeProject, showCompletedPlans, setShowCompletedPlans, setTodosTab, setPlansTab, setHeaderBuilt } from "./dashboard-state.js";
 import { rescanProject, vulnScan, flashCard, expandHistory, refreshActiveView } from "./dashboard-data.js";
-import { selectProject, deleteProject, renameProject, cleanupTombstones, importProjectBundle, vulnCache } from "./dashboard-project.js";
+import { selectProject, deleteProject, renameProject, importProjectBundle, vulnCache } from "./dashboard-project.js";
 import { openSessionsPanel, openModelStatsPanel, killPid, killServer, refreshProcesses, renderActivePlanCard, renderTodosCard, hidePlan, togglePlanUpcoming, renderProject, planExpanded } from "./dashboard-panels.js";
 import { setLogFilter, clearInjectionOverride, toggleInjection, showInjectionContent, switchInjScope, openInjectionPanel, openStandardsPanel, closeInjectionPanel, closeStandardsPanel, openUpdatesPopup, openTargetFile, ignoreTarget } from "./dashboard-tree-ws.js";
 // i18n (#700): UI strings come from the shared dictionary. Imported as
@@ -13,6 +13,7 @@ import { t as tr, toggleLang, applyI18n, locale } from "./dashboard-i18n.js";
 import { NOTIFY_ACTIONS } from "./dashboard-notify.js";
 import { MAIL_ALERT_ACTIONS } from "./dashboard-mail-alert.js";
 import { CARDS_ACTIONS, revealHidden } from "./dashboard-cards.js";
+import { CLEANUP_ACTIONS } from "./dashboard-cleanup.js";
 import { INBOX_ACTIONS } from "./dashboard-inbox.js";
 // Token resolution for the spots var() can't reach (audit C1).
 import { cssVar } from "./theme.js";
@@ -151,12 +152,12 @@ const ACTIONS = {
     ...NOTIFY_ACTIONS,   // phone notifications panel (dashboard-notify.js)
     ...MAIL_ALERT_ACTIONS,
     ...CARDS_ACTIONS,
+    ...CLEANUP_ACTIONS,  // logs of projects gone from disk (dashboard-cleanup.js)
     ...INBOX_ACTIONS,    // messages between projects + the folder's role (dashboard-inbox.js)
     "select-project": (el) => selectProject(el.dataset.project),
     "delete-project": (el, e) => { e.stopPropagation(); deleteProject(el.dataset.project); },
     "rename-project": (el, e) => { e.stopPropagation(); renameProject(el.dataset.project); },
     "open-sessions": (el) => openSessionsPanel(el.dataset.project),
-    "cleanup-tombstones": () => cleanupTombstones(),
     // Portable project bundle: ⤓ downloads (Content-Disposition does the
     // rest), ⤒ picks a bundle file and merge-imports it.
     "export-project": (el, e) => { e.stopPropagation(); window.location.assign(`${API}/api/project-export/${encodeURIComponent(el.dataset.project)}`); },
