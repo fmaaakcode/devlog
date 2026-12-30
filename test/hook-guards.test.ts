@@ -11,12 +11,15 @@
 import { describe, test, expect, afterEach, afterAll } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
   nearMissGuard, backtickGuard, depFreshnessGuard, untaggedSessionGuard, runTurnGuards,
   type GuardCtx,
 } from "../src/hook-guards";
 import { emptyLedger } from "../src/turn-ledger";
+
+// Absolute on every system: "D:/proj" is a RELATIVE path on Linux and macOS (#1550).
+const PROJ = resolve("/proj");
 
 const BLOCKED = "__blocked__";
 const LEDGER_DIR = mkdtempSync(join(tmpdir(), "guard-ledger-"));
@@ -28,7 +31,7 @@ function makeCtx(over: Partial<GuardCtx> = {}): GuardCtx & { blocks: string[]; l
   const ctx = {
     msg: "",
     tagSegments: [] as { text: string; model: string }[],
-    cwd: "D:/proj",
+    cwd: PROJ,
     sessionId: "s1",
     stopHookActive: false,
     server: "http://127.0.0.1:1",
@@ -119,7 +122,7 @@ describe("backtickGuard", () => {
 });
 
 describe("untaggedSessionGuard", () => {
-  const codeSession = { items: [{ file_path: "D:/proj/src/a.ts" }], tagCount: 0 };
+  const codeSession = { items: [{ file_path: `${PROJ}/src/a.ts` }], tagCount: 0 };
 
   test("code written, zero tags all session, none this turn → blocks", async () => {
     stubFetch({ "/api/changes/session": codeSession });
@@ -144,7 +147,7 @@ describe("untaggedSessionGuard", () => {
   });
 
   test("an old daemon sends no tagCount → fail OPEN, never a false accusation", async () => {
-    stubFetch({ "/api/changes/session": { items: [{ file_path: "D:/proj/src/a.ts" }] } });
+    stubFetch({ "/api/changes/session": { items: [{ file_path: `${PROJ}/src/a.ts` }] } });
     const ctx = makeCtx({ tagSegments: [{ text: "no tags", model: "" }] });
     await untaggedSessionGuard(ctx);
     expect(ctx.blocks.length).toBe(0);
@@ -168,7 +171,7 @@ describe("untaggedSessionGuard", () => {
 });
 
 describe("depFreshnessGuard", () => {
-  const withManifest = { items: [{ file_path: "D:/proj/package.json" }] };
+  const withManifest = { items: [{ file_path: `${PROJ}/package.json` }] };
   const violation = { violations: [{ name: "left-pad", installed: "1.0.0", suggest: "1.3.0", kind: "behind" }] };
 
   test("a manifest changed and a pin is stale → blocks with the suggestion", async () => {
@@ -181,7 +184,7 @@ describe("depFreshnessGuard", () => {
   });
 
   test("no manifest touched this session → never asks the server about deps", async () => {
-    stubFetch({ "/api/changes/session": { items: [{ file_path: "D:/proj/src/a.ts" }] }, "/api/dep-freshness": violation });
+    stubFetch({ "/api/changes/session": { items: [{ file_path: `${PROJ}/src/a.ts` }] }, "/api/dep-freshness": violation });
     const ctx = makeCtx();
     await depFreshnessGuard(ctx);
     expect(ctx.blocks.length).toBe(0);
