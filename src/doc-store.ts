@@ -4,8 +4,10 @@
 // alongside a small index.json tracking metadata.
 
 import { fencedLines } from "./md-lines";
-import { mkdir, readFile, readdir, stat, access } from "node:fs/promises";
+import { mkdir, readFile, readdir, stat, access, unlink } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { atomicWriteText } from "./atomic-write";
+import { withFileLock } from "./file-lock";
 import { join } from "node:path";
 import { renderDocHtml, docSlug, DOC_TYPES, MAX_DOC_BYTES, type DocType } from "./doc-templates";
 import type { PlanStep } from "./types";
@@ -69,6 +71,7 @@ async function loadIndex(dir: string): Promise<{ entries: DocIndexEntry[]; damag
  *  replaces it. `recovered` counts the documents found again. */
 async function openIndex(dir: string): Promise<{ index: DocIndexEntry[]; recovered?: number }> {
   const { entries, damaged } = await loadIndex(dir);
+  await finishInterrupted(dir, entries);
   if (damaged === null) return { index: entries };
   await atomicWriteText(join(dir, `index.json.corrupt-${new Date().toISOString().replace(/[:.]/g, "-")}`), damaged);
   console.error(`[doc-store] damaged index.json in ${dir}: kept a copy, rebuilt ${entries.length} entries from the documents`);
@@ -93,8 +96,9 @@ async function rebuildIndex(dir: string): Promise<DocIndexEntry[]> {
       const title = html.match(/<h1 class="dl-doc-title">([\s\S]*?)<\/h1>/)?.[1];
       if (!isValidType(type) || title === undefined) continue;
       const updatedAt = (await stat(join(dir, `${slug}.md`))).mtime.toISOString();
-      const day = html.match(/<time datetime="(\d{4}-\d{2}-\d{2})"/)?.[1];
-      out.push({ slug, name: unescapeHtml(title), type, createdAt: day ? `${day}T00:00:00.000Z` : updatedAt, updatedAt });
+      // Older pages state the day only, newer ones the full instant.
+      const [, day, time] = html.match(/<time datetime="(\d{4}-\d{2}-\d{2})(T[\d:.]+Z)?"/) ?? [];
+      out.push({ slug, name: unescapeHtml(title), type, createdAt: day ? `${day}${time ?? "T00:00:00.000Z"}` : updatedAt, updatedAt });
     } catch { /* unreadable page: the others still count */ }
   }
   return out.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.slug.localeCompare(b.slug));
@@ -107,6 +111,44 @@ async function writeIndex(dir: string, entries: DocIndexEntry[]): Promise<void> 
   // an AV lock mid-write left the plan's source file — the one the user opens
   // and the checkbox scanner reads — cut off, while its index entry said fine.
   await atomicWriteText(join(dir, "index.json"), JSON.stringify(entries, null, 2));
+}
+
+// A document is three files: the .md, its page and the list. A process that died
+// between them left a page showing the old text, or a document the list never
+// named. The writer notes what it is about to save and removes the note at the
+// end, so a note still there is an unfinished save: the next writer completes it.
+const UNFINISHED = ".unfinished.json";
+
+async function saveDoc(dir: string, index: DocIndexEntry[], meta: DocIndexEntry, project: string, body: string): Promise<{ mdPath: string; htmlPath: string }> {
+  const mdPath = join(dir, `${meta.slug}.md`), htmlPath = join(dir, `${meta.slug}.html`);
+  const note = join(dir, UNFINISHED);
+  await atomicWriteText(note, JSON.stringify({ meta, project }));
+  await atomicWriteText(mdPath, body);
+  await atomicWriteText(htmlPath, renderDocHtml({ ...meta, project }, body));
+  await writeIndex(dir, index);
+  await unlink(note).catch(() => { /* a leftover note only repeats a finished save */ });
+  return { mdPath, htmlPath };
+}
+
+/** Complete the save a dead writer left: page and list entry, from the .md on
+ *  disk. The note lives in the repo, so its fields are checked like the list's. */
+async function finishInterrupted(dir: string, entries: DocIndexEntry[]): Promise<void> {
+  const note = join(dir, UNFINISHED);
+  if (!existsSync(note)) return;
+  const saved = await readFile(note, "utf-8").then(t => JSON.parse(t) as { meta?: DocIndexEntry; project?: unknown }).catch(() => null);
+  const m = saved?.meta;
+  if (m && typeof m.slug === "string" && SAFE_SLUG_RE.test(m.slug) && typeof m.name === "string" && isValidType(m.type)
+    && typeof m.createdAt === "string" && typeof m.updatedAt === "string") {
+    const body = await readFile(join(dir, `${m.slug}.md`), "utf-8").catch(() => null);
+    if (body !== null) {
+      const meta = { slug: m.slug, name: m.name, type: m.type, createdAt: m.createdAt, updatedAt: m.updatedAt };
+      await atomicWriteText(join(dir, `${m.slug}.html`), renderDocHtml({ ...meta, project: String(saved?.project ?? "") }, body));
+      const known = entries.find(e => e.slug === m.slug);
+      if (known) Object.assign(known, meta); else entries.push(meta);
+      await writeIndex(dir, entries);
+    }
+  }
+  await unlink(note).catch(() => { /* retried by the next writer */ });
 }
 
 /** The entry re-emitting `name` would update: same name, whitespace-trimmed
@@ -241,9 +283,13 @@ export function removeCheckboxFromBody(body: string, ref: StepRef | string): str
 
 // One writer per docs folder at a time: each call reads the list, edits it and
 // writes it back, so two at once kept only the later one's entry.
+// The queue covers this process and the file lock covers the others: two servers
+// on one project folder each answered "saved" and one addition was gone.
 const docLocks = new Map<string, Promise<unknown>>();
 function oneAtATime<T>(dir: string, fn: () => Promise<T>): Promise<T> {
-  const run = (docLocks.get(dir) ?? Promise.resolve()).then(fn, fn);
+  // No folder yet = nothing to guard; `fn` reports that in its own words.
+  const locked = () => (existsSync(dir) ? withFileLock(join(dir, "index.json"), fn) : fn());
+  const run = (docLocks.get(dir) ?? Promise.resolve()).then(locked, locked);
   const settled = run.catch(() => { /* the caller gets the error from run */ });
   docLocks.set(dir, settled);
   settled.then(() => { if (docLocks.get(dir) === settled) docLocks.delete(dir); });
@@ -252,24 +298,24 @@ function oneAtATime<T>(dir: string, fn: () => Promise<T>): Promise<T> {
 
 // Create or replace a doc. Returns the absolute path of the .html file plus
 // metadata the server uses to keep tag-side bookkeeping in sync.
-export function writeDoc(projectPath: string, projectName: string, type: string, rawContent: string): Promise<DocWriteResult> {
+export async function writeDoc(projectPath: string, projectName: string, type: string, rawContent: string): Promise<DocWriteResult> {
+  if (!isValidType(type)) throw new Error(`unknown doc type: ${type}`);
+  await mkdir(docsDirFor(projectPath), { recursive: true });
   return oneAtATime(docsDirFor(projectPath), () => writeDocNow(projectPath, projectName, type, rawContent));
 }
 
 async function writeDocNow(
   projectPath: string,
   projectName: string,
-  type: string,
+  type: DocType,
   rawContent: string
 ): Promise<DocWriteResult> {
-  if (!isValidType(type)) throw new Error(`unknown doc type: ${type}`);
   if (Buffer.byteLength(rawContent) > MAX_DOC_BYTES) {
     throw new Error(`doc body too large: ${Buffer.byteLength(rawContent)} bytes (max ${MAX_DOC_BYTES})`);
   }
 
   const { name, body } = splitNameAndBody(rawContent);
   const dir = docsDirFor(projectPath);
-  await mkdir(dir, { recursive: true });
 
   const now = new Date().toISOString();
   const { index, recovered } = await openIndex(dir);
@@ -287,12 +333,7 @@ async function writeDocNow(
   if (existing) Object.assign(existing, meta);
   else index.push(meta);
 
-  const mdPath = join(dir, `${slug}.md`);
-  await atomicWriteText(mdPath, body);
-  const html = renderDocHtml({ ...meta, project: projectName }, body);
-  const htmlPath = join(dir, `${slug}.html`);
-  await atomicWriteText(htmlPath, html);
-  await writeIndex(dir, index);
+  const { mdPath, htmlPath } = await saveDoc(dir, index, meta, projectName, body);
 
   return { slug, type, mdPath, htmlPath, steps: extractCheckboxes(body), ...(recovered === undefined ? {} : { recovered }) };
 }
@@ -324,19 +365,14 @@ async function appendDocNow(
   if (!meta) throw new Error(`doc not found for update: ${docSlug(name)}`);
   const slug = meta.slug;
 
-  const mdPath = join(dir, `${slug}.md`);
-  const oldBody = await readFile(mdPath, "utf-8");
+  const oldBody = await readFile(join(dir, `${slug}.md`), "utf-8");
   const newBody = `${oldBody.trimEnd()}\n\n${body.trim()}\n`;
   if (Buffer.byteLength(newBody) > MAX_DOC_BYTES) {
     throw new Error(`merged doc would exceed max size (${Buffer.byteLength(newBody)} > ${MAX_DOC_BYTES})`);
   }
 
   meta.updatedAt = new Date().toISOString();
-  await atomicWriteText(mdPath, newBody);
-  const html = renderDocHtml({ ...meta, project: projectName }, newBody);
-  const htmlPath = join(dir, `${slug}.html`);
-  await atomicWriteText(htmlPath, html);
-  await writeIndex(dir, index);
+  const { mdPath, htmlPath } = await saveDoc(dir, index, meta, projectName, newBody);
 
   return { slug, type: meta.type, mdPath, htmlPath, steps: extractCheckboxes(newBody), ...(recovered === undefined ? {} : { recovered }) };
 }
@@ -382,17 +418,13 @@ async function applyDocMutationNow(
   const next = mutate(body);
   if (next === null) return false;
 
-  await atomicWriteText(mdPath, next);
-
+  // Opened before the write: finishing an interrupted save reads the .md as it was left.
   const { index } = await openIndex(dir);
   const slug = (mdPath.split(/[\\/]/).pop() ?? "").replace(/\.md$/, "");
   const meta = index.find(e => e.slug === slug);
   if (meta) {
     meta.updatedAt = new Date().toISOString();
-    const html = renderDocHtml({ ...meta, project: projectName }, next);
-    const htmlPath = join(dir, `${slug}.html`);
-    await atomicWriteText(htmlPath, html);
-    await writeIndex(dir, index);
-  }
+    await saveDoc(dir, index, meta, projectName, next);
+  } else await atomicWriteText(mdPath, next);
   return true;
 }

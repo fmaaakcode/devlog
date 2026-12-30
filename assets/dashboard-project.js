@@ -111,7 +111,7 @@
                     const j = await r.json().catch(() => ({}));
                     if (!r.ok) { uiAlert(j.error || tr("imp.fail")); return; }
                     const a = j.added || {};
-                    uiAlert(tr("imp.done", { tags: a.tags || 0, events: a.events || 0, plans: a.plans || 0, steps: a.planSteps || 0, archive: j.archive?.added || 0, skipped: j.skipped || 0, renumbered: j.renumbered || 0 }) + (j.pathDetached ? tr("imp.detached", { path: j.pathDetached }) : ""), tr("imp.title"));
+                    uiAlert(tr("imp.done", { tags: a.tags || 0, events: a.events || 0, plans: a.plans || 0, steps: a.planSteps || 0, archive: j.archive?.added || 0, skipped: j.skipped || 0, renumbered: j.renumbered || 0 }) + (j.pathDetached ? tr("imp.detached", { path: j.pathDetached }) : "") + (j.archive?.failed ? tr("imp.archiveFailed", { list: j.archive.failed.join("، ") }) : ""), tr("imp.title"));
                     location.reload();
                 } catch (e) { uiAlert(tr("err.connServer", { msg: e.message })); }
             };

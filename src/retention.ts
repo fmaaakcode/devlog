@@ -96,6 +96,9 @@ export async function pushEvent(
   events.length = 0;
   for (const e of final) events.push(e);
 }
+/** Stripped row → the full row it was made from. Matching them by id put one
+ *  project's row in place of another's when two rows shared an id. */
+const fullRow = new WeakMap<EventEntry, EventEntry>();
 const HOT_DAYS = 7;
 const WARM_DAYS = 30;
 
@@ -169,6 +172,7 @@ export function pruneEvents(data: DevLogData): { warmed: number; removed: number
       delete next.old_string;
       delete next.new_string;
       delete next.content;
+      fullRow.set(next, e);
       kept.push(next);
       warmedEvents.push(e);
       warmed++;
@@ -200,8 +204,8 @@ export function rowsToArchive(res: { removedEvents: EventEntry[]; warmedEvents: 
  */
 export function restorePrune(data: DevLogData, res: { removedEvents: EventEntry[]; warmedEvents: EventEntry[] }): void {
   if (res.warmedEvents.length) {
-    const full = new Map(res.warmedEvents.map(e => [e.id, e]));
-    data.events = data.events.map(e => full.get(e.id) || e);
+    const pass = new Set(res.warmedEvents);
+    data.events = data.events.map(e => { const full = fullRow.get(e); return full && pass.has(full) ? full : e; });
   }
   // concat, NOT unshift(...spread): spreading tens of thousands of rows as
   // call arguments overflows the stack (audit 2026-08-14 E4).
@@ -212,8 +216,8 @@ export function restorePrune(data: DevLogData, res: { removedEvents: EventEntry[
  *  does not archive them a second time. */
 export function markWarmArchived(data: DevLogData, warmedEvents: EventEntry[]): void {
   if (!warmedEvents.length) return;
-  const ids = new Set(warmedEvents.map(e => e.id));
-  for (const e of data.events) if (ids.has(e.id) && e.retention === "warm") e.archived = true;
+  const pass = new Set(warmedEvents);
+  for (const e of data.events) { const full = fullRow.get(e); if (full && pass.has(full)) e.archived = true; }
 }
 
 /**

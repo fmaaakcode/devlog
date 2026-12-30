@@ -82,7 +82,7 @@ export interface ImportSummary {
    *  folder does not exist on this machine (the profile's `path` is now ""). */
   pathDetached?: string;
   /** Filled by the route after the store merge (separate file-level pass). */
-  archive?: { added: number; months: number };
+  archive?: { added: number; months: number; failed?: string[] };
 }
 
 /** Collect everything the store holds for one project into a portable bundle.
@@ -137,6 +137,7 @@ export function validateBundle(raw: unknown): string | null {
 // A bundle plan matches a local plan by id (same origin — an earlier import of
 // the same machine's history), else by normalized title within the project —
 // the same doc:plan re-emitted on two machines mints two ids for one plan.
+// The caller checks whose plan it is: an id can also belong to another project.
 function findLocalPlan(data: DevLogData, project: string, bp: PlanEntry): PlanEntry | undefined {
   return data.plans.find(p => p.id === bp.id)
     ?? data.plans.find(p => p.project === project && normalizeTagContent(p.title) === normalizeTagContent(bp.title));
@@ -196,6 +197,7 @@ export function applyImportBundle(data: DevLogData, bundle: TransferBundle): Imp
     }
     for (const bp of bundle.plans) {
       const localPlan = findLocalPlan(data, name, bp);
+      if (localPlan && localPlan.project !== name) continue;   // skipped below, like its tags
       const pairs = matchSteps(localPlan?.steps ?? [], bp.steps, normalizeTagContent);
       for (const s of bp.steps) {
         if (s.num == null) continue;
@@ -249,7 +251,10 @@ export function applyImportBundle(data: DevLogData, bundle: TransferBundle): Imp
   // steps paired one to one (matchSteps, so twins stay apart) keep the LOCAL
   // completion state, new steps append with remapped numbers.
   for (const bp of bundle.plans) {
-    const localPlan = created ? undefined : findLocalPlan(data, name, bp);
+    const localPlan = findLocalPlan(data, name, bp);
+    // Already recorded under another project (renamed here, say): not this
+    // import's to change. Same verdict as a tag whose id is already present.
+    if (localPlan && localPlan.project !== name) { summary.skipped++; continue; }
     if (!localPlan) {
       const steps = bp.steps.map(s => ({
         ...s,
@@ -339,12 +344,17 @@ export function applyImportBundle(data: DevLogData, bundle: TransferBundle): Imp
 /** Merge the bundle's archive months into the local archive files. Id-deduped
  *  per month, rewritten sorted; months keep their original names so history
  *  stays where a reader expects it. Renumbering does NOT reach into archived
- *  undone entries — they are frozen evidence, restored manually if ever. */
+ *  undone entries — they are frozen evidence, restored manually if ever.
+ *  Months that could not be merged are named in `failed`. Run it BEFORE
+ *  applyImportBundle: a row marked `archived` leaves the live log later without
+ *  being archived again, so the mark comes off when its full copy did not land. */
 export async function mergeArchiveBundle(
   archive: TransferBundle["archive"] | undefined,
   project: string,
-): Promise<{ added: number; months: number }> {
-  const out = { added: 0, months: 0 };
+  liveEvents: EventEntry[] = [],
+): Promise<{ added: number; months: number; failed?: string[] }> {
+  const out: { added: number; months: number; failed?: string[] } = { added: 0, months: 0 };
+  const fail = (name: string) => { out.failed = [...(out.failed ?? []), name]; };
   if (!archive) return out;
   // Each month merges inside ONE write-chain link (mutateArchiveMonth, #747):
   // dedup against a snapshot read OUTSIDE the chain raced concurrent eviction
@@ -359,11 +369,17 @@ export async function mergeArchiveBundle(
       freshCount = fresh.length;
       return [...local, ...fresh].sort((a, b) => (a.timestamp || "").localeCompare(b.timestamp || ""));
     });
+    if (!r) {
+      fail(`events-${month}`);
+      const lost = new Set(rows.map(e => e?.id));
+      for (const e of liveEvents) if (e?.archived && lost.has(e.id)) delete e.archived;
+    }
     if (r && freshCount) { out.added += freshCount; out.months++; }
   }
   const undoneKey = (r: UndoneRecord) => {
-    const entry = r.entry as { id?: string; text?: string };
-    return `${r.undoneAt}|${entry.id ?? ""}|${entry.text ?? ""}`;
+    // Plan steps have no id: the project, plan and number tell twins apart.
+    const entry = r.entry as { id?: string; text?: string; num?: number };
+    return JSON.stringify([r.undoneAt, r.project, entry.id ?? "", r.planTitle ?? "", entry.num ?? "", entry.text ?? ""]);
   };
   for (const [month, rows] of Object.entries(archive.undone || {})) {
     if (!Array.isArray(rows)) continue;
@@ -375,6 +391,7 @@ export async function mergeArchiveBundle(
       freshCount = fresh.length;
       return [...local, ...fresh].sort((a, b) => (a.undoneAt || "").localeCompare(b.undoneAt || ""));
     });
+    if (!r) fail(`undone-${month}`);
     if (r && freshCount) { out.added += freshCount; out.months++; }
   }
   return out;

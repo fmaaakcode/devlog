@@ -11,7 +11,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const TEST_PORT = 17831;
+const TEST_PORT = 17702;
 const BASE = `http://127.0.0.1:${TEST_PORT}`;
 const JSON_HEADERS = { "Content-Type": "application/json" };
 const STACK_MARKER = "# seeded\n\n## خريطة الملفات\n(manual placeholder)\n";

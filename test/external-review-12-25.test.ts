@@ -88,10 +88,10 @@ describe("ask:recent sees the archive (#1527)", () => {
     }
     writeFileSync(join(dir, "projects.json"), JSON.stringify({ p: { name: "p", path: "D:/p", libraries: [], files: {}, directories: [], blueprint: [] } }));
     writeFileSync(join(dir, "events.json"), JSON.stringify([edit("e1", "half", a, "src/hot.ts")]));
-    const server = startServer(dir, 17993);
+    const server = startServer(dir, 17706);
     try {
-      await waitForServer("http://127.0.0.1:17993");
-      const r = await asJson(await fetch("http://127.0.0.1:17993/api/recent?project=p&sessions=3"));
+      await waitForServer("http://127.0.0.1:17706");
+      const r = await asJson(await fetch("http://127.0.0.1:17706/api/recent?project=p&sessions=3"));
       expect(r.sessions.map((s: { sessionId: string; files: { path: string }[] }) => [s.sessionId, s.files.map(f => f.path).sort()]))
         .toEqual([["half", ["src/archived.ts", "src/hot.ts"]], ["gone", ["src/only.ts"]], ["old", ["src/old.ts"]]]);
     } finally { await stopServer(server); }

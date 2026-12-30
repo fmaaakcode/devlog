@@ -13,7 +13,7 @@
 // doctor read, so Claude tells the user. An incident stays visible for
 // INCIDENT_DAYS, or until the user deletes its `.corrupt-*` file (the ack).
 
-import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { atomicWriteText } from "./atomic-write";
 
@@ -36,6 +36,23 @@ export function sameShape(value: unknown, fallback: unknown): boolean {
   return !!value && typeof value === "object" && Array.isArray(value) === Array.isArray(fallback);
 }
 
+/** Backup names of `base` in `dir`, newest first. The day comes from the name;
+ *  within one day the file's own time decides, because a daily name carries no
+ *  hour and sorted below every pre-import copy of that day, even an older one. */
+function backupsOf(dir: string, base: string): string[] {
+  const day = (f: string) => f.slice(base.length + 1, base.length + 11);
+  const time = (f: string) => { try { return statSync(join(dir, f)).mtimeMs; } catch { return 0; } };
+  return readdirSync(dir).filter(f => f.startsWith(`${base}.`) && f.endsWith(".bak"))
+    .map(f => ({ f, day: day(f), ms: time(f) }))
+    .sort((a, b) => b.day.localeCompare(a.day) || b.ms - a.ms || b.f.localeCompare(a.f))
+    .map(x => x.f);
+}
+
+/** Is there a backup of any of these store files? */
+export function anyBackup(paths: string[]): boolean {
+  return paths.some(p => { try { return backupsOf(dirname(p), basename(p, ".json")).length > 0; } catch { return false; } });
+}
+
 /** Newest `<base>.*.bak` beside `path` with the shape of `fallback`, written back
  *  over `path`. A backup that holds rows wins over a newer empty one. null when
  *  none is usable — the caller falls back to the empty store. */
@@ -43,7 +60,7 @@ export async function restoreNewestBackup<T>(path: string, fallback: T): Promise
   const base = basename(path).replace(/\.json$/, "");
   let baks: string[] = [];
   try {
-    baks = readdirSync(dirname(path)).filter(f => f.startsWith(`${base}.`) && f.endsWith(".bak")).sort().reverse();
+    baks = backupsOf(dirname(path), base);
   } catch { return null; }
   let empty: { value: T; from: string; text: string } | null = null;
   for (const bak of baks) {
@@ -66,10 +83,7 @@ export async function restoreNewestBackup<T>(path: string, fallback: T): Promise
  *  files rather than deleting them. Booting empty buried the history without a
  *  word (#1514). null = nothing to restore (a first boot, or no usable backup). */
 export async function restoreMissing<T>(path: string, fallback: T): Promise<T | null> {
-  const base = basename(path).replace(/\.json$/, "");
-  let found = false;
-  try { found = readdirSync(dirname(path)).some(f => f.startsWith(`${base}.`) && f.endsWith(".bak")); } catch { /* no folder yet */ }
-  if (!found) return null;
+  if (!anyBackup([path])) return null;
   // Another process may be mid-rename over it: a store that comes back is no loss.
   for (let i = 0; i < 4; i++) { await Bun.sleep(150); if (existsSync(path)) return null; }
   const restored = await restoreNewestBackup(path, fallback);
@@ -94,7 +108,10 @@ export function openIncidents(dataDir: string, now = Date.now()): StoreIncident[
     if (!line.trim()) continue;
     try {
       const i = JSON.parse(line) as StoreIncident;
-      if (now - Date.parse(i.at) > INCIDENT_DAYS * 86_400_000) continue;
+      // A line without a readable date or store name cannot be shown, and one
+      // such line used to fail every project's session start.
+      if (typeof i.store !== "string" || typeof i.at !== "string") continue;
+      if (!(now - Date.parse(i.at) <= INCIDENT_DAYS * 86_400_000)) continue;
       if (i.quarantinedTo && !existsSync(i.quarantinedTo)) continue;
       out.push(i);
     } catch { /* torn line */ }

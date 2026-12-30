@@ -14,6 +14,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { atomicWriteText } from "./atomic-write";
 import { withFileLock } from "./file-lock";
+import { withLockRetry } from "./fs-retry";
 import { currentLang } from "./i18n";
 
 // i18n policy (#906): ack messages ride the same rule-command channel as
@@ -80,11 +81,20 @@ export async function addAck(cwd: string, key: string): Promise<AckResult> {
   const file = join(dl, ACK_MARKER);
   const added = await withFileLock(file, async () => {
     let lines: string[] = [];
-    try { lines = (await readFile(file, "utf-8")).split("\n").map(s => s.trim()).filter(Boolean); } catch { /* new file */ }
+    // Only ENOENT means "no acks yet". A file that is merely busy still holds
+    // them: writing over it would drop every earlier ack, so give up instead.
+    try { lines = (await withLockRetry(() => readFile(file, "utf-8"))).split("\n").map(s => s.trim()).filter(Boolean); }
+    catch (e) {
+      const code = (e as { code?: string })?.code;
+      if (code !== "ENOENT") return code ?? "read error";
+    }
     if (lines.some(l => l.toLowerCase() === k.toLowerCase())) return false;
     await atomicWriteText(file, `${[...lines, k].join("\n")}\n`);
     return true;
   });
+  if (typeof added === "string") return { ok: false, message: L(
+    `could not read the existing acks (${added}); nothing was changed. Try again: ${k}`,
+    `تعذّرت قراءة المؤكَّدات الموجودة (${added})، ولم يتغيّر شيء. أعد المحاولة: ${k}`) };
   if (!added) return { ok: true, message: L(`already present: ${k}`, `موجود مسبقاً: ${k}`) };
   return { ok: true, message: L(
     `acknowledged as intentional (no longer blocked in this project): ${k}`,

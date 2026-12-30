@@ -345,7 +345,7 @@ describe.skipIf(!BASH)("ensure-server.sh plugin-update takeover", () => {
   // talked to a stranger forever and nothing was ever said. The probe now reads
   // the body: not "ok" → a systemMessage on stdout, exit 0, no spawn attempt.
   test("foreign HTTP service on the port → visible message, no takeover, no spawn", async () => {
-    const port = 17919;
+    const port = 17701;
     const foreign = spawn({
       cmd: ["bun", "-e", `Bun.serve({ port: ${port}, fetch() { return new Response("<html>not devlog</html>"); } });`],
       cwd: PROJECT_ROOT, stdout: "pipe", stderr: "pipe",

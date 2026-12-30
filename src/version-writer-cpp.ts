@@ -229,6 +229,8 @@ export async function bumpCppManifests(projectPath: string, version: string, com
       const raw = await readFile(deps, "utf8");
       const at = depsVersion(raw);
       const from = at?.from;
+      // Cut off or mistyped: its version cannot be found, and silence read as "nothing to bump".
+      if (!at) try { JSON.parse(raw.replace(/^\uFEFF/, "")); } catch { out.push({ file: deps, current: "", attempted: version, reason: "unsupported-layout" }); }
       if (from && from.split("+")[0] !== version.split("+")[0] && (!onlyFrom || from === onlyFrom)) {
         if (!allowDowngrade && compare(version, from) < 0) {
           out.push({ file: deps, current: from, attempted: version, reason: "downgrade" });

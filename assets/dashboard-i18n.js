@@ -415,6 +415,10 @@ export const DICT = {
     en: "Import complete: +{tags} tags, +{events} events, +{plans} plans (+{steps} steps), archive +{archive} lines.\nSkipped (already present): {skipped} · renumbered: {renumbered}.",
     ar: "اكتمل الاستيراد: +{tags} تاق، +{events} حدث، +{plans} خطة (+{steps} خطوة)، أرشيف +{archive} سطر.\nمتخطّى (موجود مسبقًا): {skipped} · معاد ترقيمه: {renumbered}.",
   },
+  "imp.archiveFailed": {
+    en: "\n\n⚠ These archive months were not merged: {list}. Their file here is busy or damaged. Keep the export file, and import it again once that is fixed.",
+    ar: "\n\n⚠ أشهر من الأرشيف لم تُدمج: {list}. ملفها هنا مشغول أو تالف. احتفظ بملف التصدير، وأعد استيراده بعد إصلاح ذلك.",
+  },
   "imp.title": { en: "Project import", ar: "استيراد المشروع" },
 
   // ===== rename / delete project =====

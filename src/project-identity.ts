@@ -76,7 +76,8 @@ export function ownsLegacyIndex(
 function ensureMarkerIgnored(dir: string): void {
   const fp = join(dir, ".devlog", ".gitignore");
   let cur = "";
-  try { cur = readFileSync(fp, "utf8"); } catch { /* absent — created below */ }
+  try { cur = readFileSync(fp, "utf8"); }
+  catch (e) { if ((e as { code?: string })?.code !== "ENOENT") throw e; }   // busy is not absent: never write over it
   if (cur.split(/\r?\n/).some(l => l.trim() === IDENTITY_FILE)) return;
   const head = cur ? (cur.endsWith("\n") ? cur : `${cur}\n`)
     : "# DevLog: this folder's identity is local to this machine — never commit it.\n";

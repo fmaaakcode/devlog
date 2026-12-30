@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { asJson, startServer, stopServer, waitForServer } from "./_helpers";
 
-const TEST_PORT = 17879;
+const TEST_PORT = 17704;
 const BASE = `http://127.0.0.1:${TEST_PORT}`;
 
 describe("/releases routes (E2E)", () => {

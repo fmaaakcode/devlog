@@ -4,6 +4,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { atomicWriteText } from "./atomic-write";
 import { DATA_DIR, PLUGIN_MODE } from "./data";
+import { foldTwin } from "./event-archive";
+import { sameShape } from "./store-incidents";
 
 // The split-layout data files DevLog persists (see data.ts F map).
 // projects.json is deliberately LAST: the dest gate below probes it as the
@@ -22,11 +24,16 @@ const ARCHIVE_FILE_RE = /^(events|undone)-\d{4}-\d{2}\.jsonl(\.gz)?$/;
  *  then skipped as "already there". */
 const copyWhole = async (src: string, dest: string) => atomicWriteText(dest, await readFile(src));
 
-/** A store already at the destination is kept — unless it is not readable JSON,
- *  in which case it is set aside (never deleted) and the source is copied. */
+/** A store already at the destination is kept — unless it is not readable JSON or
+ *  not this store's shape (data.ts would set it aside on load, after the source
+ *  is no longer looked at), in which case it is set aside (never deleted) and the source is copied. */
 async function keepsExisting(dest: string): Promise<boolean> {
   if (!existsSync(dest)) return false;
-  try { JSON.parse(await readFile(dest, "utf8")); return true; }
+  const empty = /(tags|events|plans)\.json$/.test(dest) ? [] : {};
+  try {
+    if (!sameShape(JSON.parse(await readFile(dest, "utf8")), empty)) throw new SyntaxError("not this store's shape");
+    return true;
+  }
   catch (e) {
     if (!(e instanceof SyntaxError)) throw e;   // unreadable now ≠ corrupt
     await rename(dest, `${dest}.corrupt-${new Date().toISOString().replace(/[:.]/g, "-")}`);
@@ -48,6 +55,8 @@ async function copyArchive(srcDir: string, destDir: string): Promise<string[]> {
     const dest = join(destDir, "archive", f);
     if (existsSync(dest)) continue;
     await copyWhole(join(srcDir, "archive", f), dest);
+    // The same month may be there in the other form, with other rows.
+    await foldTwin(join(destDir, "archive", f.replace(/\.gz$/, "")));
     copied.push(`archive/${f}`);
   }
   return copied;

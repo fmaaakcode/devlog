@@ -138,3 +138,24 @@ describe.skipIf(!HAS_GIT)("doctor — git tags in scope", () => {
     }
   });
 });
+
+test("an unreadable publish record or releases folder is said, not passed over", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "doctor-unread-"));
+  const stub = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => Response.json({ projects: { torn: { path: dir } }, tags: [], plans: [] }) });
+  const before = port;
+  try {
+    port = stub.port ?? 0;
+    mkdirSync(join(dir, ".devlog"));
+    let f = byCode(await doctor(dir));
+    expect(f.PUBLISH_RECORD_UNREADABLE ?? f.RELEASES_UNREADABLE).toBeUndefined();
+    writeFileSync(join(dir, ".devlog", "publish.json"), '{"target":');
+    writeFileSync(join(dir, ".devlog", "releases"), "a file");
+    f = byCode(await doctor(dir));
+    expect(f.PUBLISH_RECORD_UNREADABLE?.severity).toBe("medium");
+    expect(f.RELEASES_UNREADABLE?.severity).toBe("medium");
+  } finally {
+    port = before;
+    await stub.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

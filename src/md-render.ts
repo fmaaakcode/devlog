@@ -23,6 +23,8 @@ export const escapeHtml = esc;
 function safeUrl(raw: string): string {
   const u = raw.trim();
   if (ALLOWED_PROTO.test(u)) return u;
+  // `docs/plan.md`: a path with no colon anywhere can name no protocol.
+  if (/^[\p{L}\p{N}_.%][^:\p{Cc}]*$/u.test(u)) return u;
   // Reject javascript:, data:, vbscript:, etc.
   return "#";
 }
@@ -54,12 +56,13 @@ interface ParseState {
   lines: string[];
 }
 
+// Header must contain at least one pipe; separator must be |---|---|
+const startsTable = (lines: string[], i: number): boolean =>
+  /\|/.test(lines[i]) && /^\s*\|?\s*:?-{2,}:?(\s*\|\s*:?-{2,}:?)+\s*\|?\s*$/.test(lines[i + 1] || "");
+
 function parseTable(st: ParseState): boolean {
+  if (!startsTable(st.lines, st.i)) return false;
   const headerLine = st.lines[st.i];
-  const sepLine = st.lines[st.i + 1] || "";
-  // Header must contain at least one pipe; separator must be |---|---|
-  if (!/\|/.test(headerLine)) return false;
-  if (!/^\s*\|?\s*:?-{2,}:?(\s*\|\s*:?-{2,}:?)+\s*\|?\s*$/.test(sepLine)) return false;
 
   const cells = (line: string) => line.replace(/^\s*\|/, "").replace(/\|\s*$/, "").split(/(?<!\\)\|/).map(c => c.trim().replace(/\\\|/g, "|"));
   const headers = cells(headerLine);
@@ -140,7 +143,8 @@ function parseList(st: ParseState): boolean {
     st.i++;
   }
   const cls = hasTask ? "dl-list dl-task-list" : "dl-list";
-  st.out.push(`<${tag} class="${cls}">${items.join("")}</${tag}>`);
+  const from = isOrdered ? Number(first.match(orderedRe)?.[2]) : 1;   // a list cut by a paragraph goes on from 4
+  st.out.push(`<${tag} class="${cls}"${from !== 1 ? ` start="${from}"` : ""}>${items.join("")}</${tag}>`);
   return true;
 }
 
@@ -206,6 +210,7 @@ function parseParagraph(st: ParseState): void {
     if (/^>\s/.test(line)) break;
     if (/^---+\s*$/.test(line)) break;
     if (/^\s*([-*+]|\d+\.)\s/.test(line)) break;
+    if (startsTable(st.lines, st.i)) break;
     buf.push(line);
     st.i++;
   }

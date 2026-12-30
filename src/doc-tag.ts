@@ -12,6 +12,7 @@ import { appendDoc, writeDoc } from "./doc-store";
 import { pathsEqual } from "./path-utils";
 import { pushRejection } from "./tags-service";
 import { registerPlan } from "./plan-sync";
+import { isStepClosed } from "./open-items";
 import { currentLang } from "./i18n";
 
 const L = <T>(en: T, ar: T): T => (currentLang() === "ar" ? ar : en);
@@ -47,6 +48,18 @@ export async function handleDocTag(
     // skipping it left the removed steps open forever, with no line to tick.
     if (result.type === "plan" && (result.steps.length > 0 || data.plans.some(p => pathsEqual(p.file_path, result.mdPath)))) {
       registerPlan(data, project, result.slug, result.steps, result.mdPath);
+    }
+    // The same name written as another type is no plan any more: its open steps
+    // had no line left to tick and stayed open for good. Closed ones are history.
+    const former = result.type === "plan" ? undefined : data.plans.find(p => p.project === project && pathsEqual(p.file_path, result.mdPath));
+    const left = former?.steps.filter(s => !isStepClosed(s)) ?? [];
+    if (former && left.length) {
+      former.steps = former.steps.filter(isStepClosed);
+      former.updatedAt = new Date().toISOString();
+      const names = left.map(s => (s.num ? `#${s.num}` : s.text)).join(", ");
+      pushRejection(data, project, "plan-replaced", L(
+        `The document WAS written. It replaced a plan, so the plan's open steps are gone from the open list: ${names}. If any is still to do, open it with -(todo).`,
+        `المستند كُتب. حلّ محل خطة، فخرجت خطواتها المفتوحة من قائمة المفتوح: ${names}. إن بقي منها شيء مطلوب فافتحه بـ-(todo).`));
     }
     if (result.recovered !== undefined) {
       pushRejection(data, project, "doc-index-recovered", L(

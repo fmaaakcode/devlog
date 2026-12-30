@@ -8,7 +8,7 @@
 
 import { loadData, withData, SECURITY_OPEN_TAGS } from "./data";
 import { orphanCounts, isTombstone, purgeProjectData } from "./maintenance";
-import { purgeProjectArchive } from "./event-archive";
+import { archiveKeptError, purgeProjectArchive } from "./event-archive";
 import { broadcast } from "./broadcast";
 import { softFail } from "./soft-fail";
 import { appendAudit } from "./audit";
@@ -122,7 +122,12 @@ export function makeProjectRoutes({ releaseWatchersUnder, refreshWatchers, renam
           const registered = new Set(Object.keys(data.projects));
           const gone = new Set(names.filter(n => !registered.has(n)));
           const skipped = names.filter(n => registered.has(n));
-          const removedEntries = purgeProjectData(data, gone) + await purgeProjectArchive(gone);
+          // Archive first, here and in the two deletes below: a month that cannot
+          // be cleaned refuses the delete while the rows are there to retry with.
+          const kept: string[] = [];
+          const archived = await purgeProjectArchive(gone, kept);
+          if (kept.length) return Response.json({ error: archiveKeptError(kept), archiveKept: kept }, { status: 409 });
+          const removedEntries = purgeProjectData(data, gone) + archived;
           // Audit the OUTCOME, not the request — a "N names" row written before
           // validation reads as a deletion even when every name was refused.
           await appendAudit("projects.cleanup-orphans", req, {
@@ -172,13 +177,15 @@ export function makeProjectRoutes({ releaseWatchersUnder, refreshWatchers, renam
           for (const name of new Set(names)) {
             const project = Object.hasOwn(data.projects, name) ? data.projects[name] : undefined;
             if (!project || !isTombstone(project, maxAgeMs)) continue;
-            delete data.projects[name];
             removed.push(name);
           }
           if (removed.length) {
             const gone = new Set(removed);
+            const kept: string[] = [];
+            await purgeProjectArchive(gone, kept);
+            if (kept.length) return Response.json({ error: archiveKeptError(kept), archiveKept: kept }, { status: 409 });
+            for (const name of removed) delete data.projects[name];
             purgeProjectData(data, gone);
-            await purgeProjectArchive(gone);
             for (const name of removed) broadcast("delete", { project: name });
           }
           // Outcome, not intent — same rule as cleanup-orphans above.
@@ -195,6 +202,9 @@ export function makeProjectRoutes({ releaseWatchersUnder, refreshWatchers, renam
         return await withData(async (data) => {
           const proj = data.projects[name];
           if (!proj) return Response.json({ error: "Not found" }, { status: 404 });
+          const kept: string[] = [];
+          await purgeProjectArchive(new Set([name]), kept);
+          if (kept.length) return Response.json({ error: archiveKeptError(kept), archiveKept: kept }, { status: 409 });
           // #1052: a deleted project must not come back. Its fs.watch handles
           // stayed open (on Windows that also locks the folder for up to the
           // 5-minute sweep) and a debounced rescan already scheduled — or one a
@@ -203,7 +213,6 @@ export function makeProjectRoutes({ releaseWatchersUnder, refreshWatchers, renam
           if (proj.path) { releaseWatchersUnder(proj.path); cancelRescan(proj.path); }
           delete data.projects[name];
           purgeProjectData(data, new Set([name]));
-          await purgeProjectArchive(new Set([name]));
           broadcast("delete", { project: name });
           return Response.json({ ok: true });
         });

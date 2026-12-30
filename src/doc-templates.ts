@@ -27,6 +27,7 @@ const TYPE_LABEL: Record<DocType, [en: string, ar: string]> = {
 };
 
 function fmtDate(iso: string): string {
+  if (Number.isNaN(Date.parse(iso))) return "—";
   try {
     return new Date(iso).toLocaleString(currentLang() === "ar" ? "ar" : "en", { year: "numeric", month: "long", day: "numeric" });
   } catch { return iso; }

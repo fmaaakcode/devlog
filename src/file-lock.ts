@@ -4,14 +4,16 @@
 // reported success, and the second rename erased the first one's rule. The
 // atomic writer (atomic-write.ts) keeps one write whole; it cannot do this.
 //
-// The lock is a `<path>.lock` sibling created with O_EXCL. A process that dies
-// holding it leaves the file behind, so one older than STALE_MS is taken over:
-// the guarded cycles are a few small-file operations, milliseconds long.
+// The lock is a `<path>.lock` sibling created with O_EXCL, naming its holder's
+// pid. A process that dies holding it leaves the file behind, so one older than
+// STALE_MS is taken over, unless its holder still runs: a suspended process
+// finishes its write when it wakes, over whatever was saved in the meantime.
 
 import { readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { withLockRetry } from "./fs-retry";
 
 const STALE_MS = 5_000;
+const PID_REUSED_MS = 10 * 60_000;   // past this, a live pid is likely another program
 const WAIT_MS = 8_000;   // longer than STALE_MS: a crash orphan never fails a write
 const POLL_MS = 15;
 
@@ -19,10 +21,18 @@ const POLL_MS = 15;
 // still settling. A folder that is truly unwritable ends at WAIT_MS.
 const CONTENDED = new Set(["EEXIST", "EPERM", "EBUSY", "EACCES"]);
 
+function holderRuns(owner: string): boolean {
+  const pid = Number(owner.match(/^(\d+):/)?.[1]);
+  if (!pid) return false;
+  try { process.kill(pid, 0); return true; }
+  catch (e) { return (e as { code?: string })?.code === "EPERM"; }
+}
+
 async function takeOverIfStale(lock: string): Promise<void> {
   try {
     const seen = await readFile(lock, "utf-8");
-    if (Date.now() - (await stat(lock)).mtimeMs < STALE_MS) return;
+    const age = Date.now() - (await stat(lock)).mtimeMs;
+    if (age < STALE_MS || (age < PID_REUSED_MS && holderRuns(seen))) return;
     // Another waiter may have taken it over meanwhile: remove only the owner we judged.
     if (await readFile(lock, "utf-8") === seen) await unlink(lock);
   } catch { /* released or replaced while we looked: just try again */ }
@@ -32,7 +42,7 @@ async function takeOverIfStale(lock: string): Promise<void> {
  *  when the lock cannot be had, and then `fn` has not run. */
 export async function withFileLock<T>(path: string, fn: () => Promise<T>): Promise<T> {
   const lock = `${path}.lock`;
-  const owner = crypto.randomUUID();
+  const owner = `${process.pid}:${crypto.randomUUID()}`;
   const deadline = Date.now() + WAIT_MS;
   for (;;) {
     try { await writeFile(lock, owner, { flag: "wx" }); break; }

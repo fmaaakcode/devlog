@@ -183,9 +183,10 @@ export function findBlockVersion(raw: string, section: string): BlockVersion | n
   const after = raw.slice(idx);
   const nextSection = after.slice(1).search(/\n\[/);
   const block = nextSection >= 0 ? after.slice(0, nextSection + 1) : after;
-  const m = block.match(/(\nversion\s*=\s*")([^"]+)(")/);
+  // TOML has two one-line strings: "1.0.0" and '1.0.0'.
+  const m = block.match(/(\nversion\s*=\s*(["']))([^"'\n]+)(\2)/);
   if (!m || m.index === undefined) return null;
-  return { from: m[2], start: idx + m.index, len: m[0].length, prefix: m[1], suffix: m[3] };
+  return { from: m[3], start: idx + m.index, len: m[0].length, prefix: m[1], suffix: m[4] };
 }
 
 // The project's current version = the HIGHEST version across its manifests, so a

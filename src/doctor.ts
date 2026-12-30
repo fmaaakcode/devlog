@@ -105,7 +105,8 @@ function findProjectKey(data: DevLogData, targetPath: string): string | null {
   return null;
 }
 
-async function listReleaseFiles(projectPath: string): Promise<string[]> {
+/** null = the folder is there and cannot be read, which is not "no releases". */
+async function listReleaseFiles(projectPath: string): Promise<string[] | null> {
   const dir = resolve(projectPath, ".devlog/releases");
   if (!existsSync(dir)) return [];
   try {
@@ -115,7 +116,7 @@ async function listReleaseFiles(projectPath: string): Promise<string[]> {
     // Prereleases included — safeVerSlug writes `v1.0.0-rc1.html` and the old
     // filter refused it, so every release candidate counted as missing (#1072).
     return files.filter(f => /^v\d+\.\d+\.\d+(?:[-+][\w.]+)*\.html$/.test(f)).map(f => f.replace(/\.html$/, ""));
-  } catch { return []; }
+  } catch { return null; }
 }
 
 async function diagnose(projectPath: string): Promise<DoctorReport> {
@@ -262,7 +263,17 @@ async function diagnose(projectPath: string): Promise<DoctorReport> {
   const gitTags = [...tagDates.keys()].filter(t => VERSION_TAG_RE.test(t));
   const preAdoption = (t: string) => (tagDates.get(t) || 0) < adoptionMs;
   const postTags = gitTags.filter(t => !preAdoption(t));
-  const releaseFiles = await listReleaseFiles(absPath);
+  const readable = await listReleaseFiles(absPath);
+  const releaseFiles = readable ?? [];
+  if (!readable) {
+    findings.push({
+      severity: "medium",
+      code: "RELEASES_UNREADABLE",
+      title: L("The releases folder cannot be read", "تعذّرت قراءة مجلد الإصدارات"),
+      detail: L(".devlog/releases exists but is not a readable folder, so release notes were not checked.",
+                ".devlog/releases موجود لكنه ليس مجلدًا يمكن قراءته، فلم تُفحص صفحات الإصدارات."),
+    });
+  }
   const fileVersions = new Set(releaseFiles.map(verOf));
   stats.gitTags = gitTags.length;
   stats.releaseFiles = releaseFiles.length;
@@ -279,7 +290,7 @@ async function diagnose(projectPath: string): Promise<DoctorReport> {
   }
 
   // ─── Check 4: git tags vs devlog release files ─────────────────
-  const missing = gitTags.filter(t => !fileVersions.has(verOf(t)));
+  const missing = !readable ? [] : gitTags.filter(t => !fileVersions.has(verOf(t)));
   const missingPost = missing.filter(t => !preAdoption(t));
   const missingPre = missing.filter(preAdoption);
   if (missingPost.length) {
@@ -420,7 +431,16 @@ async function diagnose(projectPath: string): Promise<DoctorReport> {
     try {
       const parsed = JSON.parse(await readFile(publishFile, "utf8"));
       if (parsed && typeof parsed.target === "string") publishRecord = parsed as PublishRecord;
-    } catch { /* torn record — treated as no record */ }
+    } catch { /* torn record — reported below */ }
+    if (!publishRecord) {
+      findings.push({
+        severity: "medium",
+        code: "PUBLISH_RECORD_UNREADABLE",
+        title: L("The publish record cannot be read", "تعذّرت قراءة سجل النشر"),
+        detail: L(".devlog/publish.json is damaged or names no target, so nothing says whether the public copy is behind. Re-run: bun scripts/publish-snapshot.ts --to <folder>",
+                  ".devlog/publish.json تالف أو لا يذكر المجلد الهدف، فلا يُعرف هل النسخة العامة متأخرة. أعد التشغيل: bun scripts/publish-snapshot.ts --to <المجلد>"),
+      });
+    }
   }
   const lag = snapshotLag(absPath, publishRecord);
   if (lag) {

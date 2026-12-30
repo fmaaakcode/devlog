@@ -284,7 +284,7 @@
       <div class="body">
         <span class="pill core" data-i18n="feat.pillCore">Core</span>
         <h3 data-i18n="feat.closureH3">Closure enforcement + release guard</h3>
-        <p data-i18n-html="feat.closureP">The Stop hook matches built work against open items and reminds you to close them. The PreToolUse hook intercepts release commands (<code>gh release</code>, <code>git tag -a</code>, <code>npm publish</code>…) and rejects them while open work remains.</p>
+        <p data-i18n-html="feat.closureP">The Stop hook matches built work against open items and reminds you to close them. The PreToolUse hook intercepts release commands (<code>gh release</code>, <code>git tag -a</code>, <code>npm publish</code>…) and rejects them while open work remains — or while the project's own checks haven't passed on the current tree.</p>
         <div class="api"><b>closure-check.ts</b> · <b>pre-release-hook.js</b> · <b>release-check.ts</b></div>
       </div>
     </div>

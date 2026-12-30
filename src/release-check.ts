@@ -96,7 +96,7 @@ export function neutralizeVersion(name: string, text: string): string {
       const own = name === "Cargo.lock"
         ? /^\[\[package\]\]/.test(section) && !/^source\s*=/m.test(section)
         : /^[ \t]*\[(?:package|workspace\.package|project|tool\.poetry)\]/.test(section);
-      return own ? section.replace(/^(\s*version\s*=\s*)"[^"]*"/m, '$1"*"') : section;
+      return own ? section.replace(/^(\s*version\s*=\s*)(?:"[^"]*"|'[^']*')/m, '$1"*"') : section;
     }).join("");
   }
   const v = jsonVersion(text);

@@ -194,9 +194,11 @@ export const ASK_ROWS: AskRow[] = [
       // Read every body BEFORE recording: a torn or item-less reply throws to
       // serveRows, whose note says "re-emit to retry" — true only while unmarked.
       const items: Row[] = [];
-      for (const r of replies) {
+      for (const [i, r] of replies.entries()) {
         const got = (await r.json() as { items?: Row[] } | null)?.items;
         if (!Array.isArray(got)) throw new Error("reply carried no items");
+        // One item per name, always: fewer means some name was never judged.
+        if (got.length < batches[i].length) throw new Error(`answered ${got.length} of ${batches[i].length} names`);
         items.push(...got);
       }
       // Record only now every batch succeeded (#398).

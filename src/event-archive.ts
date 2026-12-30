@@ -27,8 +27,10 @@
 
 import { appendFile, mkdir, open, readdir, unlink } from "node:fs/promises";
 import { gzipSync, gunzipSync } from "node:zlib";
+import { atomicWriteText } from "./atomic-write";
 import { DATA_DIR } from "./data";
 import { withLockRetry } from "./fs-retry";
+import { currentLang } from "./i18n";
 import type { EventEntry, UndoneRecord } from "./types";
 
 export const ARCHIVE_DIR = `${DATA_DIR}/archive`;
@@ -124,6 +126,23 @@ async function unlinkWithRetry(path: string): Promise<void> {
   });
 }
 
+/** A month can be on disk twice, plain and .gz. Readers take the plain file and
+ *  the rollover compresses it over the other: right for the twin a crash leaves
+ *  (same rows), a silent loss when the two came from different folders. Rows only
+ *  the .gz holds are put into the plain file first. A .gz that does not open was
+ *  cut short mid-write, and the plain file stands. */
+export async function foldTwin(plain: string): Promise<void> {
+  const gz = Bun.file(`${plain}.gz`);
+  if (!(await Bun.file(plain).exists()) || !(await gz.exists())) return;
+  const packed = await gz.bytes();
+  let older: string;
+  try { older = new TextDecoder().decode(gunzipSync(packed)); } catch { return; }
+  const text = await Bun.file(plain).text();
+  const have = new Set(text.split("\n"));
+  const only = older.split("\n").filter(l => l.trim() && !have.has(l));
+  if (only.length) await atomicWriteText(plain, `${only.join("\n")}\n${text}`);
+}
+
 // The actual month write, NO chaining — callers already hold a chain link.
 // Plain .jsonl for the current month; .gz for a closed one, with any plain
 // leftover removed so a later rollover can't re-compress stale content over
@@ -134,9 +153,10 @@ async function writeMonthUnchained(stream: ArchiveStream, month: string, records
   const plain = `${ARCHIVE_DIR}/${stream}-${month}.jsonl`;
   forget(stream, month);
   if (month === currentArchiveMonth(now)) {
-    await Bun.write(plain, body);
+    await atomicWriteText(plain, body);   // often the only copy: whole file or the old one
+    await unlinkWithRetry(`${plain}.gz`);   // already folded in; left behind it would bring removed rows back
   } else {
-    await Bun.write(`${plain}.gz`, gzipSync(Buffer.from(body)));
+    await atomicWriteText(`${plain}.gz`, gzipSync(Buffer.from(body)));
     await unlinkWithRetry(plain);
   }
 }
@@ -181,6 +201,7 @@ export function mutateArchiveMonth<T>(
   if (!MONTH_RE.test(month)) return Promise.resolve(null);
   const result = writeChain.then(async () => {
     try {
+      await foldTwin(`${ARCHIVE_DIR}/${stream}-${month}.jsonl`);
       const rows = await readStream<T>(stream, month);
       const out = fn(rows);
       if (out === null) return { before: rows.length, after: rows.length };
@@ -208,9 +229,10 @@ export function mutateArchiveMonth<T>(
  * same three delete/cleanup paths. A month left with zero rows loses its files
  * entirely (an empty rewrite would keep the month listed forever); the unlink
  * rides the write chain like every other archive mutation. Returns the number
- * of rows removed.
+ * of rows removed; a month that could not be read or rewritten is named in
+ * `failed`, because its rows are still there.
  */
-export async function purgeProjectArchive(gone: Set<string>): Promise<number> {
+export async function purgeProjectArchive(gone: Set<string>, failed: string[] = []): Promise<number> {
   if (!gone.size) return 0;
   let removed = 0;
   for (const stream of ["events", "undone"] as const) {
@@ -223,23 +245,40 @@ export async function purgeProjectArchive(gone: Set<string>): Promise<number> {
         return kept.length === rows.length ? null : kept;
       });
       if (r) removed += r.before - r.after;
+      else failed.push(`${stream}-${month}`);
     }
   }
   return removed;
+}
+
+/** What a delete answers when old months could not be cleaned. */
+export function archiveKeptError(failed: string[]): string {
+  const files = failed.map(f => `${f}.jsonl(.gz)`).join(", ");
+  return currentLang() === "ar"
+    ? `لم يكتمل الحذف: ملفات أرشيف مشغولة أو تالفة (${files}) في ${ARCHIVE_DIR}. أغلق البرنامج الذي يستخدمها ثم أعد المحاولة، وإن كان الملف تالفًا فانقله من المجلد.`
+    : `Not deleted: archive files are busy or damaged (${files}) in ${ARCHIVE_DIR}. Close the program using them and try again; move a damaged file out of the folder.`;
 }
 
 /** Drop EVERY archived row across both streams — the on-disk twin of the
  *  /api/data/clear wipe (#1060): "clear must actually mean zero" held for the
  *  five JSON stores while every cold month and the undo trail survived, so a
  *  project re-registered under the same name inherited pre-wipe history. Each
- *  month empties through mutateArchiveMonth, so the unlink rides the write
- *  chain like every other archive mutation. Returns the rows removed. */
-export async function clearArchive(): Promise<number> {
+ *  month's unlink rides the write chain like every other archive mutation. A
+ *  damaged month is wiped too, uncounted; one that cannot be deleted is named in
+ *  `failed`. Returns the rows removed. */
+export async function clearArchive(failed: string[] = []): Promise<number> {
   let removed = 0;
   for (const stream of ["events", "undone"] as const) {
     for (const month of await listArchiveMonths(stream)) {
-      const r = await mutateArchiveMonth<unknown>(stream, month, () => []);
-      if (r) removed += r.before;
+      const plain = `${ARCHIVE_DIR}/${stream}-${month}.jsonl`;
+      const link = writeChain.then(async () => {
+        const rows = (await readStream<unknown>(stream, month).catch(() => [])).length;
+        forget(stream, month);
+        try { await unlinkWithRetry(plain); await unlinkWithRetry(`${plain}.gz`); removed += rows; }
+        catch (e) { console.error(`[event-archive] ${stream}-${month} not cleared:`, (e as Error)?.message); failed.push(`${stream}-${month}`); }
+      });
+      writeChain = link;
+      await link;
     }
   }
   return removed;
@@ -255,6 +294,7 @@ async function compressClosedMonths(currentMonth: string): Promise<void> {
     const m = f.match(FILE_RE);
     if (!m || m[3] || m[2] === currentMonth) continue;   // m: [, stream, month, gz?]
     const plain = `${ARCHIVE_DIR}/${f}`;
+    await foldTwin(plain);
     const bytes = await Bun.file(plain).bytes();
     await Bun.write(`${plain}.gz`, gzipSync(bytes));
     await unlink(plain);

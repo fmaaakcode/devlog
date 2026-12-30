@@ -234,7 +234,7 @@ describe("DOM-bound fixes pinned at the source level", () => {
 });
 
 describe("#1143 GET /api/sessions attributes each session to a REGISTERED project (e2e)", () => {
-  const PORT = 17893;
+  const PORT = 17705;
   const BASE = `http://127.0.0.1:${PORT}`;
   let server: Subprocess;
   let dataDir: string, cfgDir: string, regDir: string, strayDir: string;

@@ -177,7 +177,14 @@ async function serveHit(row: AskRow, hit: AskHit, ctx: AskCtx): Promise<"empty" 
   const extra = row.qs ? row.qs(hit.m, ctx) : "";
   const url = `${ctx.server}${row.path}?cwd=${encodeURIComponent(ctx.cwd)}${extra}`;
   const want = row.timeoutMs ?? 10000;
-  const r = await fetch(url, { signal: AbortSignal.timeout(ctx.budget?.(want) ?? want) });
+  // Caught here, not by serveRows: a refused or timed-out call is this one's
+  // failure, and the next question of the same kind still gets its turn.
+  const r = await fetch(url, { signal: AbortSignal.timeout(ctx.budget?.(want) ?? want) }).catch((e: unknown) => (e as Error)?.message || String(e));
+  if (typeof r === "string") {
+    await ctx.log(`${row.key} error: ${r}`);
+    noteAskFailure(row.label, r.slice(0, 120), ctx);
+    return "failed";
+  }
   if (!r.ok) {
     await ctx.log(`${row.key}: server replied ${r.status}`);
     noteAskFailure(row.label, `HTTP ${r.status}`, ctx);
@@ -253,7 +260,8 @@ async function serveRows(rows: AskRow[], ctx: AskCtx): Promise<void> {
           await serveHit(row, hit, ctx);   // one that failed says so and never holds the next one back
         }
       } else {
-        await serveHit(row, hits[0], ctx);
+        // One answer per turn; a question that failed does not use it up.
+        for (const hit of hits) if (await serveHit(row, hit, ctx) !== "failed") break;
       }
     } catch (e) {
       const reason = (e as Error).message || String(e);

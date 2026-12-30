@@ -181,7 +181,10 @@ export async function runVulnScan(name: string) {
       const noticeExtra = pv?.ok && pv.notices > 0
         ? { notices: pv.notices, advisories: pv.advisories, message: pv.message, detailsUrl: pv.detailsUrl }
         : {};
-      return { name: p.name, version: p.version, eco: p.eco, status: s.status, direct: true, ...noticeExtra, ...fresh };
+      // No comparable version, but OSV judged the resolved one: that answer stands,
+      // and only the freshness stays unknown (isLatest undefined).
+      const status = s.status === "indeterminate" && s.latestVersion && pv?.ok ? "safe" : s.status;
+      return { name: p.name, version: p.version, eco: p.eco, status, direct: true, ...noticeExtra, ...fresh };
     });
     // Transitive deps: vuln verdict only (no freshness). Vulnerable ones create
     // security tags + get stored; clean ones pass through ONLY so a previously
@@ -237,8 +240,11 @@ export async function runVulnScan(name: string) {
           // last known entry rather than overwriting it with a misleading
           // isLatest=true; if there's no prior entry, leave it out (R4 cq F1).
           if (pkg.status === "indeterminate") {
+            // A known latest and still no verdict = the declared version cannot be
+            // compared: an older "up to date" must not outlive that.
             const keep = verdictOf(priorVuln, pkg.name, pkg.eco);
-            if (keep) addVerdict(vulnMap, sStr(pkg.name, 100), { ...keep, eco: sStr(pkg.eco, 20) });
+            const incomparable = pkg.isLatest === undefined && !!pkg.latestVersion;
+            if (keep) addVerdict(vulnMap, sStr(pkg.name, 100), { ...keep, ...(incomparable ? { isLatest: undefined } : {}), eco: sStr(pkg.eco, 20) });
             continue;
           }
           // Don't store CLEAN transitive deps — a project's tree is hundreds of nodes
@@ -332,6 +338,11 @@ export async function runVulnScan(name: string) {
         const earned = new Set(libResults.results.filter(isBehind).map(p => normalizeTagContent(outdatedText(p))));
         const staleOutdated = (pkgName: string) => data.tags.findIndex(t => t.project === name && t.tag === "outdated"
           && t.content.toLowerCase().startsWith(`${pkgName.toLowerCase()}@`) && !earned.has(normalizeTagContent(t.content)));
+        // Tags are closed by their text, so two registries' packages of one name,
+        // version and advisory must not read the same: each then names its own.
+        const claimOf = (p: { name: string; version: string; vulnVersion?: string }) => `${p.name}@${p.vulnVersion || p.version}`;
+        const claimEcos = new Map<string, Set<string>>();
+        for (const p of libResults.results) if (p.status === "update" || p.status === "danger") claimEcos.set(claimOf(p), (claimEcos.get(claimOf(p)) ?? new Set()).add(p.eco));
         for (const pkg of libResults.results) {
           // Indeterminate: native registry lookup failed (transient/404), latest
           // is UNKNOWN. Leave EVERY tag for this package untouched — never evict an
@@ -357,7 +368,8 @@ export async function runVulnScan(name: string) {
               : low.startsWith(`${pkg.name.toLowerCase()}@`);
             if (hasCve) {
               const key = `${pkg.eco}:${pkg.name}@${pkg.vulnVersion || pkg.version}`;
-              const text = `${pkg.name}@${pkg.vulnVersion || pkg.version} — ${pkg.message}`.slice(0, 100);
+              const shared = (claimEcos.get(claimOf(pkg))?.size ?? 0) > 1;
+              const text = `${claimOf(pkg)}${shared ? ` (${pkg.eco})` : ""} — ${pkg.message}`.slice(0, 100);
               const norm = normalizeTagContent(text);
               // Identity is the claim (`eco:name@version`), not its wording: a
               // language flip, a re-rated severity or a newer fix version

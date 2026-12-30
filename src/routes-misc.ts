@@ -9,7 +9,7 @@
 import { emptyData, loadData, withData, cleanupMissingProjects, DATA_DIR, PORT, PLUGIN_MODE } from "./data";
 import { buildExportBundle, validateBundle, applyImportBundle, mergeArchiveBundle, type TransferBundle } from "./project-transfer";
 import { backupStores } from "./maintenance";
-import { clearArchive } from "./event-archive";
+import { archiveKeptError, clearArchive } from "./event-archive";
 import { clearRuleTelemetry } from "./rule-telemetry";
 import { broadcast } from "./broadcast";
 import { appendAudit } from "./audit";
@@ -121,9 +121,12 @@ export function makeMiscRoutes(): Record<string, unknown> {
         // archive month + the undo trail, and the rule-telemetry JSONL. Left
         // behind, a project re-registered under the same name inherited
         // pre-wipe history through file-story deep=1, /api/undone and retro.
-        const archiveRows = await clearArchive();
+        const archiveKept: string[] = [];
+        const archiveRows = await clearArchive(archiveKept);
         const telemetryCleared = await clearRuleTelemetry();
         broadcast("hook", {});   // the dashboard re-reads; a wiped store looked unchanged until reload
+        // The stores are empty, but these files still hold history: not a wipe yet.
+        if (archiveKept.length) return Response.json({ ok: false, error: archiveKeptError(archiveKept), archiveKept, archiveRows, telemetryCleared }, { status: 409 });
         return Response.json({ ok: true, archiveRows, telemetryCleared });
       },
     },
@@ -167,8 +170,9 @@ export function makeMiscRoutes(): Record<string, unknown> {
         try {
           await appendAudit("project.import", req);
           await backupStores(DATA_DIR, "pre-import");
+          const archive = await mergeArchiveBundle(bundle.archive, bundle.project, bundle.events);
           const summary = await withData(async (data) => applyImportBundle(data, bundle));
-          summary.archive = await mergeArchiveBundle(bundle.archive, bundle.project);
+          summary.archive = archive;
           broadcast("hook", {});
           return Response.json({ ok: true, ...summary });
         } catch (e) {

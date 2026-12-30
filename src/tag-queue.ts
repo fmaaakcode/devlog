@@ -8,7 +8,7 @@
 // replay re-rejects it, damming the queue behind it. Quarantine it aside
 // (`.rejected`) and keep draining; 408/429/5xx/network stay retryable.
 
-import { copyFile, mkdir, readdir, readFile, rm, rename, stat } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rm, rename, stat, utimes } from "node:fs/promises";
 import { join } from "node:path";
 
 export const isPermanentReject = (s: number): boolean => s >= 400 && s < 500 && s !== 408 && s !== 429;
@@ -101,7 +101,13 @@ export function makeTagQueue(queueDir: string, server: string, log: (s: string) 
             signal: AbortSignal.timeout(5000),
           });
           if (r.ok) { await rm(fp); await log(`queue-flush: drained ${name}`); }
-          else if (isPermanentReject(r.status)) { await rename(fp, `${fp}.rejected`); await log(`queue-flush: ${name} rejected ${r.status} — quarantined, continuing`); }
+          else if (isPermanentReject(r.status)) {
+            // The 30 days count from the refusal, not from when the batch was parked.
+            const now = new Date();
+            await utimes(fp, now, now).catch(() => { /* the old time only shortens its stay */ });
+            await rename(fp, `${fp}.rejected`);
+            await log(`queue-flush: ${name} rejected ${r.status} — quarantined, continuing`);
+          }
           else { await log(`queue-flush: server replied ${r.status}, stopping`); return; }
         } catch (e) { await log(`queue-flush: ${(e as Error).message}, stopping`); return; }
       }

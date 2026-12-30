@@ -312,6 +312,26 @@ describe("runVulnScan — mixed-ecosystem project (Tauri: npm + crates.io)", () 
     expect(stored?.isLatest).toBe(true);
   });
 
+  test("one name, version and advisory in two registries: two tags, and fixing one leaves the other open", async () => {
+    cfg.registry = { twinvul: { latest: "1.0.0" } };
+    cfg.crates = { twinvul: { latest: "1.0.0" } };
+    const hit = (eco: string) => [advisory("twinvul", "1.0.1", { affected: [{ package: { name: "twinvul", ecosystem: eco }, ranges: [{ type: "SEMVER", events: [{ introduced: "0" }, { fixed: "1.0.1" }] }] }] })];
+    cfg.osvByEco = { "npm:twinvul": hit("npm"), "crates.io:twinvul": hit("crates.io") };
+    const libs = ["npm", "crates.io"].map(eco => ({ name: "twinvul", version: "1.0.0", eco }));
+    await seed(makeProject({ name: "p-twinvul", libraries: libs }));
+    const open = async () => {
+      const { openSecurity } = await import("../src/open-items");
+      return openSecurity((await loadData()).tags.filter(t => t.project === "p-twinvul")).map(t => t.secKey).sort();
+    };
+    await runVulnScan("p-twinvul");
+    await runVulnScan("p-twinvul");
+    expect(await open()).toEqual(["crates.io:twinvul@1.0.0", "npm:twinvul@1.0.0"]);
+    expect(await tagsFor("p-twinvul", "security")).toHaveLength(2);
+    cfg.osvByEco = { "npm:twinvul": hit("npm") };
+    await runVulnScan("p-twinvul");
+    expect(await open()).toEqual(["npm:twinvul@1.0.0"]);
+  });
+
   test("npm and crates.io libraries of one name: two stored results, and one's update never clears the other's row", async () => {
     cfg.registry = { twinlib: { latest: "1.0.0" } };
     cfg.crates = { twinlib: { latest: "9.0.0" } };

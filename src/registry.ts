@@ -43,7 +43,7 @@ const UA = "devlog-version-check (https://github.com/fmaaakcode/devlog)";
 interface NpmResponse { "dist-tags"?: { latest?: string }; time?: Record<string, string>; description?: string; versions?: Record<string, { deprecated?: string }>; }
 interface CratesVersion { num?: string; created_at?: string | null; yanked?: boolean; }
 interface CratesResponse { crate?: { max_stable_version?: string; newest_version?: string; description?: string }; versions?: CratesVersion[]; }
-interface PypiFile { upload_time_iso_8601?: string; upload_time?: string; }
+interface PypiFile { upload_time_iso_8601?: string; upload_time?: string; yanked?: boolean; }
 interface PypiResponse { info?: { version?: string; summary?: string }; releases?: Record<string, PypiFile[]>; }
 interface GoProxyLatest { Version?: string; Time?: string | null; }
 interface PackagistVersion { version?: string; time?: string | null; }
@@ -417,6 +417,7 @@ async function queryHistory(ecosystem: string, name: string): Promise<VersionEnt
       for (const [ver, files] of Object.entries(rel)) {
         if (!STABLE_VER_RE.test(ver)) continue;
         const f = Array.isArray(files) && files.length ? files[0] : null;
+        if (f && files.every(x => x?.yanked)) continue;   // withdrawn by its authors
         out.push({ version: ver, date: f?.upload_time_iso_8601 ?? f?.upload_time ?? null });
       }
       return sortVersionsDesc(out);
@@ -449,6 +450,7 @@ async function queryHistory(ecosystem: string, name: string): Promise<VersionEnt
       if (!Array.isArray(j)) return [];
       const out: VersionEntry[] = [];
       for (const r of j) {
+        if (r?.draft || r?.prerelease) continue;
         const ver = String(r?.tag_name || "").replace(/^v/, "");
         if (STABLE_VER_RE.test(ver)) out.push({ version: ver, date: r?.published_at ?? null });
       }
@@ -548,12 +550,16 @@ export type NativeScanStatus = "safe" | "outdated" | "indeterminate";
 //     doing so deletes a real `outdated` tag and forges a false `update` tag,
 //     silently losing a tracking item (R4 code-quality F1). `isLatest` is left
 //     `undefined` (neither true nor false) so neither tag branch fires.
+//   - the installed side names no version (`*`, `latest`, `workspace:*`, a git
+//     ref) → "indeterminate" too: nothing was compared, so nothing is up to date.
+//     `latestVersion` is still filled, which tells this case from the one above.
 export function synthesizeStatus(
   installed: string,
   info: VersionInfo | undefined,
 ): { status: NativeScanStatus; isLatest: boolean | undefined; latestVersion: string; date: string | null } {
   const latest = info?.version || "";
   if (!latest) return { status: "indeterminate", isLatest: undefined, latestVersion: "", date: null };
+  if (!parseVer(installed) || !parseVer(latest)) return { status: "indeterminate", isLatest: undefined, latestVersion: latest, date: info?.date ?? null };
   const isLatest = !isVersionBehind(installed, latest);
   return { status: isLatest ? "safe" : "outdated", isLatest, latestVersion: latest, date: info?.date ?? null };
 }
@@ -582,7 +588,7 @@ const RUST_EDITIONS: Array<{ edition: string; minVersion: string }> = [
 
 /** Newest Rust edition the given toolchain version supports. null when unknown. */
 export function latestEditionFor(version: string | null): string | null {
-  if (!version) return null;
+  if (!version || !parseVer(version)) return null;
   let best: string | null = null;
   for (const e of RUST_EDITIONS) {
     if (!isVersionBehind(version, e.minVersion)) best = e.edition; // version >= min

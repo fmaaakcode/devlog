@@ -17,7 +17,8 @@
 // and `D:/proj/src/x.ts` from an Edit key the same file. Opaque writes (`> $OUT`)
 // yield nothing — a row needs a path.
 
-import { shellWriteTargets } from "./shell-write";
+import { posix } from "node:path";
+import { leadingCd, msysToDrive, shellWriteTargets } from "./shell-write";
 import { normalizeSlashes } from "./path-utils";
 import type { EventEntry } from "./types";
 
@@ -26,12 +27,14 @@ export const SHELL_WRITE_TOOL = "Shell";
 
 const ABS_RE = /^(?:[A-Za-z]:[\\/]|[\\/]|~[\\/])/;
 
-function resolveTarget(target: string, baseDir?: string): string {
+function resolveTarget(target: string, baseDir?: string, cd = ""): string {
   let t = normalizeSlashes(target).replace(/^(?:\.\/)+/, "");
   if (!t) return "";
+  // `cd sub && touch a.ts` wrote sub/a.ts, not the root's a.ts.
+  if (cd && !ABS_RE.test(msysToDrive(t))) t = posix.normalize(`${normalizeSlashes(cd)}/${t}`);
   if (!ABS_RE.test(t) && baseDir) {
     const base = normalizeSlashes(baseDir).replace(/\/+$/, "");
-    t = base ? `${base}/${t}` : t;
+    t = !base ? t : cd ? posix.normalize(`${base}/${t}`) : `${base}/${t}`;
   }
   return t;
 }
@@ -44,8 +47,9 @@ export function shellWriteEvents(e: EventEntry, baseDir?: string): EventEntry[] 
   if (e.type !== "command" || !e.command) return [];
   const seen = new Set<string>();
   const out: EventEntry[] = [];
+  const cd = leadingCd(e.command);
   for (const target of shellWriteTargets(e.command).targets) {
-    const file_path = resolveTarget(target, baseDir);
+    const file_path = resolveTarget(target, baseDir, cd);
     if (!file_path) continue;
     const key = file_path.toLowerCase();
     if (seen.has(key)) continue;

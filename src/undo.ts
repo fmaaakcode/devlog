@@ -112,7 +112,12 @@ export async function applyUndo(content: string, data: DevLogData, project: stri
       const projectPath = data.projects[project]?.path;
       if (projectPath && plan.file_path && !step.dropped) {   // a dropped step has no line left
         try { await applyTaskDrop(projectPath, project, plan.file_path, ref); }
-        catch (e) { console.error("[/api/tags undo plan-step] error:", (e as Error)?.message); }
+        catch (e) {
+          console.error("[/api/tags undo plan-step] error:", (e as Error)?.message);
+          pushRejection(data, project, "undo-doc-failed", L(
+            `\`-(undo) #${num}\` removed the step from the log, but its line is still in ${plan.file_path} (${(e as Error)?.message}). Delete that line by hand, or the step comes back when the plan is read again.`,
+            `\`-(undo) #${num}\` حذف الخطوة من السجل، لكن سطرها ما زال في ${plan.file_path} (${(e as Error)?.message}). احذف السطر يدويًا، وإلا عادت الخطوة عند قراءة الخطة من جديد.`));
+        }
       }
       plan.updatedAt = new Date().toISOString();
       return { outcome: "removed", rollback: null };

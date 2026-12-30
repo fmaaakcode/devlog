@@ -207,6 +207,8 @@ const WRITE_FLAG_RE = /^(?:--write|-w|--fix|--fix-only|--unsafe-fixes|--in-place
 const DRY_FLAG_RE = /^(?:--check|--dry-run|--diff|-l|--list-different|--verify)$/;
 const GIT_OPAQUE = new Set(["reset", "apply", "revert", "cherry-pick", "merge", "rebase", "pull", "clean", "am", "switch"]);
 const PM_MANIFEST: Record<string, string> = { bun: "package.json", npm: "package.json", pnpm: "package.json", yarn: "package.json", cargo: "Cargo.toml", poetry: "pyproject.toml", uv: "pyproject.toml", go: "go.mod", composer: "composer.json" };
+// Not runners: `go run` / `composer run` name a script, only these verbs edit the manifest.
+const BARE_PM: Record<string, RegExp> = { go: /^get$/, composer: /^(?:require|remove)$/ };
 const PM_VERBS = new Set(["add", "install", "i", "remove", "rm", "uninstall", "un", "update", "up", "upgrade", "get", "require"]);
 const PS_WRITERS: Record<string, "path" | "dest"> = {
   "set-content": "path", "out-file": "path", "add-content": "path", "remove-item": "path", "new-item": "path", "clear-content": "path",
@@ -275,6 +277,7 @@ export function shellWriteTargets(cmd: string): ShellWrites {
       }
     }
     const operands = args.filter(t => !isOpt(t));
+    if (operands.length > 1 && BARE_PM[verb]?.test(verbOf(operands[0]))) { targets.add(PM_MANIFEST[verb]); continue; }
     switch (verb) {
       case "sed": case "perl": {
         const inplace = args.some(t => /^-[a-zA-Z]*i|^--in-place/.test(t.stripped) && isOpt(t));
@@ -362,12 +365,22 @@ function withoutDocuments(src: string): string {
   });
 }
 
-/** `src` with the searching commands blanked, same length. */
+/** A command whose words are a message: `git commit -m "…"`, or an `echo` whose text
+ *  goes to the screen. One piped on, sent to a file or holding a `$(…)` may run. */
+function onlySaysText(seg: Segment, verb: string, src: string, stripped: string): boolean {
+  const last = seg[seg.length - 1], end = last.start + last.raw.length;
+  if (/\$\(|`/.test(src.slice(seg[0].start, end))) return false;
+  if (verb === "git") return seg.some(t => /^(?:commit|tag|notes)$/.test(t.stripped));
+  return /^(?:echo|printf|write-host|write-output)$/.test(verb)
+    && !seg.some(t => REDIRECT_RE.test(t.stripped)) && !/^[ \t]*\|(?!\|)/.test(stripped.slice(end));
+}
+
+/** `src` with the commands that only search or print blanked, same length. */
 function withoutSearches(src: string, stripped: string): string {
   let out = src;
   for (const seg of segments(src, stripped)) {
     const w = seg.find(t => !/^[A-Za-z_]\w*=/.test(t.stripped) && !WRAPPERS.has(verbOf(t)));
-    if (!w || !SEARCHERS.has(verbOf(w))) continue;
+    if (!w || !(SEARCHERS.has(verbOf(w)) || onlySaysText(seg, verbOf(w), src, stripped))) continue;
     const last = seg[seg.length - 1];
     const end = last.start + last.raw.length;
     out = out.slice(0, w.start) + " ".repeat(end - w.start) + out.slice(end);

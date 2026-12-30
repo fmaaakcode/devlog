@@ -24,11 +24,12 @@ import { existsSync } from "node:fs";
 import { mkdir, rename } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname } from "node:path";
-import { recordIncident, restoreMissing, restoreNewestBackup, sameShape } from "./store-incidents";
+import { anyBackup, recordIncident, restoreMissing, restoreNewestBackup, sameShape } from "./store-incidents";
 import type { DevLogData, InjectionConfig, TagEntry } from "./types";
 import { normalizeSlashes, safeProjectKey, type ExistsProbe } from "./path-utils";
 import { diskExists } from "./disk-probe";
 import { atomicWriteText } from "./atomic-write";
+import { withLockRetry } from "./fs-retry";
 import { assertTestDataDirIsolated } from "./data-guard";
 import { resolveDataDir } from "./hook-state-dir";
 import { resolvePort } from "./port";
@@ -190,13 +191,19 @@ async function readJsonOr<T>(path: string, fallback: T): Promise<T> {
     // so loudly; this is the one read failure that must never pass unnoticed.
     const at = new Date().toISOString();
     const dest = `${path}.corrupt-${at.replace(/[:.]/g, "-")}`;
-    let moved = false;
-    try { await rename(path, dest); moved = true; } catch { /* rename failed → leave it; next save overwrites */ }
-    // Restore the newest backup that parses instead of booting empty — only
-    // once the original is safely aside (src/store-incidents.ts). Either way
-    // the incident is recorded so SessionStart and doctor tell the user.
-    const restored = moved ? await restoreNewestBackup<T>(path, fallback) : null;
-    if (moved) recordIncident(dirname(path), { store: basename(path), quarantinedTo: dest, ...(restored ? { restoredFrom: restored.from } : {}), at });
+    // Another program holding the file blocks the move. Booting empty then let
+    // the next save replace the only original: fail this load, as for a file
+    // that cannot be read, and the next call tries again.
+    try { await withLockRetry(() => rename(path, dest)); }
+    catch (err) {
+      console.error(`[store] ${path} is corrupt and could not be moved aside (${(err as Error)?.message}) — failing this load so the original stays in place.`);
+      throw err;
+    }
+    // Restore the newest backup that parses instead of booting empty
+    // (src/store-incidents.ts). Either way the incident is recorded so
+    // SessionStart and doctor tell the user.
+    const restored = await restoreNewestBackup<T>(path, fallback);
+    recordIncident(dirname(path), { store: basename(path), quarantinedTo: dest, ...(restored ? { restoredFrom: restored.from } : {}), at });
     console.error(`[store] ${path} is corrupt (${(e as Error)?.message}) — quarantined to ${dest}; ${restored ? `restored from ${restored.from}` : "no backup parsed — continuing with an empty store"}.`);
     return restored ? restored.value : fallback;
   }
@@ -206,7 +213,9 @@ async function readFromDisk(): Promise<DevLogData> {
   // Split layout wins when ANY of its five stores exists — not projects.json
   // alone (#761): a missing projects.json with intact tags/events fell through
   // to legacy/empty, and the first save overwrote the survivors with [].
-  if (Object.values(F).some(p => existsSync(p))) {
+  // All five gone with their backups still there is the same loss, not a first boot.
+  const stores = Object.values(F);
+  if (stores.some(p => existsSync(p)) || (!existsSync(DATA_FILE) && anyBackup(stores))) {
     if (!existsSync(F.projects)) console.error("[store] projects.json missing while sibling split stores exist — restoring its newest backup; without one the registry starts empty and projects re-register on their next hook event.");
     const projects = await readJsonOr<DevLogData["projects"]>(F.projects, {});
     const tags = await readJsonOr<DevLogData["tags"]>(F.tags, []);
@@ -338,7 +347,9 @@ const AUDIT_TOUCHES = process.env.NODE_ENV === "test" || process.env.DEVLOG_AUDI
 async function writeAllSplit(data: DevLogData, touches: ReadonlySet<StoreKey> | null = null) {
   await mkdir(DATA_DIR, { recursive: true });
   for (const phase of WRITE_PHASES) {
-    await Promise.all(phase.map(async (k) => {
+    // Settled, not all: the lock is released once this returns, and a store still
+    // being written after a sibling failed would land over the next save.
+    const done = await Promise.allSettled(phase.map(async (k) => {
       const p = F[k];
       if (touches && !touches.has(k)) {
         // The caller declared it did not change this store: the whole
@@ -362,6 +373,8 @@ async function writeAllSplit(data: DevLogData, touches: ReadonlySet<StoreKey> | 
       if (lastWritten.get(p) !== h) storeVersions[k]++;
       lastWritten.set(p, h);
     }));
+    const failed = done.find(r => r.status === "rejected");
+    if (failed) throw failed.reason;
   }
 }
 
@@ -561,8 +574,9 @@ async function cleanupMalformedTags(data: DevLogData, tag: string, v1Key: string
     console.error(`[migrate] ${v2Key}: archive refused — ${doomed.length} tag(s) kept, migration not stamped`);
     return 0;
   }
-  const gone = new Set(doomed.map(t => t.id));
-  data.tags = data.tags.filter(t => !gone.has(t.id));
+  // By row, not by id: a healthy row sharing the id was never archived.
+  const gone = new Set(doomed);
+  data.tags = data.tags.filter(t => !gone.has(t));
   data.migrations[v1Key] = true;
   data.migrations[v2Key] = true;
   return doomed.length;

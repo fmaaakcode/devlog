@@ -71,7 +71,9 @@
         export async function refreshTrend() {
             const el = document.getElementById('trendChart');
             if (!el || !activeProject) return;
-            const project = activeProject, key = `${project}|${data.tagsTotal}|${new Date().toDateString()}`;   // the weeks slide with the day
+            const project = activeProject, tags = data.tags || [];
+            // The ids at both ends: one tag removed and one added leaves the count as it was.
+            const key = `${project}|${data.tagsTotal}|${tags[0]?.id}|${tags.at(-1)?.id}|${new Date().toDateString()}`;   // the weeks slide with the day
             if (key === drawnKey) return;
             // Another project's curve must not sit under this one's name while loading.
             if (!drawnKey.startsWith(`${project}|`)) { weeks = []; el.innerHTML = ''; hideHover(el); }

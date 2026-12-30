@@ -214,6 +214,7 @@ export function parseRuleCommands(msg: string): RuleCommand[] {
 // ── Rule numbering / extraction within a file ────────────────────────────────
 const BULLET_RE = /^[ \t]*-[ \t]+(?:\[[ xX]\][ \t]+)?(.*\S)\s*$/;
 
+const indentOf = (l: string): number => l.replace(/\t/g, "    ").search(/\S|$/);
 interface RuleBlock { headingIdx: number; bullets: Array<{ lineIdx: number; text: string }>; }
 
 /** Locate the rules block (`## القواعد` / `## Rules`) and its bullet lines.
@@ -227,6 +228,7 @@ function locateRules(lines: string[]): RuleBlock {
   const hidden = hiddenLines(lines);
   const headingIdx = lines.findIndex((l, i) => !hidden.has(i) && RULES_HEADINGS.has(l.trim()));
   const bullets: Array<{ lineIdx: number; text: string }> = [];
+  let base = 0;   // indent of the current rule: a bullet deeper than it is part of that rule
   if (headingIdx < 0) return { headingIdx, bullets };
   const level = (lines[headingIdx].trim().match(/^(#{1,6})[ \t]/)?.[1].length) ?? 2;
   for (let i = headingIdx + 1; i < lines.length; i++) {
@@ -235,7 +237,8 @@ function locateRules(lines: string[]): RuleBlock {
     const h = line.match(/^ {0,3}(#{1,6})[ \t]/);
     if (h && h[1].length <= level) break;   // a peer/parent heading ends the block; a sub-heading does not
     const m = line.match(BULLET_RE);
-    if (m) bullets.push({ lineIdx: i, text: m[1].trim() });
+    if (!m || (bullets.length && indentOf(line) > base + 1)) continue;
+    base = indentOf(line); bullets.push({ lineIdx: i, text: m[1].trim() });
   }
   return { headingIdx, bullets };
 }
@@ -560,10 +563,10 @@ async function cutRule(entry: CatalogEntry, num: number): Promise<RemoveResult> 
       `#${num} خارج النطاق — "${entry.category}" فيه ${bullets.length} قاعدة.`) };
   }
   const target = bullets[num - 1];
-  // Remove the bullet line plus any indented continuation lines that follow it.
+  // The rule goes with everything indented under it, its sub-points included.
   let end = target.lineIdx + 1;
-  while (end < lines.length && /^[ \t]+\S/.test(lines[end]) && !lines[end].match(BULLET_RE)) end++;
-  const removed = bullets[num - 1].text;
+  for (let k = end; k < (bullets[num]?.lineIdx ?? lines.length) && /^(?:[ \t]+\S|\s*$)/.test(lines[k]); k++) if (lines[k].trim()) end = k + 1;
+  const removed = target.text;
   lines.splice(target.lineIdx, end - target.lineIdx);
   await atomicWriteText(entry.path, lines.join("\n"));
   return { ok: true, removed, message: L(
@@ -602,13 +605,13 @@ export async function listCatalog(cwd?: string): Promise<string> {
 // nor a parenthesised placeholder — the template text is just one such line.
 const WHEN_HEADING_RE = /^#{1,6}[ \t]+(?:When it applies|متى تنطبق)[ \t]*$/im;
 export function lacksWhenApplies(content: string): boolean {
-  const lines = content.split("\n");
+  const lines = content.split("\n"), hidden = hiddenLines(lines);
   const start = lines.findIndex(l => WHEN_HEADING_RE.test(l));
   if (start < 0) return true;
   for (let i = start + 1; i < lines.length; i++) {
     const t = lines[i].trim();
     if (/^#{1,6}[ \t]/.test(t)) break;               // next section — nothing found
-    if (!t) continue;
+    if (!t || hidden.has(i)) continue;               // a comment or an example says nothing
     if (/^\(.*\)$/.test(t)) continue;                // a parenthesised placeholder, template or edited
     return false;
   }
