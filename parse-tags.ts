@@ -18,7 +18,7 @@ import { runDemolitionWhy } from "./src/hook-demolition-why.ts";
 import { storyNudgeCloserCount, storyWhisper } from "./src/story-nudge.ts";
 import { makeOutcomeCollector, type ShellOutcome } from "./src/command-outcomes.ts";
 import { postCommandOutcomes } from "./src/hook-command-outcomes.ts";
-import { isRequestEcho } from "./src/transcript-canary.ts";
+import { isLocalCommandEcho, isRequestEcho } from "./src/transcript-canary.ts";
 
 // One wall-clock budget for every server call in this hook (#1042 / F-3.71):
 // each fetch gets min(its own cap, what is left), so a live-but-slow daemon
@@ -126,9 +126,6 @@ try {
  *  caveat/stdout wrappers the same commands emit). Never a turn boundary and
  *  never the user's ask (#1228). A real prompt that merely MENTIONS the tag
  *  mid-text is untouched — only a leading wrapper counts. */
-function isLocalCommandEcho(userText: string): boolean {
-  return /^\s*<(?:command-name|local-command-caveat|local-command-stdout)>/.test(userText);
-}
 
 async function readTurnFromTranscript(transcriptPath: string): Promise<{ text: string; turnId: string; segments: { text: string; model: string }[]; userPrompt: string; shellOutcomes: ShellOutcome[] }> {
   if (!transcriptPath) return { text: "", turnId: "", segments: [], userPrompt: "", shellOutcomes: [] };
@@ -148,7 +145,7 @@ async function readTurnFromTranscript(transcriptPath: string): Promise<{ text: s
     for (const line of lines) {
       let obj: any;
       try { obj = JSON.parse(line); } catch { continue; }
-      if (isRequestEcho(obj)) continue;   // API-request copy, not conversation
+      if (!obj || typeof obj !== "object" || isRequestEcho(obj)) continue;   // API-request copy, not conversation
       outcomes.see(obj);
       const role = obj.message?.role || obj.role;
       const c = obj.message?.content ?? obj.content;
@@ -345,6 +342,7 @@ if (msg) {
     const { kept: freshEntries, dropped: staleReleases } = keepLastRelease(turnId
       ? subtractConsumed(entries, ledger.turn.postedKeys)
       : entries);
+    if (!freshEntries.length) await log("nothing new: every tag of this turn was already sent");   // #993: an empty batch was silent
     if (staleReleases.length) await log(`release collapsed: kept the last of ${staleReleases.length + 1} release lines in this turn (#1006 pattern sweep)`);
     // Record keys only once the batch is durably handled — POSTed ok OR written
     // to the disk queue. A network throw before either leaves them fresh, so
@@ -639,6 +637,7 @@ if (msg) {
 // ORDER MATTERS (#231): this runs AFTER Part 1 has POSTed the tags — blocking
 // before persistence silently lost any closure sharing the response. Persist
 // first, serve rules second.
+let rulesAnswer = "";   // delivered with the ask answers below, in one block (#1290)
 if (msg) {
   try {
     const { parseRuleCommands, runRuleCommands } = await import("./src/standards.ts");
@@ -662,11 +661,7 @@ if (msg) {
         await log(`rule-commands: served ${fresh.length} [${fresh.map((c: any) => c.cmd).join(", ")}]`);
         const { postRuleTelemetry } = await import("./src/telemetry-client.ts");
         await postRuleTelemetry(SERVER, cwd, lifecycleEvents.map(e => ({ gate: "lifecycle" as const, ...e })));
-        if (output.trim()) {
-          // block: Claude sees the feedback and continues this turn with the
-          // rules/confirmation in context.
-          await blockContinue(`\n[devlog standards]\n${output}\n`, "serve");
-        }
+        if (output.trim()) rulesAnswer = `\n[devlog standards]\n${output}\n`;
       }
     }
   } catch (e) {
@@ -699,7 +694,7 @@ await serveAsks(ASK_ROWS, {
   // An -(ask:*) answer is delivery: the block channel is how it arrives.
   L, log, shouldServeAsk, markAskServed, feedback, budget,
   blockContinue: (text: string) => blockContinue(text, "serve"),
-});
+}, rulesAnswer);
 
 
 // === Parts 1.5h-1.8: the turn guards ===

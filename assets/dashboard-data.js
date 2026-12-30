@@ -1,6 +1,7 @@
         import { data, setData, activeProject, setActiveProject, setHeaderBuilt, setCachedTree, logFilter, fullRenderNeeded, setFullRenderNeeded, lastDataHash, setLastDataHash } from "./dashboard-state.js";
         import { API, esc, timeStr, tagClass, tagLabel, tagSummary, filterGroups, filterLabel, resolveTagDisplay, refreshActiveSessions, uiAlert, httpErrorText } from "./dashboard-core.js";
         import { t as tr } from "./dashboard-i18n.js";
+        import { addVerdict } from "./lib-verdict.js";
         import { renderSidebar, getProjectTags, patchHeader, patchLibraries, vulnCache } from "./dashboard-project.js";
         import { renderChangesCard, renderActivePlanCard, updateSidebarStats, renderProject, buildTodosHtml } from "./dashboard-panels.js";
         import { buildEventsHtml, securityCardHtml } from "./dashboard-tree-ws.js";
@@ -76,7 +77,9 @@
         // Cards render from this instead of re-judging tags client-side.
         let verdicts = null;         // last SUCCESSFUL verdicts payload (carries its own .project)
         let verdictsStale = false;   // true when the latest refresh failed but we kept the old snapshot
+        let verdictsAsk = 0;
         export async function refreshVerdicts() {
+            const ask = ++verdictsAsk;   // a slow answer never replaces a later one
             if (!activeProject) { verdicts = null; verdictsStale = false; return; }
             try {
                 // Timeout so a stalled-but-connected server can't wedge the render
@@ -84,9 +87,12 @@
                 // snapshot handling below (#414).
                 const r = await fetch(`${API}/api/verdicts/${encodeURIComponent(activeProject)}`, { signal: AbortSignal.timeout(5000) });
                 if (!r.ok) throw new Error(`verdicts ${r.status}`);
-                verdicts = await r.json();
+                const fresh = await r.json();
+                if (ask !== verdictsAsk) return;
+                verdicts = fresh;
                 verdictsStale = false;
             } catch {
+                if (ask !== verdictsAsk) return;
                 // Transient failure: KEEP the last good snapshot (its own .project
                 // gates reuse in currentVerdicts) and just mark it stale. Nulling it
                 // made the stats/tasks cards flash green zeros — a false all-clear —
@@ -341,7 +347,7 @@
                 // `security:own` is about the project's own code — no library.
                 const depSec = t.tag === 'security' || t.tag === 'security:dep';
                 const sec = depSec
-                    ? ` data-action="show-vulns-tag" data-project="${esc(activeProject)}" data-content="${esc(t.content)}" style="cursor:pointer;text-decoration:underline dotted"`
+                    ? ` data-action="show-vulns-tag" data-project="${esc(activeProject)}" data-eco="${esc((t.secKey || "").split(":")[0])}" data-content="${esc(t.content)}" style="cursor:pointer;text-decoration:underline dotted"`
                     : '';
                 const ttl = depSec ? tr("vuln.clickDetails", { text: display }) : display;
                 // نسب النموذج (#695): شارة صغيرة بمن كتب التاق — تغيب عن التاريخ القديم بلا حقل.
@@ -455,7 +461,7 @@
                 if (d.libraries?.results) {
                     vulnCache[name] = {};
                     for (const pkg of d.libraries.results) {
-                        vulnCache[name][pkg.name] = pkg;
+                        addVerdict(vulnCache[name], pkg.name, pkg);
                     }
                 }
 
@@ -471,7 +477,7 @@
                 const results = d.libraries?.results || [];
                 if (results.length) {
                     const count = (s) => results.filter(p => p.status === s).length;
-                    const safe = count("safe"), danger = count("danger"), update = count("update");
+                    const safe = count("safe"), danger = count("danger"), update = count("update") + count("outdated");
                     const unknown = results.length - safe - danger - update;
                     const h = `<div class="scan-counts">
                         <span style="color:var(--emerald)">✅ ${tr("vuln.safeCount", { n: safe })}</span>

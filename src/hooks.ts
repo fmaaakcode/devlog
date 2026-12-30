@@ -95,7 +95,9 @@ interface HookBody {
 
 const EXIT_CODE_FIELDS = ["exit_code", "exitCode", "code", "returnCode"] as const;
 // [1-9]\d* on purpose: "0 fail"/"0 failed" is a PASS line, not a failure.
-const FAIL_COUNT_RE = /(?:^|[^\w.])([1-9]\d*)\s+fail(?:ed|ures?|ing)?\b/i;
+// Same line only (#1477): node's "pass 3932\nfail 0" read as 3932 failures. Its own
+// wording puts the count last: "fail 3".
+const FAIL_COUNT_RE = /(?:^|[^\w.])([1-9]\d*)[ \t]+fail(?:ed|ures?|ing)?\b|^\W*fail[ \t]+[1-9]\d*[ \t]*$/im;
 // Case-sensitive AND line-anchored (F-3.2): go's `--- FAIL: TestX` / `FAIL\tpkg`,
 // jest's `FAIL src/x.test.ts` and pytest's `FAILED tests/x.py::t` all start
 // the line. The old `(?:^|\s)FAIL` matched the word anywhere, so a PASSING
@@ -103,7 +105,7 @@ const FAIL_COUNT_RE = /(?:^|[^\w.])([1-9]\d*)\s+fail(?:ed|ures?|ing)?\b/i;
 // red suite — and the marker check runs before the pass summary can rescue it.
 const FAIL_MARK_RE = /^(?:--- )?FAIL(?:ED)?(?::|\s|$)/m;
 const PASSED_LINE_RE = /^[ \t]*(?:[✓✔√]|\(pass\)|ok \d|--- PASS|test .* \.\.\. ok).*$/gm;
-const PASS_RE = /\b\d+\s+pass(?:ed|ing)?\b|\b0\s+fail(?:ed)?\b|\ball tests passed\b/i;
+const PASS_RE = /\b\d+[ \t]+pass(?:ed|ing)?\b|\b0[ \t]+fail(?:ed)?\b|^\W*fail[ \t]+0[ \t]*$|\ball tests passed\b/im;
 
 export function commandOutcome(resp: unknown, command: string): { exit_code?: number; ok?: boolean } {
   if (!resp || typeof resp !== "object") return {};

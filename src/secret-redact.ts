@@ -30,6 +30,11 @@ const PEM_RE = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRI
 // `user:password@host` inside a URL (postgres://, mysql://, https://…).
 const URL_CRED_RE = /(\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@"']+:)([^\s/@"']+)(@)/gi;
 
+// `max_tokens=4096`, `token_count=128`: a setting, not a secret. Only a short plain
+// number beside a name that says it counts something.
+const COUNT_KEY_RE = /(?:tokens|[_-](?:count|limit|max|min|budget|size|length|ttl))$/i;
+const isCount = (key: string, value: string): boolean => COUNT_KEY_RE.test(key) && /^\d{1,7}[,.;)]?$/.test(value);
+
 /** Blank secret VALUES in a shell command; the command shape is preserved. */
 export function redactSecrets(text: string): string {
   if (!text) return text;
@@ -39,7 +44,7 @@ export function redactSecrets(text: string): string {
   out = out.replace(BEARER_RE, `$1${MARK}`);
   out = out.replace(BASIC_RE, `$1${MARK}`);
   out = out.replace(KEY_RE, (_m, key: string, sep: string, q: string, value: string) =>
-    value === MARK ? `${key}${sep}${q}${value}` : `${key}${sep}${q}${MARK}`);
+    value === MARK || isCount(key, value) ? `${key}${sep}${q}${value}` : `${key}${sep}${q}${MARK}`);
   out = out.replace(FLAG_RE, `$1$2${MARK}`);
   out = out.replace(TOKEN_SHAPE_RE, MARK);
   return out;

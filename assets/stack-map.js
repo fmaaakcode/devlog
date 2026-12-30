@@ -8,6 +8,7 @@ import { esc, httpErrorDetail } from './dom-safe.js';
 // Canvas colors can't use var() syntax — resolve the page's :root tokens once
 // at load (audit C1); the fallbacks mirror stack-map.html's definitions.
 import { cssVar } from './theme.js';
+import { attachMapKeys } from './stack-map-keys.js';
 import { normalize, buildGroupIndex, activityGlow, computeActivity } from './stack-map-graph-util.js';
 applyI18n();
 
@@ -52,6 +53,7 @@ let railBox = null;
 let graphDepths = new Map();
 let dragging = null;
 const dragOffset = { x: 0, y: 0 };
+const dragFrom = { x: 0, y: 0 };
 let dragMoved = false;
 let hovered = null;
 let simRunning = false;
@@ -689,9 +691,10 @@ function drawClusters() {
 // Semantic-zoom dot (#389): screen-fixed radius by importance, cluster hue as
 // fill. Between DOTS_K and NAMES_K, important files (and search matches) keep
 // a screen-fixed label so the map stays navigable while zoomed out.
+const dotRadius = (n) => (4 + n.importance * 2.5) / view.k;
 function drawNodeDot(n, dim) {
   const hue = clusterColors.get(n.group) || CLUSTER_OTHER;
-  const r = (4 + n.importance * 2.5) / view.k;
+  const r = dotRadius(n);
   const isMatch = searchMatches.has(n);
   const glow = (showActivity && n.activity && !dim) ? activityGlow(n.activity.days) : 0;
   ctx.save();
@@ -842,10 +845,9 @@ function render() {
 function pickNode(mx, my) {
   for (let i = nodes.length - 1; i >= 0; i--) {
     const n = nodes[i];
-    if (mx >= n.x - n.w / 2 && mx <= n.x + n.w / 2 &&
-        my >= n.y - n.h / 2 && my <= n.y + n.h / 2) {
-      return n;
-    }
+    // Zoomed out a file is a dot of fixed screen size, bigger than its box.
+    if (view.k < NAMES_K && Math.hypot(mx - n.x, my - n.y) <= dotRadius(n) + 2 / view.k) return n;
+    if (mx >= n.x - n.w / 2 && mx <= n.x + n.w / 2 && my >= n.y - n.h / 2 && my <= n.y + n.h / 2) return n;
   }
   return null;
 }
@@ -918,6 +920,8 @@ canvas.addEventListener('mousedown', e => {
     dragging = node;
     dragOffset.x = node.x - x;
     dragOffset.y = node.y - y;
+    dragFrom.x = node.x;
+    dragFrom.y = node.y;
     dragMoved = false;
     canvas.classList.add('dragging');
   } else {
@@ -942,7 +946,8 @@ canvas.addEventListener('mousemove', e => {
   if (dragging) {
     const nx = x + dragOffset.x;
     const ny = y + dragOffset.y;
-    if (Math.abs(nx - dragging.x) > 2 || Math.abs(ny - dragging.y) > 2) dragMoved = true;
+    // From where the hand picked it up: step by step, a slow drag never counted.
+    if (Math.abs(nx - dragFrom.x) > 2 || Math.abs(ny - dragFrom.y) > 2) dragMoved = true;
     dragging.x = nx;
     dragging.y = ny;
     dragging.vx = 0;
@@ -1007,7 +1012,6 @@ canvas.addEventListener('mouseleave', () => {
   canvas.classList.remove('dragging');
   if (!simRunning) render();
 });
-
 // Wheel zoom around the cursor.
 canvas.addEventListener('wheel', e => {
   e.preventDefault();
@@ -1028,6 +1032,11 @@ canvas.addEventListener('dblclick', e => {
   else { fitView(); render(); }
 });
 
+attachMapKeys(canvas, {
+  nodes: () => nodes, current: () => focusRoot, open: openFile,
+  go: (n) => { centerOn(n, Math.max(view.k, NAMES_K)); setFocus(n); },
+  zoom: (f) => { const n = focusRoot || nodes[0]; if (n) { centerOn(n, Math.max(0.1, Math.min(3, view.k * f))); render(); } },
+});
 window.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
   const box = document.getElementById('searchBox');
@@ -1040,7 +1049,10 @@ window.addEventListener('keydown', e => {
   clearFocus();
 });
 
+// The saved arrangement could not be read: saving now would replace it unseen.
+let layoutUnread = false;
 function schedulePositionSave() {
+  if (layoutUnread) { showTransient(tr("stack.layoutUnread")); return; }
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
     const positions = {};
@@ -1233,12 +1245,13 @@ async function load() {
   try {
     const [stackRes, layoutRes, tagsRes] = await Promise.all([
       fetch(`/api/stack/${encodeURIComponent(project)}`),
-      fetch(`/api/stack/${encodeURIComponent(project)}/layout`),
+      // The map stands without these two; only the first request is essential.
+      fetch(`/api/stack/${encodeURIComponent(project)}/layout`).catch(() => null),
       // Per-project endpoint: the old code pulled the full /api/data store
       // (~MBs) to read a few dozen tags of one project.
-      fetch(`/api/tags/${encodeURIComponent(project)}?limit=1000`),
+      fetch(`/api/tags/${encodeURIComponent(project)}?limit=1000`).catch(() => null),
     ]);
-    if (tagsRes.ok) {
+    if (tagsRes?.ok) {
       try {
         projectTags = (await tagsRes.json()).tags || [];
       } catch { projectTags = []; }
@@ -1251,7 +1264,8 @@ async function load() {
     }
     projectPath = data.projectPath || null;
     showStackAge(data.mtime || null);
-    if (!modeForced && layoutRes.ok) {
+    layoutUnread = !layoutRes?.ok;
+    if (!modeForced && !layoutUnread) {
       try {
         const layout = await layoutRes.json();
         savedPositions = layout.positions || null;

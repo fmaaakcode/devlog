@@ -28,6 +28,7 @@
 // Re-run it when a detector changes. The numbers above are the baseline a future
 // change is judged against, not decoration.
 
+import { clip } from "./clip";
 import type { DevLogData, TagEntry } from "./types";
 
 /** A stored entry that does not match today's rules, and why. */
@@ -71,7 +72,7 @@ const keepsParagraphs = (tag: string) => tag.startsWith("doc:");
 
 const excerpt = (s: string) => {
   const flat = String(s || "").replace(/\s*\r?\n\s*/g, " ⏎ ").trim();
-  return flat.length <= EXCERPT ? flat : `${flat.slice(0, EXCERPT)}…`;
+  return flat.length <= EXCERPT ? flat : `${clip(flat, EXCERPT)}…`;
 };
 
 const finding = (t: TagEntry, excess?: number): AuditFinding => ({

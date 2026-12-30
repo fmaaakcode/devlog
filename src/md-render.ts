@@ -31,19 +31,21 @@ function safeUrl(raw: string): string {
 // stomping on each other. Inputs are escaped first; processors operate on
 // already-escaped strings and re-emit escaped output.
 function inline(raw: string): string {
-  let s = escapeHtml(raw);
+  // Finished pieces wait outside the string: left inside, `a*b*c` in a code span
+  // lost its stars to the italic pass, and a link shown as code became a link.
+  const held: string[] = [];
+  const hold = (html: string) => `\uE000${held.push(html) - 1}\uE001`;
+  let s = escapeHtml(raw.replace(/[\uE000\uE001]/g, ""));
   // inline code: `...`
-  s = s.replace(/`([^`\n]+)`/g, (_, m) => `<code class="dl-code-inline">${m}</code>`);
-  // links: [text](url)
-  s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, text, url) => {
-    const safe = safeUrl(url);
-    return `<a href="${safe}">${text}</a>`;
-  });
+  s = s.replace(/`([^`\n]+)`/g, (_, m) => hold(`<code class="dl-code-inline">${m}</code>`));
+  // links: [text](url) — the url may hold one pair of brackets: file(2).md
+  s = s.replace(/\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g, (_, text, url) =>
+    `${hold(`<a href="${safeUrl(url)}">`)}${text}</a>`);
   // bold: **x**
   s = s.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
   // italic: *x* (avoid eating ** that already became <strong>)
   s = s.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
-  return s;
+  return s.replace(/\uE000(\d+)\uE001/g, (_, i) => held[Number(i)]);
 }
 
 interface ParseState {
@@ -59,7 +61,7 @@ function parseTable(st: ParseState): boolean {
   if (!/\|/.test(headerLine)) return false;
   if (!/^\s*\|?\s*:?-{2,}:?(\s*\|\s*:?-{2,}:?)+\s*\|?\s*$/.test(sepLine)) return false;
 
-  const cells = (line: string) => line.replace(/^\s*\|/, "").replace(/\|\s*$/, "").split("|").map(c => c.trim());
+  const cells = (line: string) => line.replace(/^\s*\|/, "").replace(/\|\s*$/, "").split(/(?<!\\)\|/).map(c => c.trim().replace(/\\\|/g, "|"));
   const headers = cells(headerLine);
   const rows: string[][] = [];
   st.i += 2;

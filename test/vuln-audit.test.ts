@@ -48,7 +48,7 @@ describe("formatAuditReport", () => {
 
 describe("runProjectAudit", () => {
   test("language with no OSV ecosystem (vcpkg/C++) → ok:false, no network", async () => {
-    const r = await runProjectAudit({ dirPath: "/nonexistent", ecosystem: "vcpkg", directNames: new Set(), directLibs: [] });
+    const r = await runProjectAudit({ dirPath: "/nonexistent", ecosystem: "vcpkg", directLibs: [] });
     expect(r).toMatchObject({ ok: false, reason: "no-ecosystem" });
   });
 });

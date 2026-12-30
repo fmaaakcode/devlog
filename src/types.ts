@@ -118,6 +118,7 @@ export interface InboxMessage {
 export interface VulnResult {
   status: string;     // "safe" | "update" | "danger"
   icon: string;       // "check" | "x" | "warning"
+  eco?: string;       // registry it was judged in; absent on rows stored before 2026-12-30
   message: string;
   vulns: number;
   notices?: number;   // informational advisories (unmaintained/unsound) — warnings, not CVEs
@@ -381,6 +382,8 @@ export interface StandingOrder {
   /** Absent = from any project. */
   from?: { id: string; name: string };
   text: string;
+  /** Only when a value was blanked in `text`: tells two such orders apart. */
+  mark?: string;
   at: string;
   off?: boolean;
 }

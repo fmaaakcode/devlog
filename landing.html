@@ -204,11 +204,11 @@ h2 { font-size: clamp(1.5rem, 3.4vw, 2.1rem); font-weight: 800; margin-top: 8px;
     border-radius: 16px; padding: 34px 32px; max-width: 720px;
 }
 .cmdline {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
     background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
     padding: 13px 18px; margin-top: 12px; direction: ltr;
 }
-.cmdline code { font-family: var(--mono); font-size: .92em; color: var(--emerald); }
+.cmdline code { min-width: 0; overflow-wrap: anywhere; font-family: var(--mono); font-size: .92em; color: var(--emerald); }
 .copy-btn {
     background: none; border: 1px solid var(--border); color: var(--text2);
     border-radius: 7px; padding: 4px 12px; font-size: .78em; cursor: pointer;
@@ -231,7 +231,7 @@ h2 { font-size: clamp(1.5rem, 3.4vw, 2.1rem); font-weight: 800; margin-top: 8px;
 .faq summary::before { content: "+"; color: var(--emerald); font-family: var(--mono); margin-inline-end: 10px; }
 .faq details[open] summary::before { content: "–"; }
 .faq details p { color: var(--text2); font-size: .92em; margin-top: 10px; }
-.faq details code { font-family: var(--mono); font-size: .85em; color: var(--gold); direction: ltr; display: inline-block; }
+.faq details code { max-width: 100%; overflow-wrap: anywhere; font-family: var(--mono); font-size: .85em; color: var(--gold); direction: ltr; display: inline-block; }
 
 /* ---------- footer ---------- */
 footer {
@@ -337,7 +337,7 @@ footer a:hover { color: var(--emerald); }
         <div class="steps">
             <div class="step">
                 <h3>كلود يختم رده بتاقات قصيرة</h3>
-                <p>البروتوكول يصل لكلود تلقائياً مع بداية كل جلسة، فيختم عمله بأسطر مثل <code>-(built)</code> و<code>-(todo)</code> و<code>-(bug fix) #7</code>.</p>
+                <p>البروتوكول يصل لكلود تلقائياً مع بداية كل جلسة، فيختم عمله بأسطر مثل <code>-(built)</code> و<code>-(todo)</code> و<code>-(bug fix) #7 — المؤقّت لم يُلغَ عند الإغلاق</code>.</p>
             </div>
             <div class="step">
                 <h3>الـHook يلتقطها بصمت</h3>
@@ -496,8 +496,8 @@ footer a:hover { color: var(--emerald); }
         <h2>ليست ميزة إضافية — هي التصميم نفسه</h2>
         <div class="privacy">
             <div class="priv">
-                <h3>100% محلي</h3>
-                <p>كل بياناتك على جهازك. السيرفر يستمع على 127.0.0.1 فقط — لا شيء يخرج للإنترنت.</p>
+                <h3>سجلّك على جهازك</h3>
+                <p>سجلّك وكودك يبقيان على جهازك، والسيرفر يستمع على 127.0.0.1 فقط. الاتصالات الخارجية القليلة مذكورة هنا كاملة.</p>
             </div>
             <div class="priv">
                 <h3>صفر تبعيات تشغيل</h3>
@@ -505,7 +505,7 @@ footer a:hover { color: var(--emerald); }
             </div>
             <div class="priv">
                 <h3>لا Telemetry ولا حسابات</h3>
-                <p>لا تسجيل، لا تتبّع، لا سحابة. الاتصالات الخارجية الوحيدة استعلامات عن الاعتماديات — أسماء الحزم ونسخها إلى السجلات الرسمية وOSV.dev، وفحص تحديث من GitHub Releases. بيانات وصفية فقط، لا كودك ولا سجلّك؛ ولكلٍّ مفتاح إيقاف خاص.</p>
+                <p>لا تسجيل، لا تتبّع، لا سحابة. الاتصالات الخارجية الوحيدة: استعلامات عن الاعتماديات — أسماء الحزم ونسخها إلى السجلات الرسمية وOSV.dev، وملاحظات الإصدارات وفحص تحديث من GitHub، وإشعارات الهاتف إن فعّلتها. بيانات وصفية فقط، لا كودك ولا سجلّك؛ ولكلٍّ مفتاح إيقاف خاص.</p>
             </div>
             <div class="priv">
                 <h3>أمان بمستوى أداة إنتاجية</h3>
@@ -546,7 +546,7 @@ footer a:hover { color: var(--emerald); }
         <div class="faq">
             <details>
                 <summary>هل يضيف ملفات إلى مستودعاتي أو يلوّثها؟</summary>
-                <p>شبه لا شيء. التاقات تُلتقط من ردود كلود مباشرة، والسجل يُخزَّن في مجلد DevLog الخاص (<code>~/.devlog/data</code>) خارج مشاريعك. ما يكتبه DevLog داخل المشروع هو مجلد واحد <code>.devlog/</code>: ملف هوية صغير (<code>project.json</code>، مستثنى من git تلقائياً)، ثم الوثائق المولَّدة وصفحات الإصدارات ومرآة <code>DEVLOG_STATUS.md</code> عند استخدام هذه الميزات. أضفه إلى <code>.gitignore</code> أو ارفعه؛ لا يُمَسّ شيء آخر في شجرتك.</p>
+                <p>شبه لا شيء. التاقات تُلتقط من ردود كلود مباشرة، والسجل يُخزَّن في مجلد DevLog الخاص (<code>~/.devlog/data</code>) خارج مشاريعك. ما يكتبه DevLog داخل المشروع هو مجلد واحد <code>.devlog/</code>: ملف هوية صغير (<code>project.json</code>، مستثنى من git تلقائياً)، ثم الوثائق المولَّدة وصفحات الإصدارات ومرآة <code>DEVLOG_STATUS.md</code> عند استخدام هذه الميزات. أضفه إلى <code>.gitignore</code> أو ارفعه. وعند الإصدار يرفع DevLog رقم النسخة في ملف مشروعك (مثل <code>package.json</code> أو <code>Cargo.toml</code>)، ولا يُمَسّ شيء آخر في شجرتك.</p>
             </details>
             <details>
                 <summary>هل يستهلك من سياق كلود أو يبطئه؟</summary>
@@ -574,12 +574,22 @@ footer a:hover { color: var(--emerald); }
 <script>
 // copy buttons
 document.querySelectorAll(".copy-btn").forEach(btn => {
+    let back;
+    const say = (text, done) => {
+        clearTimeout(back);   // the last press decides how long the answer stays
+        btn.textContent = text; btn.classList.toggle("done", done);
+        back = setTimeout(() => { btn.textContent = "نسخ"; btn.classList.remove("done"); }, done ? 1800 : 6000);
+    };
+    btn.setAttribute("aria-live", "polite");
     btn.addEventListener("click", async () => {
         try {
             await navigator.clipboard.writeText(btn.dataset.cmd);
-            btn.textContent = "تم النسخ ✓"; btn.classList.add("done");
-            setTimeout(() => { btn.textContent = "نسخ"; btn.classList.remove("done"); }, 1800);
-        } catch { /* clipboard unavailable (file://) — ignore */ }
+            say("تم النسخ ✓", true);
+        } catch {
+            // No clipboard (file://, or refused): select the command to copy by hand.
+            getSelection().selectAllChildren(btn.parentElement.querySelector("code"));
+            say("انسخه يدويًا: Ctrl+C", false);
+        }
     });
 });
 // reveal on scroll — hide only what's below the fold, then animate it in.
@@ -593,7 +603,7 @@ if ("IntersectionObserver" in window) {
                 io.unobserve(e.target);
             }
         });
-    }, { threshold: 0.12 });
+    }, { threshold: 0 });
     document.querySelectorAll(".reveal").forEach(el => {
         if (el.getBoundingClientRect().top > window.innerHeight) el.classList.add("pre");
         io.observe(el);

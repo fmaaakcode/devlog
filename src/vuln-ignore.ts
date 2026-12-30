@@ -46,7 +46,7 @@ export async function loadVulnIgnore(dirPath: string): Promise<VulnIgnore> {
 
   // Generic DevLog list — IDs and `pkg:<name>` entries, with `#` comments.
   const dl = await readTextSafe(join(dirPath, ".devlog", "vuln-ignore"));
-  for (const raw of dl.split("\n")) {
+  for (const raw of dl.split(/\r?\n/)) {   // `.` stops at \r, so a CRLF comment stayed in
     const line = raw.replace(/#.*$/, "").trim();
     if (!line) continue;
     if (line.toLowerCase().startsWith("pkg:")) ig.packages.add(line.slice(4).trim());

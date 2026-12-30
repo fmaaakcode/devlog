@@ -240,7 +240,7 @@
             right: 0;
             height: 12px;
         }
-        .deps-btn:hover .deps-popup { display: block; }
+        .deps-btn:is(:hover, :focus-visible, :has(:focus-visible)) .deps-popup { display: block; }
         .deps-row {
             display: flex;
             align-items: center;
@@ -324,7 +324,7 @@
             font-weight: 400;
         }
         html[dir="ltr"] .stats-popup { direction: ltr; }
-        .stats-btn:hover .stats-popup { display: block; }
+        .stats-btn:is(:hover, :focus-visible, :has(:focus-visible)) .stats-popup { display: block; }
         .stats-section-title {
             font-size: 0.78em;
             color: var(--text2);

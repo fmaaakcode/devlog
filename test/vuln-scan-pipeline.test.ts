@@ -312,6 +312,23 @@ describe("runVulnScan — mixed-ecosystem project (Tauri: npm + crates.io)", () 
     expect(stored?.isLatest).toBe(true);
   });
 
+  test("npm and crates.io libraries of one name: two stored results, and one's update never clears the other's row", async () => {
+    cfg.registry = { twinlib: { latest: "1.0.0" } };
+    cfg.crates = { twinlib: { latest: "9.0.0" } };
+    const npm = { name: "twinlib", version: "1.0.0", eco: "npm" }, crate = { name: "twinlib", version: "8.0.0", eco: "crates.io" };
+    for (const [project, libraries] of [["p-twin-a", [npm, crate]], ["p-twin-b", [crate, npm]]] as const) {
+      await seed(makeProject({ name: project, libraries: [...libraries] }));
+      await runVulnScan(project);
+      await runVulnScan(project);
+      const stored = (await loadData()).projects[project].vulnResults;
+      expect(stored?.["npm:twinlib"]?.isLatest).toBe(true);
+      expect(stored?.["crates.io:twinlib"]?.latestVersion).toBe("9.0.0");
+      expect(stored?.twinlib?.isLatest).toBe(false);
+      expect((await tagsFor(project, "outdated")).map(t => t.content.split(" ")[0])).toEqual(["twinlib@8.0.0"]);
+      expect(await tagsFor(project, "update")).toHaveLength(0);
+    }
+  });
+
   test("same crate at two lockfile versions: the tag blames the INFECTED version, not the direct one", async () => {
     // The reqwest situation found live in a Tauri app: the project depends on 0.13.x
     // while a transitive dep pins 0.12.x in the same Cargo.lock. If only the old

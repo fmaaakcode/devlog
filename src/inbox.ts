@@ -18,6 +18,7 @@
 // Pure over DevLogData except ensureProjectIdentity (writes the folder marker).
 // Ingest calls handleInboxTag from the stage table; routes-inbox.ts serves reads.
 
+import { clip } from "./clip";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { closedItems } from "./closed-items";
@@ -216,7 +217,7 @@ export function acceptMessage(data: DevLogData, project: string, num: number, ta
   const now = new Date().toISOString();
   const opened: TagEntry = {
     id: crypto.randomUUID(), project, tag: itemTag, num,
-    content: `${line.length > 400 ? `${line.slice(0, 400).trimEnd()}…` : line} (${L("from", "من")} ${sender})`,
+    content: `${line.length > 400 ? `${clip(line, 400).trimEnd()}…` : line} (${L("from", "من")} ${sender})`,
     ...(sessionId ? { session_id: sessionId } : {}),
     context: m.text, timestamp: now,
   };

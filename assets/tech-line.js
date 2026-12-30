@@ -8,7 +8,9 @@ const COMPILER_OF = { rustc: "Rust", MSVC: "C++", GCC: "C++", Clang: "C++" };
 
 /** ">=1.4.5" → "1.4.5+", "^6.0.3" → "6.0.3": a minimum is not an exact pin. */
 const ver = (v) => {
-    const s = String(v || "").trim();
+    const s = String(v || "").trim().replace(/([<>=~^])\s+/g, "$1");
+    // "<20", ">20", ">=18 <22", "^18 || ^20": shortened they would all read alike.
+    if (/<|^>(?!=)|\s|\|/.test(s)) return s;
     const bare = s.replace(/^[\s^~>=<v]+/, "").trim();
     return bare && s.startsWith(">=") ? `${bare}+` : bare;
 };

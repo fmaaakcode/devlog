@@ -245,6 +245,8 @@ function parsePipToken(tok: string): InstallPkg | null {
 /** The advisor response item shape the gate consumes (loose — network JSON). */
 export interface GateAdvice {
   name: string;
+  /** The registry the advisor answered for. */
+  eco?: string;
   verdict: string;
   suggest?: string;
   suggestAgeDays?: number | null;
@@ -294,15 +296,20 @@ const eq = (a: string, b: string) => a.replace(/^[\^~>=<\s]+/, "") === b.replace
 
 export function decideGate(pkgs: InstallPkg[], advice: GateAdvice[], lang: "ar" | "en" = "en", strict = false): GateDecision {
   const L = (en: string, ar: string) => (lang === "ar" ? ar : en);
-  const byName = new Map(advice.map(a => [a.name, a]));
+  // One command can name npm's `demo` and PyPI's `demo`: keyed by name alone, the
+  // last answer stood in for both. The advisor says `crates.io` where we say `crates`.
+  const ecoOf = (eco: string) => (eco === "crates.io" ? "crates" : eco);
+  const answerFor = (p: InstallPkg) => advice.find(a => a.name === p.name && a.eco && ecoOf(a.eco) === p.eco)
+    ?? advice.find(a => a.name === p.name && !a.eco);
+  const label = (p: InstallPkg) => (pkgs.some(o => o.name === p.name && o.eco !== p.eco) ? `${p.eco}:${p.name}` : p.name);
   const blocks: string[] = [];
   const warns: string[] = [];
   const vulnPins: GateDecision["vulnPins"] = [];
   let hardBlocks = 0;
   for (const pkg of pkgs) {
-    const a = byName.get(pkg.name);
+    const a = answerFor(pkg);
     if (!a) {
-      if (strict) blocks.push(`⛔ ${pkg.name}: ${L(
+      if (strict) blocks.push(`⛔ ${label(pkg)}: ${L(
         "strict mode — the advisor returned no answer for this name, so nothing was verified.",
         "الوضع الصارم — المستشار لم يُرجع جواباً عن هذا الاسم، فلم يُتحقق من شيء.")}`);
       continue;
@@ -313,7 +320,7 @@ export function decideGate(pkgs: InstallPkg[], advice: GateAdvice[], lang: "ar" 
     // records it); a warn here would interrupt every install they run.
     if (a.verdict === "registry-disabled") continue;
     if (UNRESOLVED_VERDICTS.has(a.verdict)) {
-      if (strict) blocks.push(`⛔ ${pkg.name}: ${L(
+      if (strict) blocks.push(`⛔ ${label(pkg)}: ${L(
         `strict mode — could not verify (${a.verdict}); if this is a private/internal package, re-issue the same command verbatim to override.`,
         `الوضع الصارم — تعذّر التحقق (${a.verdict})؛ إن كانت حزمة خاصة/داخلية أعد الأمر نفسه حرفياً للتجاوز.`)}`);
       continue;
@@ -333,16 +340,17 @@ export function decideGate(pkgs: InstallPkg[], advice: GateAdvice[], lang: "ar" 
       if (a.verdict === "ok" || a.verdict === "ok-unverified") {
         const cert = a.verdict !== "ok"
           ? L("⚠ OSV did not answer — maturity only", "⚠ لم يُجب OSV — نضج فقط")
+            + (a.deprecated ? L("; ⛔ deprecated by its registry", "؛ ⛔ مهجورة في سجلّها") : "")
           : a.deprecated
             ? L("⛔ deprecated by its registry — no CVE, but not a clean pick", "⛔ مهجورة في سجلّها — بلا CVE لكنها ليست اختيارًا نظيفًا")
             : a.notices
               ? L(`⚠ no CVE, OSV notice: ${a.noticeNote || "maintenance"}`, `⚠ بلا CVE، إشعار OSV: ${a.noticeNote || "صيانة"}`)
               : L("OSV clean", "نظيفة OSV");
-        blocks.push(`⛔ ${pkg.name}: ${L(`blind install (no version) — the advisor picks ${suggest}${age != null ? ` (${age}d old, ` : " ("}${cert}):`, `تركيب أعمى بلا نسخة — المستشار يختار ${suggest}${age != null ? ` (عمرها ${age} يوم، ` : " ("}${cert}):`)} ${pkg.scaffoldCmd ? `${pkg.scaffoldCmd}@${suggest}` : (a.installCmd || `${pkg.name}@${suggest}`)}`);
+        blocks.push(`⛔ ${label(pkg)}: ${L(`blind install (no version) — the advisor picks ${suggest}${age != null ? ` (${age}d old, ` : " ("}${cert}):`, `تركيب أعمى بلا نسخة — المستشار يختار ${suggest}${age != null ? ` (عمرها ${age} يوم، ` : " ("}${cert}):`)} ${pkg.scaffoldCmd ? `${pkg.scaffoldCmd}@${suggest}` : (a.installCmd || `${pkg.name}@${suggest}`)}`);
       } else if (a.verdict === "no-clean") {
-        blocks.push(`⛔ ${pkg.name}: ${L(`no OSV-clean version among the matured releases (${a.vulnNote || ""}) — do not install blind; report to the user.`, `لا نسخة نظيفة ضمن الناضجات (${a.vulnNote || ""}) — لا تركيب أعمى؛ أبلغ المستخدم.`)}`);
+        blocks.push(`⛔ ${label(pkg)}: ${L(`no OSV-clean version among the matured releases (${a.vulnNote || ""}) — do not install blind; report to the user.`, `لا نسخة نظيفة ضمن الناضجات (${a.vulnNote || ""}) — لا تركيب أعمى؛ أبلغ المستخدم.`)}`);
       } else if (a.verdict === "no-mature") {
-        blocks.push(`⛔ ${pkg.name}: ${L(`nothing matured yet (newest ${latest} is ${latestAge}d old) — pin a version explicitly if this is a conscious call.`, `لا نسخة ناضجة بعد (الأحدث ${latest} عمرها ${latestAge} يوم) — ثبّت نسخة صراحةً إن كان قراراً واعياً.`)}`);
+        blocks.push(`⛔ ${label(pkg)}: ${L(`nothing matured yet (newest ${latest} is ${latestAge}d old) — pin a version explicitly if this is a conscious call.`, `لا نسخة ناضجة بعد (الأحدث ${latest} عمرها ${latestAge} يوم) — ثبّت نسخة صراحةً إن كان قراراً واعياً.`)}`);
       }
       hardBlocks += blocks.length - before;   // blind-install blocks are never overridable by re-issue
     } else if (a.pin && a.pin.vulns > 0) {
@@ -351,7 +359,7 @@ export function decideGate(pkgs: InstallPkg[], advice: GateAdvice[], lang: "ar" 
       // Still overridable (the pin may be the user's explicit order), but an
       // override opens a security item on the spot, so the risk is on record.
       const detail = a.pin.message || `${a.pin.vulns} vuln(s)${a.pin.severity && a.pin.severity !== "none" ? ` (${a.pin.severity})` : ""}`;
-      blocks.push(`⛔ ${pkg.name}@${pkg.version}: ${L(
+      blocks.push(`⛔ ${label(pkg)}@${pkg.version}: ${L(
         `this exact version is vulnerable — ${detail}${a.suggest ? `; the advisor picks ${a.suggest}` : ""}. Overriding records an open security item immediately.`,
         `هذه النسخة نفسها مثغورة — ${detail}${a.suggest ? `؛ المستشار يختار ${a.suggest}` : ""}. تجاوزُها يفتح بند أمان مفتوحاً فوراً.`)}`);
       vulnPins.push({ eco: pkg.eco, name: pkg.name, version: pkg.version, text: `${pkg.name}@${pkg.version} — ${detail}`.slice(0, 100) });
@@ -364,12 +372,12 @@ export function decideGate(pkgs: InstallPkg[], advice: GateAdvice[], lang: "ar" 
         ? L(` Your pin is ${a.pinAgeDays}d old — inside the ${MIN_AGE_DAYS}-day maturity window, the supply-chain risk zone (no advisories filed yet ≠ clean).`,
             ` عمر نسختك ${a.pinAgeDays} يوم — داخل نافذة النضج (${MIN_AGE_DAYS} أيام)، منطقة خطر السبلاي تشين (غياب البلاغات حتى الآن لا يعني النظافة).`)
         : "";
-      warns.push(`⚠ ${pkg.name}@${pkg.version}: ${L(`the advisor recommends ${a.suggest} (matured, OSV clean).${ageNote} If this pin is deliberate, re-issue the same command — it will pass.`, `المستشار يوصي بـ${a.suggest} (ناضجة، نظيفة OSV).${ageNote} إن كان تثبيتك مقصوداً أعد الأمر نفسه — سيمرّ.`)}`);
+      warns.push(`⚠ ${label(pkg)}@${pkg.version}: ${L(`the advisor recommends ${a.suggest} (matured, ${a.deprecated ? "no CVE, but ⛔ deprecated by its registry" : "OSV clean"}).${ageNote} If this pin is deliberate, re-issue the same command — it will pass.`, `المستشار يوصي بـ${a.suggest} (ناضجة، ${a.deprecated ? "بلا CVE لكنها ⛔ مهجورة في سجلّها" : "نظيفة OSV"}).${ageNote} إن كان تثبيتك مقصوداً أعد الأمر نفسه — سيمرّ.`)}`);
     } else if (strict && a.verdict === "ok-unverified") {
       // Pinned + OSV silent: the default gate lets this through quietly (the
       // pin may even equal the maturity pick) — but "OSV did not answer" IS a
       // verification failure, which is exactly what strict fail-closes on.
-      blocks.push(`⛔ ${pkg.name}@${pkg.version}: ${L(
+      blocks.push(`⛔ ${label(pkg)}@${pkg.version}: ${L(
         "strict mode — OSV did not answer, this version carries no security verdict; retry, or re-issue the same command verbatim to override.",
         "الوضع الصارم — لم يُجب OSV، هذه النسخة بلا حكم أمني؛ أعد المحاولة أو أعد الأمر نفسه حرفياً للتجاوز.")}`);
     }

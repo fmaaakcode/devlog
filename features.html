@@ -23,6 +23,14 @@
   }
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html { scroll-behavior: smooth; }
+  [id] { scroll-margin-top: 76px; }   /* the sticky bar covered the title a link led to */
+  .table-scroll { overflow-x: auto; }
+  .api, p code { overflow-wrap: anywhere; }
+  @media (max-width: 600px) {
+    .nav { flex-wrap: wrap; gap: 6px 14px; padding: 10px 16px; }
+    .nav .links { flex-wrap: wrap; gap: 4px 14px; }
+    [id] { scroll-margin-top: 110px; }
+  }
   body {
     background: var(--bg);
     color: var(--text);
@@ -206,7 +214,7 @@
 </header>
 
 <div class="shot-wrap">
-  <img class="shot" src="/assets/dashboard.jpeg" alt="DevLog interface">
+  <img class="shot" src="/assets/dashboard.jpeg" alt="DevLog interface" data-i18n-alt="feat.shotAlt">
   <p class="shot-cap" data-i18n="feat.shotCap">The main dashboard — every project's activity, plans, releases and security notes in one place.</p>
 </div>
 
@@ -424,8 +432,8 @@
       <div class="body">
         <span class="pill hidden" data-i18n="feat.pillHidden">Hidden</span>
         <h3 data-i18n="feat.treeH3">Tree browser · export/import · injection preview</h3>
-        <p data-i18n-html="feat.treeP">Browse the project tree inside the dashboard, export a project (or all of them) to portable JSON, and preview the SessionStart context block <b>exactly</b> before it's injected — with the past injection log.</p>
-        <div class="api"><b>/api/tree/:project</b> · <b>/api/export-all</b> · <b>/api/project-import</b> · <b>/api/inject/preview</b></div>
+        <p data-i18n-html="feat.treeP">Browse the project tree inside the dashboard, export one project to a portable JSON file and import it on another machine (duplicates skipped, <code>#N</code> renumbered), and preview the SessionStart context block <b>exactly</b> before it's injected — with the past injection log.</p>
+        <div class="api"><b>/api/tree/:project</b> · <b>/api/project-export/:project</b> · <b>/api/project-import</b> · <b>/api/inject/preview</b></div>
       </div>
     </div>
 
@@ -573,7 +581,7 @@
   <div class="section-title" id="api" data-i18n="feat.secApi">API</div>
   <div class="section-lead" data-i18n="feat.leadApi">All of it inside one Bun server on port 7777</div>
 
-  <table>
+  <div class="table-scroll"><table>
     <thead><tr><th data-i18n="feat.thFeature">Feature</th><th data-i18n="feat.thEntry">Entry point</th><th data-i18n="feat.thFile">File</th></tr></thead>
     <tbody>
       <tr><td data-i18n="feat.rowAnalysis">Static code analysis</td><td><span class="mono">GET /api/map</span></td><td><code>analyze.ts</code></td></tr>
@@ -581,7 +589,8 @@
       <tr><td data-i18n="feat.rowChanges">Change tracking + diff</td><td><span class="mono">GET /api/changes/by-id/:id</span></td><td><code>routes-changes.ts</code></td></tr>
       <tr><td data-i18n="feat.rowStack">Stack map</td><td><span class="mono">GET /api/stack/:project · /layout</span></td><td><code>stack-map.html</code></td></tr>
       <tr><td data-i18n="feat.rowTree">Tree browser</td><td><span class="mono">GET /api/tree/:project</span></td><td><code>tree.ts</code></td></tr>
-      <tr><td data-i18n="feat.rowExport">Export</td><td><span class="mono">GET /api/export/:project · /api/export-all</span></td><td><code>export.ts</code></td></tr>
+      <tr><td data-i18n="feat.rowExport">Export</td><td><span class="mono">GET /api/project-export/:project</span></td><td><code>project-transfer.ts</code></td></tr>
+      <tr><td data-i18n="feat.rowStatus">Status file (written into the project)</td><td><span class="mono">POST /api/export/:project · /api/export-all</span></td><td><code>export.ts</code></td></tr>
       <tr><td data-i18n="feat.rowInject">Injection preview</td><td><span class="mono">GET /api/inject/preview · /api/injections</span></td><td><code>inject.ts</code></td></tr>
       <tr><td data-i18n="feat.rowVuln">Library scan</td><td><span class="mono">GET /api/vuln/:project</span></td><td><code>vuln-scan.ts</code></td></tr>
       <tr><td data-i18n="feat.rowTags">Tag capture</td><td><span class="mono">POST /api/tags</span></td><td><code>tags-service.ts</code></td></tr>
@@ -595,7 +604,7 @@
       <tr><td data-i18n="feat.rowAdvisor">Version advisor</td><td><span class="mono">GET /api/lib-advice</span></td><td><code>lib-advisor.ts</code></td></tr>
       <tr><td data-i18n="feat.rowDeps">Deps explainer</td><td><span class="mono">GET /api/deps</span></td><td><code>deps.html</code></td></tr>
     </tbody>
-  </table>
+  </table></div>
 </div>
 
 <footer data-i18n-html="feat.footer">

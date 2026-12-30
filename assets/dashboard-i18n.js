@@ -157,6 +157,7 @@ export const DICT = {
   "vuln.safeCount": { en: "{n} safe", ar: "{n} آمنة" },
   "vuln.updateCount": { en: "{n} need updates", ar: "{n} تحتاج تحديث" },
   "vuln.dangerCount": { en: "{n} dangerous", ar: "{n} خطيرة" },
+  "vuln.otherVersion": { en: "This record is about {tagged}. The details below are the latest scan, of {now}:", ar: "هذا السجل عن النسخة {tagged}. التفاصيل أدناه من آخر فحص، للنسخة {now}:" },
   "vuln.unknownCount": { en: "{n} indeterminate", ar: "{n} غير محسومة" },
   "vuln.nothing": { en: "No libraries to scan", ar: "لا توجد مكتبات لفحصها" },
   "vuln.connFailMsg": { en: "Scan server connection failed — {msg}", ar: "فشل الاتصال بسيرفر الفحص — {msg}" },
@@ -193,6 +194,7 @@ export const DICT = {
   "models.loadFail": { en: "Failed to load work quality: {msg}", ar: "فشل تحميل جودة العمل: {msg}" },
   "inj.saveFail": { en: "Saving the injection setting failed: {msg}", ar: "فشل حفظ إعداد الحقن: {msg}" },
   "scan.failed": { en: "Rescan failed: {msg}", ar: "فشلت إعادة المسح: {msg}" },
+  "stack.layoutUnread": { en: "The saved layout could not be read, so this move was not saved. Reload the page.", ar: "تعذّرت قراءة الترتيب المحفوظ، فلم يُحفظ هذا التحريك. أعد تحميل الصفحة." },
   "stack.saveFail": { en: "Layout not saved: {msg}", ar: "لم يُحفظ الترتيب: {msg}" },
   "stack.resetFail": { en: "Saved layout not cleared on the server: {msg}", ar: "لم يُمسح الترتيب المحفوظ على الخادم: {msg}" },
 
@@ -639,6 +641,7 @@ export const DICT = {
     en: "Click: isolate neighbors · double-click: open in VS Code · drag: pin position",
     ar: "اضغط: عزل الجوار · اضغط مرتين: فتح في VS Code · اسحب: تثبيت المكان",
   },
+  "stack.keys": { en: "Arrows move between files, Enter opens, + and − zoom, Esc clears", ar: "الأسهم تنقلك بين الملفات، وEnter يفتح، و+ و− للتكبير، وEsc للإلغاء" },
   "stack.lastScan": { en: "Last scan: {when}", ar: "آخر مسح: {when}" },
   "stack.generating": { en: "Generating…", ar: "يولّد…" },
   "stack.regenFail": { en: "Regeneration failed", ar: "فشل التحديث" },
@@ -698,7 +701,7 @@ export function t(key, params) {
 
 // Apply the current language to static markup: data-i18n (textContent),
 // data-i18n-html (innerHTML — dictionary values are first-party, never user
-// data), data-i18n-title (title attr), data-i18n-ph (placeholder), and the
+// data), data-i18n-title (title attr), data-i18n-ph (placeholder), data-i18n-alt (alt), and the
 // document direction. Safe to call repeatedly (the language toggle does).
 export function applyI18n(root) {
   if (!hasDom()) return;
@@ -710,4 +713,5 @@ export function applyI18n(root) {
   for (const el of scope.querySelectorAll("[data-i18n-html]")) el.innerHTML = t(el.dataset.i18nHtml);
   for (const el of scope.querySelectorAll("[data-i18n-title]")) el.title = t(el.dataset.i18nTitle);
   for (const el of scope.querySelectorAll("[data-i18n-ph]")) el.placeholder = t(el.dataset.i18nPh);
+  for (const el of scope.querySelectorAll("[data-i18n-alt]")) el.alt = t(el.dataset.i18nAlt);
 }

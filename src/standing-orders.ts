@@ -53,7 +53,9 @@ type Added = { ok: true; order: StandingOrder } | { ok: false; error: string };
 export function addOrder(data: DevLogData, project: string, on: string, sender: string, raw: string): Added {
   const p = data.projects[project];
   if (!p || !EVENTS.includes(on as OrderEvent)) return { ok: false, error: L("unknown project or event", "مشروع أو حدث غير معروف") };
-  const text = clipUnits(redactSecrets(raw.split(/\r?\n[ \t]*\r?\n/)[0].replace(/\s+/g, " ").trim()), ORDER_MAX);
+  const said = raw.split(/\r?\n[ \t]*\r?\n/)[0].replace(/\s+/g, " ").trim();
+  const safe = redactSecrets(said);
+  const text = clipUnits(safe, ORDER_MAX);
   if (!text) return { ok: false, error: L("an order needs its text: what should be done?", "التعليمة تحتاج نصًا: ماذا يُعمل؟") };
   let from: StandingOrder["from"];
   if (sender && !/^(?:\*|any|all|الكل|أي مشروع)$/iu.test(sender)) {
@@ -67,10 +69,14 @@ export function addOrder(data: DevLogData, project: string, on: string, sender: 
   const owner = idOf(p);
   const mine = ordersOf(data, project);
   // A grown turn is read again, and the same wish said twice is one order.
-  const twin = mine.find(o => o.on === on && o.from?.id === from?.id && o.text === text);
+  // Two orders can read alike once a value is blanked; adding the second used to
+  // wake the first one the user had paused. The mark keeps them apart: 32 bits,
+  // enough to tell two wishes from each other and too little to give a secret back.
+  const mark = safe === said ? undefined : new Bun.CryptoHasher("sha256").update(said).digest("hex").slice(0, 8);
+  const twin = mine.find(o => o.on === on && o.from?.id === from?.id && o.text === text && o.mark === mark);
   if (twin) { delete twin.off; return { ok: true, order: twin }; }
   if (mine.length >= ORDERS_PER_PROJECT) return { ok: false, error: L(`at most ${ORDERS_PER_PROJECT} orders per project — remove one first`, `الحد ${ORDERS_PER_PROJECT} تعليمة لكل مشروع — احذف واحدة أولًا`) };
-  const order: StandingOrder = { num: assignNum(data, project), owner, on: on as OrderEvent, ...(from ? { from } : {}), text, at: new Date().toISOString() };
+  const order: StandingOrder = { num: assignNum(data, project), owner, on: on as OrderEvent, ...(from ? { from } : {}), text, ...(mark ? { mark } : {}), at: new Date().toISOString() };
   data.orders = [...(data.orders || []), order];
   return { ok: true, order };
 }

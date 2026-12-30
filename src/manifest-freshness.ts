@@ -20,10 +20,10 @@
 // a new layout, this is the file that must learn it too.
 
 import { readdirSync } from "node:fs";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { MANIFEST_FILES, nestedManifestDirs } from "./manifest-dirs";
 import { isWorkflowFile, workflowDir } from "./ci-toolchain";
-import { NUGET_LOCKFILE, NUGET_SHARED_FILES, isNugetManifest } from "./nuget-deps";
+import { NUGET_LOCKFILE, NUGET_SHARED_FILES, findNugetFiles, isNugetManifest } from "./nuget-deps";
 
 /** Declared dependencies — what the user edits (defined in manifest-dirs). */
 export { MANIFEST_FILES };
@@ -43,9 +43,14 @@ export function freshnessDirs(root: string): string[] {
   return [root, ...nestedManifestDirs(root)];
 }
 
+/** A .NET project file sits in a folder of any name and depth (src/Api/Api.csproj),
+ *  so its folder is known only from what the last scan found (#1339). */
+const isNugetPath = (path: string) => isNugetManifest(path.split("/").pop() || "");
+
 /** The CI workflows feed the profile too (ciToolchain), under arbitrary file
  *  names — so their folder is watched as a whole: any .yml/.yaml in it counts. */
-export const watchedDirs = (root: string) => [...freshnessDirs(root), workflowDir(root)];
+export const watchedDirs = (root: string, stamps: Record<string, number> = {}) =>
+  [...new Set([...freshnessDirs(root), workflowDir(root), ...Object.keys(stamps).filter(isNugetPath).map(p => dirname(join(root, p)))])];
 
 /** Does a change to `name` inside watched `dir` move the snapshot of `root`? */
 export function isFreshnessHit(root: string, dir: string, name: string): boolean {
@@ -58,13 +63,14 @@ type StatMs = (path: string) => Promise<number | null>;
 export const fileMtime: StatMs = async p => (await Bun.file(p).stat().catch(() => null))?.mtimeMs ?? null;
 
 /** Every freshness-relevant file under `root` with its modification time, keyed by
- *  its path inside the project. */
-export async function manifestStamps(root: string, statMs: StatMs = fileMtime, listDir: (dir: string) => string[] = listDirSafe): Promise<Record<string, number>> {
+ *  its path inside the project. `nuget`: the .NET files, found by walking the tree. */
+export async function manifestStamps(root: string, statMs: StatMs = fileMtime, listDir: (dir: string) => string[] = listDirSafe, nuget: string[] = findNugetFiles(root)): Promise<Record<string, number>> {
   const wf = workflowDir(root);
-  const paths = [
+  const paths = [...new Set([
+    ...nuget,
     ...freshnessDirs(root).flatMap(dir => [...new Set([...FRESHNESS_FILES, ...listDir(dir).filter(isNugetManifest)])].map(f => join(dir, f))),
     ...listDir(wf).filter(isWorkflowFile).map(n => join(wf, n)),
-  ];
+  ])];
   const times = await Promise.all(paths.map(p => statMs(p)));
   return Object.fromEntries(paths.flatMap((p, i) => (times[i] === null ? [] : [[relative(root, p).replaceAll("\\", "/"), times[i] as number]])));
 }
@@ -75,7 +81,8 @@ export async function manifestStamps(root: string, statMs: StatMs = fileMtime, l
  *  out of reach (an unplugged drive deleted nothing). */
 export async function changedStamp(root: string, stamps: Record<string, number>, statMs: StatMs = fileMtime): Promise<string | null> {
   if ((await statMs(root)) === null) return null;
-  const now = await manifestStamps(root, statMs);
+  // The walk is paid only by a project the scan knew to be .NET.
+  const now = await manifestStamps(root, statMs, listDirSafe, Object.keys(stamps).some(isNugetPath) ? findNugetFiles(root) : []);
   return [...Object.keys(now), ...Object.keys(stamps)].find(k => now[k] !== stamps[k]) ?? null;
 }
 

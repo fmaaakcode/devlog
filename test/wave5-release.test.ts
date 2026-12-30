@@ -165,7 +165,7 @@ describe("#1126 — a manifest that cannot be bumped is REPORTED, never 'no mani
     const text = row!.text(resp, { L } as any);
     expect(text).toContain("Manifest write FAILED");
     expect(text).toContain("package.json (EACCES: permission denied)");
-    expect(text).toContain("Version bump: no manifest to bump"); // still nothing bumped — but the line above says why
+    expect(text).toContain("Version bump: no manifest changed"); // still nothing bumped — but the line above says why
     expect(text).not.toContain("Downgrade refused");
   });
 });

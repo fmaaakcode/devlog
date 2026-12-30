@@ -42,6 +42,9 @@ describe("commandOutcome — test-summary rung (test commands only)", () => {
     ["test result: FAILED. 1 passed; 1 failed;", false], // cargo
     ["--- FAIL: TestX\nFAIL\tpkg 0.1s", false],    // go
     [" 36 pass\n 0 fail\nRan 36 tests", true],     // bun green
+    ["ℹ pass 3932\nℹ fail 0\n", true],                // node green (#1477)
+    ["pass 3932\nfail 0", true],
+    ["ℹ pass 12\nℹ fail 3\n", false],                 // node red
     ["5 passed in 0.3s", true],                    // pytest green
     ["test result: ok. 7 passed; 0 failed;", true], // cargo green
   ])("%p → ok=%p", (out, ok) => {

@@ -14,8 +14,10 @@
 // quirk pass as a pass.
 
 import { describe, test, expect } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { firstChangedSince, freshnessDirs, watchedDirs, isFreshnessHit, FRESHNESS_FILES, MANIFEST_FILES, LOCKFILES } from "../src/manifest-freshness";
+import { changedStamp, manifestStamps, firstChangedSince, freshnessDirs, watchedDirs, isFreshnessHit, FRESHNESS_FILES, MANIFEST_FILES, LOCKFILES } from "../src/manifest-freshness";
 
 const ROOT = join("D:", "proj");
 const SCAN = 1_000_000;
@@ -101,4 +103,21 @@ describe("CI workflows move the snapshot too (ciToolchain)", () => {
     expect(isFreshnessHit(ROOT, ROOT, "package.json")).toBe(true);
     expect(isFreshnessHit(ROOT, ROOT, "test.yml")).toBe(false);
   });
+});
+
+test("a .csproj deep in src/ is watched and compared (#1339)", async () => {
+  const root = mkdtempSync(join(tmpdir(), "devlog-net-"));
+  try {
+    const api = join(root, "src", "Api"), file = join(api, "Api.csproj");
+    mkdirSync(api, { recursive: true });
+    writeFileSync(file, "<Project/>");
+    const stamps = await manifestStamps(root);
+    expect(watchedDirs(root, stamps)).toContain(api);
+    expect(isFreshnessHit(root, api, "Api.csproj")).toBe(true);
+    expect(await changedStamp(root, stamps)).toBeNull();
+    utimesSync(file, new Date(), new Date(Date.now() + 60_000));
+    expect(await changedStamp(root, stamps)).toBe("src/Api/Api.csproj");
+    rmSync(file);
+    expect(await changedStamp(root, stamps)).toBe("src/Api/Api.csproj");
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

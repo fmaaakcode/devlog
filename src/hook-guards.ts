@@ -22,6 +22,7 @@
 //     pattern): a crash between the two can only lose the nudge, never repeat
 //     it.
 
+import { resolve } from "node:path";
 import { nearMissTags, backtickedCommandLines, parseTags } from "./tag-parser";
 import { saveLedger, type TurnLedger } from "./turn-ledger";
 import { parseCloserTail, closerTail } from "./failure-class";
@@ -220,6 +221,10 @@ export async function backtickGuard(ctx: GuardCtx): Promise<void> {
 
 const MANIFEST = /(?:^|[\\/])(Cargo\.toml|package\.json|go\.mod|pyproject\.toml|requirements\.txt|composer\.json)$/i;
 
+/** Is this written path the project's own? A relative one is read from the project
+ *  folder, so `../other/a.ts` is outside it. */
+const inProject = (cwd: string, f: string) => isPathInside(cwd, resolve(cwd, f));
+
 /**
  * Dependency freshness — enforces the `dependencies` standard. Claude can't
  * reach crates.io/npm to verify the ">7 days old" rule (it said so in the
@@ -238,7 +243,7 @@ export async function depFreshnessGuard(ctx: GuardCtx): Promise<void> {
   const { isEnforcementDisabled, isAcked } = await import("./standards");
   if (isEnforcementDisabled(ctx.cwd)) return;
   const { items } = await sessionChanges(ctx);
-  if (!items.some(it => MANIFEST.test(it.file_path || ""))) return;
+  if (!items.some(it => MANIFEST.test(it.file_path || "") && inProject(ctx.cwd, it.file_path || ""))) return;
 
   const r1 = await fetch(`${ctx.server}/api/dep-freshness?cwd=${encodeURIComponent(ctx.cwd)}`, { signal: AbortSignal.timeout(ctx.budget?.(10000) ?? 10000) });
   const { violations: allViolations = [] } = r1.ok ? await r1.json() as { violations?: Violation[] } : { violations: [] };
@@ -324,9 +329,8 @@ export async function untaggedSessionGuard(ctx: GuardCtx): Promise<void> {
   const { isTrackingFile } = await import("./tracking-files");
   // Only writes INSIDE the project are the project's work: a scratch script a
   // subagent dropped in the temp dir fired "code written, nothing tagged" on a
-  // read-only review session. A relative path is the project's own.
-  const inProject = (f: string) => !/^(?:[A-Za-z]:[\\/]|[\\/])/.test(f) || isPathInside(ctx.cwd, f);
-  const ownWrites = items.map(it => it.file_path || "").filter(f => f && inProject(f));
+  // read-only review session.
+  const ownWrites = items.map(it => it.file_path || "").filter(f => f && inProject(ctx.cwd, f));
   const codeFiles = new Set(ownWrites.filter(isCodeWrite));
   // #676: manual tracking files (tasks/decisions/plans/… .md) count as a second
   // trigger — they're the incident's own signature and invisible to isCodeWrite.
@@ -420,7 +424,7 @@ export async function rootCauseGuard(ctx: GuardCtx): Promise<void> {
   // re-FIRING, not to stop counting.
   for (const t of tags) {
     if (t.tag !== "bug fix") continue;
-    const n = t.content.match(/^[ \t]*#(\d+)/)?.[1];
+    const n = Number(t.content.match(/^[ \t]*#(\d+)/)?.[1]);   // a number, like the block below: #007 is #7
     if (!n) continue;
     const caused = hasInsight || causeLength(t.content) >= MIN_CAUSE_CHARS;
     // shouldServeAsk is true when the key was never served — i.e. this number
@@ -447,7 +451,7 @@ export async function rootCauseGuard(ctx: GuardCtx): Promise<void> {
     if (nums) bare.push(Number(nums[1]));
   }
   const fresh: number[] = [];
-  for (const n of bare) if (await ctx.shouldServeAsk(`rootcause:${n}`)) fresh.push(n);
+  for (const n of new Set(bare)) if (await ctx.shouldServeAsk(`rootcause:${n}`)) fresh.push(n);
   if (!fresh.length) return;
   for (const n of fresh) await ctx.markAskServed(`rootcause:${n}`);
 

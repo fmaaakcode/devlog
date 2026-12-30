@@ -780,7 +780,7 @@ async function refreshWatchers() {
       if (!p.path || !existsSync(p.path)) continue;
       // Root + existing nested layout dirs + CI workflows; `live` must list every
       // watched dir or the prune below would drop the nested ones each sweep.
-      for (const dir of watchedDirs(p.path)) {
+      for (const dir of watchedDirs(p.path, p.manifestStamps)) {
         if (!existsSync(dir)) continue;
         live.add(dir);
         watchProject(name, p.path, dir);

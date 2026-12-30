@@ -45,11 +45,19 @@ export function isTestFile(name: string): boolean {
 }
 
 export interface Devignore {
-  /** An EMPTY .devignore means "skip this whole directory" (the parent decides). */
+  /** An EMPTY .devignore, or a `*` line among its names, means "skip this whole
+   *  directory" (the parent decides). `*` lets a folder be hidden and shown again
+   *  without losing the names it already hides. */
   skipDir: boolean;
-  /** Names listed one per line (comments with #), hidden from this dir's listing. */
+  /** Names listed one per line (comments with #, a real leading # written `\#`),
+   *  hidden from this dir's listing. */
   names: ReadonlySet<string>;
 }
+
+/** The line that hides the whole folder; no file can be called this on Windows. */
+export const HIDE_ALL = "*";
+/** A file name as its .devignore line: `#x.ts` alone would read as a comment. */
+export const ignoreLine = (name: string): string => (name.startsWith("#") ? `\\${name}` : name);
 
 const NO_IGNORE: Devignore = { skipDir: false, names: new Set() };
 
@@ -62,7 +70,7 @@ export async function readDevignore(dir: string): Promise<Devignore> {
   const names = new Set<string>();
   for (const line of content.split("\n")) {
     const t = line.trim();
-    if (t && !t.startsWith("#")) names.add(t);
+    if (t && !t.startsWith("#")) names.add(t.startsWith("\\#") ? t.slice(1) : t);
   }
-  return { skipDir: false, names };
+  return { skipDir: names.delete(HIDE_ALL), names };
 }

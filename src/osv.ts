@@ -10,6 +10,7 @@
 // pure and unit-tested; only scanPackages touches the network, and its fetch is
 // injectable so tests stay offline.
 
+import { clip } from "./clip";
 import { isVersionBehind } from "./registry";
 import { currentLang } from "./i18n";
 
@@ -176,11 +177,28 @@ export function advisoryKind(vuln: OsvVuln): "vuln" | "unmaintained" | "unsound"
   return "vuln";
 }
 
+/** The same list with linked records next to each other, the one that links them
+ *  first. Read in arrival order, A, B, then «C = A = B» counted A and B as two
+ *  vulnerabilities, while C arriving first counted one. */
+function joinedByAlias(vulns: OsvVuln[]): OsvVuln[] {
+  const idsOf = (v: OsvVuln) => [v.id, ...(Array.isArray(v.aliases) ? v.aliases : [])].filter((x): x is string => !!x);
+  const parent = new Map<string, string>();
+  const root = (id: string): string => { let r = id; while (parent.get(r) !== undefined && parent.get(r) !== r) r = parent.get(r) as string; return r; };
+  for (const v of vulns) {
+    const ids = idsOf(v);
+    for (const id of ids) { if (!parent.has(id)) parent.set(id, id); parent.set(root(id), root(ids[0])); }
+  }
+  // Every member carries the group's own id as an alias, so the grouping below
+  // meets it whatever the order.
+  return vulns.map(v => { const ids = idsOf(v); return ids.length ? { ...v, aliases: [...ids.slice(1), root(ids[0])] } : v; });
+}
+
 // OSV returns RustSec advisories AND their GHSA/CVE mirrors as SEPARATE objects for
 // crates.io, linked via `aliases`. Collapse each alias-group to one representative
 // (highest severity) so one issue isn't counted several times — rustls-webpki: 6
 // OSV entries → 3 real advisories, matching cargo audit.
-export function dedupByAlias(vulns: OsvVuln[]): OsvVuln[] {
+export function dedupByAlias(input: OsvVuln[]): OsvVuln[] {
+  const vulns = joinedByAlias(input);
   const groups: OsvVuln[] = [];
   const groupInfo: (string | null)[] = [];  // informational marker seen anywhere in the group
   const groupSev: (string | null)[] = [];   // best STATED severity seen anywhere in the group
@@ -320,7 +338,7 @@ const UNKNOWN: PkgVuln = { ok: false, version: "", vulns: 0, notices: 0, status:
 // One advisory's headline. OSV `summary` is the short title; absent on a few
 // entries, then "" (the modal still shows id + severity + link).
 function advisorySummary(vuln: OsvVuln): string {
-  return typeof vuln?.summary === "string" ? vuln.summary.slice(0, 300) : "";
+  return typeof vuln?.summary === "string" ? clip(vuln.summary, 300) : "";
 }
 
 // Pure: fold one package's OSV advisories into a single verdict. Status:

@@ -89,8 +89,8 @@ export const FEATURES_DICT = {
   "feat.dInjPreview": { en: "↓ injection preview", ar: "↓ معاينة الحقن" },
   "feat.treeH3": { en: "Tree browser · export/import · injection preview", ar: "متصفّح الشجرة · التصدير والاستيراد · معاينة الحقن" },
   "feat.treeP": {
-    en: "Browse the project tree inside the dashboard, export a project (or all of them) to portable JSON and import it on another machine (duplicates skipped, <code>#N</code> renumbered), and preview the SessionStart context block <b>exactly</b> before it's injected — with the past injection log.",
-    ar: "تصفّح شجرة المشروع داخل الداش بورد، صدّر مشروعاً (أو الكل) إلى JSON محمول واستورده على جهاز آخر (يتخطى المكرر ويعيد ترقيم <code>#N</code>)، وعايِن كتلة سياق SessionStart <b>بالضبط</b> قبل حقنها — مع سجلّ الحقن السابق.",
+    en: "Browse the project tree inside the dashboard, export one project to a portable JSON file and import it on another machine (duplicates skipped, <code>#N</code> renumbered), and preview the SessionStart context block <b>exactly</b> before it's injected — with the past injection log.",
+    ar: "تصفّح شجرة المشروع داخل الداش بورد، صدّر مشروعاً إلى ملف JSON محمول واستورده على جهاز آخر (يتخطى المكرر ويعيد ترقيم <code>#N</code>)، وعايِن كتلة سياق SessionStart <b>بالضبط</b> قبل حقنها — مع سجلّ الحقن السابق.",
   },
   "feat.dWsLive": { en: "WebSocket connected — live updates", ar: "WebSocket متّصل — تحديث حيّ" },
   "feat.dWsNow": { en: "now · built · scanner.ts", ar: "الآن · built · scanner.ts" },
@@ -157,6 +157,7 @@ export const FEATURES_DICT = {
   "feat.rowStack": { en: "Stack map", ar: "خريطة Stack" },
   "feat.rowTree": { en: "Tree browser", ar: "متصفّح الشجرة" },
   "feat.rowExport": { en: "Export", ar: "التصدير" },
+  "feat.rowStatus": { en: "Status file (written into the project)", ar: "ملف الحالة (يُكتب داخل المشروع)" },
   "feat.rowInject": { en: "Injection preview", ar: "معاينة الحقن" },
   "feat.rowVuln": { en: "Library scan", ar: "فحص المكتبات" },
   "feat.rowTags": { en: "Tag capture", ar: "التقاط التاقات" },

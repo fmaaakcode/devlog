@@ -7,6 +7,7 @@
  * Pure: no I/O, no globals. parse-tags.js wraps this around the live data.
  */
 
+import { clip } from "./clip";
 import { currentLang, type Lang } from "./i18n";
 import { leadingNums } from "./open-items";
 
@@ -136,10 +137,10 @@ export function formatClosureMessage(r: ClosureCheckResult, lang: Lang = current
       ? `✗ ${r.unclosed.length} عمل بدون إقفال (تطابق قوي):`
       : `✗ ${r.unclosed.length} work item(s) done but not closed (strong match):`);
     for (const m of r.unclosed) {
-      lines.push(`  • -(${label(m.item.tag)}) #${m.item.num}: ${m.item.content.slice(0, 80)}`);
+      lines.push(`  • -(${label(m.item.tag)}) #${m.item.num}: ${clip(m.item.content, 80)}`);
       lines.push(ar
-        ? `    يطابق: -(built) ${m.built.slice(0, 80)}`
-        : `    matches: -(built) ${m.built.slice(0, 80)}`);
+        ? `    يطابق: -(built) ${clip(m.built, 80)}`
+        : `    matches: -(built) ${clip(m.built, 80)}`);
       lines.push(ar
         ? `    أضف: -(${closureTagFor(m.item.tag)}) #${m.item.num}`
         : `    add: -(${closureTagFor(m.item.tag)}) #${m.item.num}`);
@@ -150,7 +151,7 @@ export function formatClosureMessage(r: ClosureCheckResult, lang: Lang = current
       ? `⚠ ${r.warnings.length} عمل قد يحتاج إقفال (تطابق ضعيف — تجاهل لو غير ذي صلة):`
       : `⚠ ${r.warnings.length} work item(s) that may need closing (weak match — ignore if unrelated):`);
     for (const m of r.warnings) {
-      lines.push(`  • #${m.item.num} ${m.item.content.slice(0, 60)} ↔ ${m.built.slice(0, 60)}`);
+      lines.push(`  • #${m.item.num} ${clip(m.item.content, 60)} ↔ ${clip(m.built, 60)}`);
     }
   }
   return lines.join("\n");

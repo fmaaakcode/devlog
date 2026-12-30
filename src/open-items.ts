@@ -26,6 +26,7 @@
 // data.ts re-exports everything below, so existing `from "./data"` imports keep
 // working; new code can import from either.
 
+import { verdictList, versionOf } from "./lib-verdict";
 import type { DevLogData, PlanStep, ProjectProfile, TagEntry } from "./types";
 
 /**
@@ -363,9 +364,8 @@ export interface OutdatedLib {
 export function openOutdatedLibs(profile: ProjectProfile, minAgeDays = 7): OutdatedLib[] {
   const results = profile.vulnResults;
   if (!results) return [];
-  const versionByName = new Map((profile.libraries || []).map(l => [l.name, l.version]));
   const out: OutdatedLib[] = [];
-  for (const [name, r] of Object.entries(results)) {
+  for (const [name, r] of verdictList(results)) {
     if (r.isLatest !== false) continue;                 // up to date or unknown
     if (!r.latestVersion) continue;
     const age = typeof r.daysSinceFirstNewer === "number" ? r.daysSinceFirstNewer : r.daysSinceLatest;
@@ -373,7 +373,7 @@ export function openOutdatedLibs(profile: ProjectProfile, minAgeDays = 7): Outda
     if (age <= minAgeDays) continue;                    // every newer version too fresh
     out.push({
       name,
-      current: versionByName.get(name) || "",
+      current: versionOf(profile.libraries || [], name, r.eco),
       latest: r.maturedVersion || r.latestVersion,
       daysBehind: age,
       ...(typeof r.behind === "number" ? { behind: r.behind } : {}),

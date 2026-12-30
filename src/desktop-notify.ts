@@ -17,6 +17,7 @@
 // Kill switches: DEVLOG_NOTIFY=0, and NODE_ENV=test unless set to 1.
 
 import { bunSpawn } from "./spawn";
+import { clip as cut } from "./clip";
 import { currentLang } from "./i18n";
 
 export const notifyDisabled = (env: NodeJS.ProcessEnv = process.env): boolean =>
@@ -25,7 +26,7 @@ export const notifyDisabled = (env: NodeJS.ProcessEnv = process.env): boolean =>
 export interface Toast { title: string; body: string }
 
 const BODY_MAX = 200;
-const clip = (s: string): string => (s.length > BODY_MAX ? `${s.slice(0, BODY_MAX - 1)}…` : s);
+const clip = (s: string): string => (s.length > BODY_MAX ? `${cut(s, BODY_MAX - 1)}…` : s);
 const withV = (version: string): string => `v${version.replace(/^v+/i, "")}`;
 // A release reason arrives as "vX.Y.Z — reason" once the version is derived.
 const reasonOf = (content: string): string => content.replace(/^v?\d+\.\d+\.\d+\S*\s*[—-]\s*/i, "").trim();

@@ -390,6 +390,63 @@ async function main(): Promise<void> {
   }
   console.log("✓ H: the project menu opens both ways, changes the role, and asks before erasing or deleting");
 
+  // 3I. The stack map: it draws although the tags request fails, a slow drag is
+  //     saved, and nothing is saved over a layout that could not be read.
+  const proj = join(dataDir, "nowhere"), layoutFile = join(proj, ".devlog", "stack-map-layout.json");
+  writeFileSync(join(proj, "src", "main.ts"), 'import { a } from "./util";\nexport const m = a;\n');
+  writeFileSync(join(proj, "src", "util.ts"), "export const a = 1;\n");
+  const regen = await fetch(`${BASE}/api/stack/real/regenerate`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  if (!regen.ok) throw new Error(`scenario I: regenerate ${regen.status}`);
+  const saved = JSON.stringify({ positions: { "src/main.ts": { x: 0, y: 0 }, "src/util.ts": { x: 600, y: 0 } } });
+  const dragOnMap = async (blocked: string): Promise<string> => {
+    mkdirSync(join(proj, ".devlog"), { recursive: true });
+    writeFileSync(layoutFile, saved);
+    const s = await openDashboard(cdp, [blocked]);
+    await cdp.send("Page.navigate", { url: `${BASE}/stack-map.html?project=real` }, s);
+    await pollPage<string>(cdp, s, "document.getElementById('status')?.style.display", v => v === "none", `scenario I (draws without ${blocked})`);
+    await cdp.send("Runtime.evaluate", { expression: `(() => {
+      const box = document.getElementById('searchBox'), c = document.getElementById('map'), r = c.getBoundingClientRect();
+      box.value = 'main'; box.dispatchEvent(new Event('input')); box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+      const at = (t, i) => c.dispatchEvent(new MouseEvent(t, { bubbles: true, clientX: r.left + r.width / 2 + i, clientY: r.top + r.height / 2 }));
+      at('mousedown', 0); for (let i = 1; i <= 24; i++) at('mousemove', i); at('mouseup', 24); })()` }, s);
+    await Bun.sleep(1200);   // the save waits 500ms
+    return readFileSync(layoutFile, "utf8");
+  };
+  if (await dragOnMap("*/api/tags/*") === saved) throw new Error("scenario I: a slow drag was not saved");
+  if (await dragOnMap("*/layout") !== saved) throw new Error("scenario I: saved over a layout it could not read");
+  console.log("✓ I: the map draws without its side requests, saves a slow drag, and never overwrites a layout it could not read");
+
+  // 3J. Keyboard and narrow screens, on every page a user meets.
+  const j = await openDashboard(cdp);
+  const inJ = (js: string, what: string) => pollPage<boolean>(cdp, j, `!!(${js})`, v => v, `scenario J (${what})`);
+  const goJ = async (url: string, width: number, height = 810) => {
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }, j);
+    await cdp.send("Page.navigate", { url }, j);
+  };
+  await inJ("document.getElementById('hdr-version')", "the top bar");
+  const unreachable = await evalJson<string[]>(cdp, j, `['hdr-version', 'hdr-runtime', 'hdr-deps', 'hdr-stats', 'hdr-sessions', 'hdr-inbox'].filter(id => {
+    const e = document.getElementById(id), was = e.style.display; e.style.display = 'inline-flex'; e.focus(); const ok = document.activeElement === e; e.style.display = was; return !ok; })`);
+  if (unreachable.length) throw new Error(`scenario J: no keyboard focus on ${unreachable}`);
+  await goJ(`${BASE}/stack-map.html?project=real`, 390);
+  await inJ("document.getElementById('status')?.style.display === 'none'", "the map on a phone");
+  await inJ("[...document.querySelectorAll('header button, header select, header input')].every(e => { const b = e.getBoundingClientRect(); return b.left >= 0 && b.right <= innerWidth + 1; })", "map tools inside the window");
+  await inJ("(() => { const c = document.getElementById('map'); c.focus(); c.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); return document.activeElement === c && document.getElementById('mapSaid').textContent.includes('.ts'); })()", "arrows on the map");
+  await goJ(`${BASE}/features.html`, 320);
+  await inJ("document.querySelector('.table-scroll') && document.documentElement.scrollWidth <= innerWidth", "features page fits 320px");
+  await goJ(`${BASE}/features.html#advanced`, 1360);
+  await inJ("document.querySelector('.nav .links a[href^=\"#\"]')", "features links");
+  const hidden = await evalJson<string[]>(cdp, j, `(() => { document.documentElement.style.scrollBehavior = 'auto';
+    return [...document.querySelectorAll('.nav .links a[href^="#"]')].map(a => a.getAttribute('href')).filter(h => { const e = document.querySelector(h); e.scrollIntoView();
+      return e.getBoundingClientRect().top < document.querySelector('.nav').getBoundingClientRect().bottom - 1; }); })()`);
+  if (hidden.length) throw new Error(`scenario J: the sticky bar covers ${hidden}`);
+  for (const page of ["landing.html", "landing-en.html"]) {
+    await goJ(new URL(`../${page}`, import.meta.url).href, 320, 568);
+    await inJ("document.querySelector('.copy-btn') && [...document.querySelectorAll('.cmdline')].every(e => e.scrollWidth <= e.clientWidth)", `${page}: commands fit`);
+    await inJ("(() => { const e = document.querySelector('.reveal.pre'); e?.scrollIntoView({ behavior: 'instant' }); return !e; })()", `${page}: every section appears`);
+    await inJ("(() => { navigator.clipboard && (navigator.clipboard.writeText = () => Promise.reject(new Error('no'))); const b = document.querySelector('.copy-btn'); b.click(); return b.textContent.includes('Ctrl') && getSelection().toString() === b.dataset.cmd; })()", `${page}: a refused copy says so`);
+  }
+  console.log("✓ J: top bar and map work from the keyboard, pages fit a phone, a refused copy is told");
+
   // 4. Teardown.
   clearTimeout(hardDeadline);
   cdp.close();

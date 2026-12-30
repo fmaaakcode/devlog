@@ -106,6 +106,23 @@ export async function saveSettings(s: NotifySettings): Promise<void> {
   await atomicWriteText(settingsFile(), `${JSON.stringify(sanitizeSettings(s), null, 2)}\n`);
 }
 
+// One change at a time: each request used to read the file, edit its copy and write
+// it whole, so of two at once both answered 200 and one was lost. The daemon is the
+// only writer, so a queue in memory is enough.
+let settingsQueue: Promise<unknown> = Promise.resolve();
+
+/** Read → change → write as one step. `change` returns the new settings, or
+ *  anything else to leave the file alone; its answer is handed back. */
+export function updateSettings<T>(change: (cur: NotifySettings) => NotifySettings | T): Promise<NotifySettings | T> {
+  const run = settingsQueue.then(async () => {
+    const next = change(loadSettings());
+    if (next && typeof next === "object" && "events" in next) await saveSettings(next as NotifySettings);
+    return next;
+  });
+  settingsQueue = run.catch(() => undefined);
+  return run;
+}
+
 export interface Target { server: string; topic: string; token: string; fromEnv: boolean }
 
 /** Where a message goes: DEVLOG_NTFY_URL (server/topic) wins over the stored
@@ -172,14 +189,17 @@ export interface NewVuln { pkg: string; version: string; severity: string; num?:
 /** One message for every vulnerability a scan of `project` opened. */
 export function securityMessage(project: string, vulns: NewVuln[], detailed: boolean, ar: boolean = currentLang() === "ar"): PhoneMessage | null {
   if (!vulns.length) return null;
-  const top = vulns.map(v => v.severity).sort((a, b) => SEV_ORDER.indexOf(b) - SEV_ORDER.indexOf(a))[0] || "none";
+  // Worst first: the list is cut at eight, and the one in the title was cut away.
+  const sorted = [...vulns].sort((a, b) => SEV_ORDER.indexOf(b.severity) - SEV_ORDER.indexOf(a.severity));
+  const top = sorted[0].severity || "none";
   const sev = (ar ? SEV_AR : SEV_EN)[top] ?? top;
   const n = vulns.length;
   const title = ar
     ? (n === 1 ? `ثغرة جديدة (${sev}) — ${project}` : `${n} ثغرات جديدة (أعلاها ${sev}) — ${project}`)
     : (n === 1 ? `New ${sev} vulnerability — ${project}` : `${n} new vulnerabilities (top: ${sev}) — ${project}`);
   const lines = detailed
-    ? vulns.slice(0, 8).map(v => `${v.num ? `#${v.num} ` : ""}${v.pkg}@${v.version} (${(ar ? SEV_AR : SEV_EN)[v.severity] ?? v.severity})`)
+    ? [...sorted.slice(0, 8).map(v => `${v.num ? `#${v.num} ` : ""}${v.pkg}@${v.version} (${(ar ? SEV_AR : SEV_EN)[v.severity] ?? v.severity})`),
+      ...(n > 8 ? [ar ? `و${n - 8} غيرها` : `and ${n - 8} more`] : [])]
     : [ar ? "افتح لوحة DevLog أو جلسة Claude في المشروع لرؤية التفاصيل." : "Open the DevLog dashboard or a Claude session in the project for details."];
   return {
     title, message: lines.join("\n"),
@@ -207,7 +227,7 @@ export function digestMessage(counts: { project: string; outdated: number }[], a
 
 /** True when the weekly digest is due (never sent, or ≥7 days ago). */
 export const digestDue = (s: NotifySettings, now = Date.now()): boolean =>
-  !s.lastDigestAt || now - new Date(s.lastDigestAt).getTime() >= DIGEST_EVERY_MS;
+  !(now - Date.parse(s.lastDigestAt || "") < DIGEST_EVERY_MS);   // an unreadable stamp counts as never sent
 
 /** Send the weekly digest if it is on and due; `countOutdated` reads the store.
  *  Called after each vuln scan (they run daily per project), so the digest needs
@@ -218,15 +238,20 @@ let digestInFlight = false;
 
 export async function maybeSendDigest(countOutdated: () => Promise<{ project: string; outdated: number }[]>, fetchFn: Fetch = fetch): Promise<boolean> {
   if (notifyDisabled() || digestInFlight) return false;
-  const s = loadSettings();
-  if (!isActive(s) || !s.events.outdatedDigest || !digestDue(s)) return false;
+  const wanted = (s: NotifySettings) => isActive(s) && s.events.outdatedDigest && digestDue(s);
+  if (!wanted(loadSettings())) return false;
   digestInFlight = true;
   try {
-    const target = resolveTarget(s);
     const msg = digestMessage(await countOutdated());
-    if (!target || !msg) return false;
+    // Read again: counting takes a while, and the user may have switched the digest
+    // off or moved to another channel meanwhile.
+    const s = loadSettings();
+    const target = resolveTarget(s);
+    if (!wanted(s) || !target || !msg) return false;
     const r = await sendTo(target, msg, fetchFn);
-    if (r.ok) await saveSettings({ ...loadSettings(), lastDigestAt: new Date().toISOString() });
+    // The stamp belongs to the channel that got it; a new one is still owed its first.
+    const same = (t: Target | null) => t?.server === target.server && t.topic === target.topic;
+    if (r.ok) await updateSettings(cur => (same(resolveTarget(cur)) ? { ...cur, lastDigestAt: new Date().toISOString() } : null));
     return r.ok;
   } finally { digestInFlight = false; }
 }

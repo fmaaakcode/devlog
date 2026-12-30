@@ -8,6 +8,7 @@
 // per-folder grouping and the orphan wording (#1344). See the header of
 // hook-ask-rows.ts on why rewording a formatter is a protocol change.
 
+import { clip } from "./clip";
 import type { AskData, AskRow } from "./hook-asks";
 
 type Row = AskData;
@@ -91,7 +92,7 @@ export const PROJECT_ASK_ROWS: AskRow[] = [
       const { libraries = [], forced = [], total = 0, withPurpose = 0, orphans = [], dirs = [] } = d as { libraries?: Row[]; forced?: Row[]; total?: number; withPurpose?: number; orphans?: Row[]; dirs?: string[] };
       const line = (l: Row) => {
         const dev = l.dev ? " (dev)" : "";
-        const desc = l.description ? ` · ${String(l.description).slice(0, 120)}` : "";
+        const desc = l.description ? ` · ${clip(String(l.description), 120)}` : "";
         return l.purpose
           ? `  ✓ ${l.name}@${l.version}${dev} — ${l.purpose}${desc}`
           : `  ∅ ${l.name}@${l.version}${dev} — ${ctx.L("no purpose recorded", "بلا غرض مسجَّل")}${desc}`;

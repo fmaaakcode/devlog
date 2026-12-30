@@ -14,6 +14,7 @@
 // via `flushKey` — the upcoming/divergence pattern). `suppressedLog` speaks when
 // the base condition holds but a once-per-session gate mutes the row.
 
+import { clip } from "./clip";
 import type { BlockKey } from "./block-channel";
 import type { InboxEvent } from "./inbox";
 import { FAILURE_CLASSES } from "./failure-class";
@@ -178,9 +179,9 @@ export const RESPONSE_ROWS: ResponseRow[] = [
       for (const [tag, arr] of Object.entries(byTag)) {
         out.push(`  ${tag} (${arr.length}):`);
         for (const it of arr.slice(0, 20)) {
-          const ref = typeof it.num === "number" ? `#${it.num}` : `«${(it.content || "").slice(0, 40)}»`;
+          const ref = typeof it.num === "number" ? `#${it.num}` : `«${clip(it.content || "", 40)}»`;
           const plan = it.planTitle ? ` [plan: ${it.planTitle}]` : "";
-          out.push(`    · ${ref} ${(it.content || "").slice(0, 80)}${plan}`);
+          out.push(`    · ${ref} ${clip(it.content || "", 80)}${plan}`);
         }
         if (arr.length > 20) out.push(L(`    ... +${arr.length - 20} more`, `    ... +${arr.length - 20} أخرى`));
       }
@@ -294,7 +295,7 @@ export const RESPONSE_ROWS: ResponseRow[] = [
       const rel = sure(resp.release);
       const intent = resp.releaseIntent;   // present when the version was computed from -(release:type)
       const sep = L(", ", "، ");
-      const bumps = (rel.bumped || []).map((u) => `${u.file} ${u.from}→${u.to}`).join(sep) || L("no manifest to bump", "لا مانيفست لرفعه");
+      const bumps = (rel.bumped || []).map((u) => `${u.file} ${u.from}→${u.to}`).join(sep) || L("no manifest changed", "لم يتغيّر أي مانيفست");
       // Entries without a reason predate the field → they are downgrades.
       const downgrades = (rel.rejected || []).filter((u) => u.reason !== "unsupported-layout" && u.reason !== "io-error")
         .map((u) => `${u.file} ${u.current}→${u.attempted}`).join(sep);
@@ -453,11 +454,11 @@ export const RESPONSE_ROWS: ResponseRow[] = [
         // is DevLog's inference (#1118) — the wording says which.
         return h.via === "marker"
           ? L(
-            `⟲ #${h.reportNum} REOPENS #${h.num}${when} — ${String(h.text).slice(0, 80)}. Linked as you marked; the old fix is now recorded as not held.`,
-            `⟲ ‏#${h.reportNum} يعيد فتح #${h.num}${when} — ${String(h.text).slice(0, 80)}. رُبط كما علّمت، وسُجّل الإصلاح القديم كإصلاح لم يصمد.`)
+            `⟲ #${h.reportNum} REOPENS #${h.num}${when} — ${clip(String(h.text), 80)}. Linked as you marked; the old fix is now recorded as not held.`,
+            `⟲ ‏#${h.reportNum} يعيد فتح #${h.num}${when} — ${clip(String(h.text), 80)}. رُبط كما علّمت، وسُجّل الإصلاح القديم كإصلاح لم يصمد.`)
           : L(
-            `⟲ #${h.reportNum} is word-for-word the CLOSED #${h.num}${when} — ${String(h.text).slice(0, 80)}. Check whether the old fix regressed before treating it as new.`,
-            `⟲ ‏#${h.reportNum} نصّه هو نصّ #${h.num} المغلق حرفيًا${when} — ${String(h.text).slice(0, 80)}. افحص هل انتكس الإصلاح القديم قبل معالجته كجديد.`);
+            `⟲ #${h.reportNum} is word-for-word the CLOSED #${h.num}${when} — ${clip(String(h.text), 80)}. Check whether the old fix regressed before treating it as new.`,
+            `⟲ ‏#${h.reportNum} نصّه هو نصّ #${h.num} المغلق حرفيًا${when} — ${clip(String(h.text), 80)}. افحص هل انتكس الإصلاح القديم قبل معالجته كجديد.`);
       });
       return `\n[devlog reopen]\n${lines.join("\n")}\n`;
     },
@@ -473,7 +474,7 @@ export const RESPONSE_ROWS: ResponseRow[] = [
     applies: resp => nonEmpty(resp.upcomingChanges),
     text(resp, { L }) {
       const fmt = (c: NonNullable<TagsResponse["upcomingChanges"]>[number]) => {
-        const t = c.text ? ` — ${String(c.text).slice(0, 80)}` : "";
+        const t = c.text ? ` — ${clip(String(c.text), 80)}` : "";
         switch (c.kind) {
           case "created":          return L(`☾ #${c.num} recorded as upcoming${t}`, `☾ سُجّل #${c.num} ضمن القادمة${t}`);
           case "deferred":         return L(`☾ #${c.num} moved to upcoming${t}`, `☾ صار #${c.num} من القادمة${t}`);
@@ -757,10 +758,12 @@ export const RESPONSE_ROWS: ResponseRow[] = [
   },
 ];
 
-/** Run every row against one /api/tags response, in table order. A blocking
- *  row never returns (the channel exits the process), so rows after it are
- *  reached only on the no-block path — exactly the old inline chain. */
+/** Run every row against one /api/tags response, in table order. The channel
+ *  exits the process on a block, so blocks are gathered and sent once at the end:
+ *  sent one by one, three refusals in a reply reached the model as the first
+ *  alone, and the other two were never mentioned again. */
 export async function runResponseRows(resp: TagsResponse, ctx: ResponseRowCtx): Promise<void> {
+  let blocks = "", blockKey: BlockKey | null = null, flushKey: BlockKey | null = null;
   for (const row of RESPONSE_ROWS) {
     if (!row.applies(resp, ctx)) {
       const s = row.suppressedLog?.(resp, ctx);
@@ -770,7 +773,8 @@ export async function runResponseRows(resp: TagsResponse, ctx: ResponseRowCtx): 
     const text = row.text(resp, ctx);
     if (row.deliver === "block") {
       await ctx.log(row.logLine(resp));
-      await ctx.blockContinue(text, row.blockKey as BlockKey);
+      blocks += text;
+      blockKey ??= row.blockKey as BlockKey;
     } else {
       // A flush-only row (release-serve) composes nothing of its own.
       if (text) ctx.feedback.push(text);
@@ -778,8 +782,10 @@ export async function runResponseRows(resp: TagsResponse, ctx: ResponseRowCtx): 
       await row.after?.(resp, ctx);
       const fk = row.flushKey?.(resp);
       if (!fk) continue;
-      if (row.deferFlush && ctx.deferFlush) { ctx.deferFlush(fk); continue; }
-      await ctx.flushBlock(fk);
+      if (row.deferFlush && ctx.deferFlush && !blockKey) { ctx.deferFlush(fk); continue; }
+      flushKey ??= fk;
     }
   }
+  if (blockKey) await ctx.blockContinue(blocks, blockKey);
+  else if (flushKey) await ctx.flushBlock(flushKey);
 }

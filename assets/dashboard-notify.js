@@ -11,6 +11,9 @@ let state = null;      // last GET /api/notify view
 let auto = null;       // last GET /api/notify/autostart status
 let testLine = "";     // result of the last test send
 let autoLine = "";     // result of the last autostart change
+let saveLine = "";     // why the last save failed, shown whatever the panel holds
+let saving = Promise.resolve();   // one save at a time: a late answer undid a newer one
+const red = (msg) => `<span style="color:var(--pink)">${esc(msg)}</span>`;
 
 const post = (path, body) => fetch(`${API}${path}`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}),
@@ -23,16 +26,24 @@ async function load() {
     auto = await fetch(`${API}/api/notify/autostart`).then(x => x.ok ? x.json() : null).catch(() => null);
 }
 
-async function patch(body) {
-    const r = await post("/api/notify", body);
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) { testLine = `<span style="color:var(--pink)">${esc(j.error || `HTTP ${r.status}`)}</span>`; render(); return; }
-    state = j;
-    render();
+function patch(body) {
+    saving = saving.then(async () => {
+        const topic = state?.topic;
+        try {
+            const r = await post("/api/notify", body);
+            const j = await r.json().catch(() => null);
+            if (!r.ok || !j?.events) { saveLine = red(j?.error || `HTTP ${r.status}`); render(); return; }
+            state = j;
+            saveLine = "";
+            if (j.topic !== topic) testLine = "";   // it was about the old channel
+            render(j.topic !== topic || "server" in body || "token" in body);
+        } catch (e) { saveLine = red(String(e?.message || e)); render(); }
+    });
+    return saving;
 }
 
 export async function openNotifyPanel() {
-    testLine = "";
+    testLine = saveLine = "";
     document.getElementById("notifyModal").classList.add("open");
     const body = document.getElementById("notifyBody");
     body.innerHTML = `<div class="inj-empty">${tr("misc.loading")}</div>`;
@@ -46,13 +57,15 @@ export function closeNotifyPanel() {
 
 const sw = (key, on, sub) => `<div class="inj-toggle-row">
     <div><div class="inj-toggle-label">${tr(`ntf.ev.${key}`)}</div><span class="inj-toggle-sub">${sub}</span></div>
-    <div class="inj-switch ${on ? "on" : ""}" data-action="notify-toggle" data-key="${key}" data-value="${on ? "false" : "true"}"></div>
+    <div class="inj-switch ${on ? "on" : ""}" role="switch" tabindex="0" aria-checked="${!!on}" aria-label="${esc(tr(`ntf.ev.${key}`))}" data-action="notify-toggle" data-key="${key}" data-value="${on ? "false" : "true"}"></div>
 </div>`;
 
 const INPUT = 'style="width:100%;box-sizing:border-box;padding:6px 8px;margin:4px 0 8px;background:var(--bg2,#111);color:inherit;border:1px solid var(--border,#333);border-radius:5px;font-family:monospace" dir="ltr"';
 const BTN = 'class="inj-clear-override" style="margin-inline-end:6px;flex-shrink:0;white-space:nowrap;padding:3px 10px"';
 
-function render() {
+/** Values typed but not saved yet stay in their boxes, unless `saved` says the
+ *  server has just taken them (or minted a new channel). */
+function render(saved = false) {
     const s = state;
     const body = document.getElementById("notifyBody");
     if (!s) return;
@@ -61,7 +74,7 @@ function render() {
 
     const master = `<div class="inj-group"><div class="inj-toggle-row">
         <div><div class="inj-toggle-label">${tr("ntf.enable")}</div><span class="inj-toggle-sub">${tr("ntf.enableSub")}</span></div>
-        <div class="inj-switch ${s.enabled ? "on" : ""}" data-action="notify-toggle" data-key="enabled" data-value="${s.enabled ? "false" : "true"}"></div>
+        <div class="inj-switch ${s.enabled ? "on" : ""}" role="switch" tabindex="0" aria-checked="${!!s.enabled}" aria-label="${esc(tr("ntf.enable"))}" data-action="notify-toggle" data-key="enabled" data-value="${s.enabled ? "false" : "true"}"></div>
     </div></div>`;
 
     const topicBlock = s.topic ? `<div class="inj-group">
@@ -100,7 +113,17 @@ function render() {
         ${s.hasToken ? `<button type="button" ${BTN} data-action="notify-clear-token">${tr("ntf.clearToken")}</button>` : ""}
     </details></div>`;
 
-    body.innerHTML = envNote + master + (s.enabled || s.topic ? topicBlock + events + autostartBlock() + advanced : "");
+    const ids = ["ntfServer", "ntfTopic", "ntfToken"];
+    const draft = saved ? [] : ids.map(id => document.getElementById(id)?.value);
+    const open = !!body.querySelector("details")?.open;
+    const focused = body.contains(document.activeElement) ? document.activeElement.dataset : null;
+    const status = saveLine ? `<div class="inj-toggle-sub" role="alert" style="margin:6px 0">${saveLine}</div>` : "";
+    body.innerHTML = envNote + status + master + (s.enabled || s.topic || s.envTargetValid ? topicBlock + events + autostartBlock() + advanced : "");
+    const details = body.querySelector("details");
+    if (details) details.open = open;
+    ids.forEach((id, i) => { const el = document.getElementById(id); if (el && draft[i] !== undefined) el.value = draft[i]; });
+    // The rebuild drops the focus: put it back on the switch just pressed.
+    if (focused?.action) body.querySelector(`[data-action="${focused.action}"]${focused.key ? `[data-key="${focused.key}"]` : ""}`)?.focus();
 }
 
 // "Start DevLog with the computer" — the DevLogGuard scheduled task (autostart.ts).
@@ -113,7 +136,7 @@ function autostartBlock() {
         <button type="button" ${BTN} data-action="notify-autostart" data-value="true">${tr("ntf.autoRepoint")}</button></div>`;
     else row = `<div class="inj-toggle-row">
         <div><div class="inj-toggle-label">${tr("ntf.autoLabel")}</div><span class="inj-toggle-sub">${tr(a.registered ? "ntf.autoOn" : "ntf.autoOff")}</span></div>
-        <div class="inj-switch ${a.registered ? "on" : ""}" data-action="notify-autostart" data-value="${a.registered ? "false" : "true"}"></div>
+        <div class="inj-switch ${a.registered ? "on" : ""}" role="switch" tabindex="0" aria-checked="${!!a.registered}" aria-label="${esc(tr("ntf.autoLabel"))}" data-action="notify-autostart" data-value="${a.registered ? "false" : "true"}"></div>
     </div>`;
     return `<div class="inj-group"><div class="inj-group-title">${tr("ntf.autoTitle")}</div>${row}<div class="inj-toggle-sub" style="margin-top:6px">${autoLine}</div></div>`;
 }

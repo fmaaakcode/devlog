@@ -71,7 +71,7 @@
         export async function refreshTrend() {
             const el = document.getElementById('trendChart');
             if (!el || !activeProject) return;
-            const project = activeProject, key = `${project}|${data.tagsTotal}`;
+            const project = activeProject, key = `${project}|${data.tagsTotal}|${new Date().toDateString()}`;   // the weeks slide with the day
             if (key === drawnKey) return;
             // Another project's curve must not sit under this one's name while loading.
             if (!drawnKey.startsWith(`${project}|`)) { weeks = []; el.innerHTML = ''; hideHover(el); }
@@ -81,6 +81,7 @@
             if (!res) { drawnKey = ''; return; }   // retried on the next refresh
             weeks = res.weekly || [];
             const svg = trendSvg(weeks);
+            hideHover(el);   // the redraw empties the tip under the pointer
             el.innerHTML = svg ? `${svg}<div class="trend-cursor"></div><div class="trend-dot"></div><div class="trend-tip"></div>` : '';
             el.onmousemove = (e) => hoverAt(el, e.clientX);
             el.onmouseleave = () => hideHover(el);

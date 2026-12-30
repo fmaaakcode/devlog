@@ -13,7 +13,7 @@
   <script>
     (() => {
       var lang = (navigator.language || navigator.userLanguage || "en").toLowerCase();
-      var target = lang.indexOf("ar") === 0 ? "./landing.html" : "./landing-en.html";
+      var target = /^ar(-|$)/.test(lang) ? "./landing.html" : "./landing-en.html";
       location.replace(target);
     })();
   </script>

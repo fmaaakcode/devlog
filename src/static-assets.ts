@@ -31,6 +31,7 @@ import domSafeJs from "../assets/dom-safe.js" with { type: "text" };
 // popup documents (audit C1).
 import themeJs from "../assets/theme.js" with { type: "text" };
 import stackMapJs from "../assets/stack-map.js" with { type: "text" };
+import stackMapKeysJs from "../assets/stack-map-keys.js" with { type: "text" };
 import stackMapGraphUtilJs from "../assets/stack-map-graph-util.js" with { type: "text" };
 import depsJs from "../assets/deps.js" with { type: "text" };
 // i18n dictionary + the static-page applier (#700/#708): every dashboard page
@@ -40,6 +41,7 @@ import featuresI18nJs from "../assets/features-i18n.js" with { type: "text" };
 import inboxI18nJs from "../assets/inbox-i18n.js" with { type: "text" };
 import dashboardTopbarJs from "../assets/dashboard-topbar.js" with { type: "text" };
 import techLineJs from "../assets/tech-line.js" with { type: "text" };
+import libVerdictJs from "../assets/lib-verdict.js" with { type: "text" };
 import dashboardMailAlertJs from "../assets/dashboard-mail-alert.js" with { type: "text" };
 import dashboardCardsJs from "../assets/dashboard-cards.js" with { type: "text" };
 import dashboardCleanupJs from "../assets/dashboard-cleanup.js" with { type: "text" };
@@ -75,6 +77,7 @@ export const STATIC_ASSETS: Record<string, Asset> = {
   "dom-safe.js": { text: domSafeJs, mime: "application/javascript; charset=utf-8" },
   "theme.js": { text: themeJs, mime: "application/javascript; charset=utf-8" },
   "stack-map.js": { text: stackMapJs, mime: "application/javascript; charset=utf-8" },
+  "stack-map-keys.js": { text: stackMapKeysJs, mime: "application/javascript; charset=utf-8" },
   "stack-map-graph-util.js": { text: stackMapGraphUtilJs, mime: "application/javascript; charset=utf-8" },
   "deps.js": { text: depsJs, mime: "application/javascript; charset=utf-8" },
   "dashboard-i18n.js": { text: dashboardI18nJs, mime: "application/javascript; charset=utf-8" },
@@ -82,6 +85,7 @@ export const STATIC_ASSETS: Record<string, Asset> = {
   "inbox-i18n.js": { text: inboxI18nJs, mime: "application/javascript; charset=utf-8" },
   "dashboard-topbar.js": { text: dashboardTopbarJs, mime: "application/javascript; charset=utf-8" },
   "tech-line.js": { text: techLineJs, mime: "application/javascript; charset=utf-8" },
+  "lib-verdict.js": { text: libVerdictJs, mime: "application/javascript; charset=utf-8" },
   "dashboard-cleanup.js": { text: dashboardCleanupJs, mime: "application/javascript; charset=utf-8" },
   "dashboard-mail-alert.js": { text: dashboardMailAlertJs, mime: "application/javascript; charset=utf-8" },
   "dashboard-cards.js": { text: dashboardCardsJs, mime: "application/javascript; charset=utf-8" },

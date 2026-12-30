@@ -4,6 +4,7 @@
  * Usage:  bun src/doctor.ts [project-path]   (default: cwd)
  *         bun src/doctor.ts --json [path]    machine-readable
  */
+import { clip } from "./clip";
 import { existsSync, realpathSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { resolve, basename } from "node:path";
@@ -42,7 +43,7 @@ function git(cwd: string, args: string[]): string {
 
 function daysAgo(ts: string): number {
   const t = Date.parse(ts);
-  if (!Number.isFinite(t)) return Infinity;
+  if (!Number.isFinite(t)) return Number.NaN;   // an unknown age is not an old one
   return (Date.now() - t) / 86400000;
 }
 
@@ -108,7 +109,9 @@ async function listReleaseFiles(projectPath: string): Promise<string[]> {
   const dir = resolve(projectPath, ".devlog/releases");
   if (!existsSync(dir)) return [];
   try {
-    const files = await readdir(dir);
+    // A folder or an empty file wearing the name is not a release note.
+    const files = (await readdir(dir, { withFileTypes: true }))
+      .filter(d => d.isFile() && Bun.file(resolve(dir, d.name)).size > 0).map(d => d.name);
     // Prereleases included — safeVerSlug writes `v1.0.0-rc1.html` and the old
     // filter refused it, so every release candidate counted as missing (#1072).
     return files.filter(f => /^v\d+\.\d+\.\d+(?:[-+][\w.]+)*\.html$/.test(f)).map(f => f.replace(/\.html$/, ""));
@@ -169,7 +172,18 @@ async function diagnose(projectPath: string): Promise<DoctorReport> {
       code: "STALE_OPEN_ITEMS",
       title: L(`${staleOpen.length} items open for more than ${STALE_OPEN_DAYS} days`, `${staleOpen.length} مهام/مشاكل مفتوحة أكثر من ${STALE_OPEN_DAYS} يوم`),
       detail: L("These are either forgotten or should be dropped with -(dropped) #N.", "هذه إما منسية أو يجب إسقاطها بـ -(dropped) #N."),
-      items: staleOpen.slice(0, 10).map(t => `#${t.num} [${t.tag}] ${(t.content || "").slice(0, 80)} (${Math.round(daysAgo(t.timestamp))}d)`),
+      items: staleOpen.slice(0, 10).map(t => `#${t.num} [${t.tag}] ${clip(t.content || "", 80)} (${Math.round(daysAgo(t.timestamp))}d)`),
+    });
+  }
+
+  const undatedItems = openItems.filter(t => !Number.isFinite(daysAgo(t.timestamp)));
+  if (undatedItems.length) {
+    findings.push({
+      severity: "medium",
+      code: "UNREADABLE_DATES",
+      title: L(`${undatedItems.length} open items carry an unreadable date`, `${undatedItems.length} عناصر مفتوحة بتاريخ غير مقروء`),
+      detail: L("Their age is unknown, so they are left out of the stale-items check.", "عمرها غير معروف، فلا تدخل في فحص العناصر القديمة."),
+      items: undatedItems.slice(0, 10).map(t => `#${t.num} [${t.tag}] ${clip(t.content || "", 80)}`),
     });
   }
 
@@ -198,7 +212,7 @@ async function diagnose(projectPath: string): Promise<DoctorReport> {
   // ─── Check 3: misleading plan name (vX.Y.Z in title but spans more) ─
   const misnamed: string[] = [];
   for (const p of plans) {
-    const titleVer = p.title?.match(/v?\d+[-.]\d+[-.]\d+/);
+    const titleVer = p.title?.replace(/\b\d{4}-\d{1,2}-\d{1,2}\b/g, "").match(/v?\d+[-.]\d+[-.]\d+/);
     if (!titleVer) continue;
     const phaseVers = new Set<string>();
     for (const s of (p.steps || [])) {
@@ -274,8 +288,8 @@ async function diagnose(projectPath: string): Promise<DoctorReport> {
       code: "MISSING_RELEASE_NOTES",
       title: L(`${missingPost.length} git releases without a release-notes file`, `${missingPost.length} إصدارات في git بدون ملف release notes`),
       detail: L(
-        ".devlog/releases/vX.Y.Z.html is missing — the release shipped without a -(release) tag in DevLog. Deliberate? record it: -(rule:ack) doctor:MISSING_RELEASE_NOTES",
-        ".devlog/releases/vX.Y.Z.html مفقود — يعني الـrelease خرج بدون -(release) tag في DevLog. مقصود؟ سجّله: -(rule:ack) doctor:MISSING_RELEASE_NOTES",
+        ".devlog/releases/vX.Y.Z.html is missing or empty — either the release was never recorded with -(release) (then GIT_TAGS_WITHOUT_DEVLOG lists it too) or its page was lost. Deliberate? record it: -(rule:ack) doctor:MISSING_RELEASE_NOTES",
+        ".devlog/releases/vX.Y.Z.html مفقود أو فارغ — إما أن الإصدار لم يُسجَّل بـ-(release) (ويظهر حينها في GIT_TAGS_WITHOUT_DEVLOG أيضًا) أو ضاعت صفحته. مقصود؟ سجّله: -(rule:ack) doctor:MISSING_RELEASE_NOTES",
       ),
       items: missingPost,
     });
@@ -329,10 +343,10 @@ async function diagnose(projectPath: string): Promise<DoctorReport> {
         code: "OPEN_BUGS_SHIPPED",
         title: L(`${openBefore.length} bugs/security items open before the last release`, `${openBefore.length} bugs/security مفتوحة قبل آخر release`),
         detail: L(
-          `Last release: ${(latestRelease.content || "").slice(0, 60)} — these shipped as known issues without a fix or a drop.`,
-          `آخر release: ${(latestRelease.content || "").slice(0, 60)} — هذي الأمور شُحنت معروفة بدون إصلاح/إسقاط.`,
+          `Last release: ${clip(latestRelease.content || "", 60)} — these shipped as known issues without a fix or a drop.`,
+          `آخر release: ${clip(latestRelease.content || "", 60)} — هذي الأمور شُحنت معروفة بدون إصلاح/إسقاط.`,
         ),
-        items: openBefore.slice(0, 10).map(t => `#${t.num} [${t.tag}] ${(t.content || "").slice(0, 80)}`),
+        items: openBefore.slice(0, 10).map(t => `#${t.num} [${t.tag}] ${clip(t.content || "", 80)}`),
       });
     }
   }

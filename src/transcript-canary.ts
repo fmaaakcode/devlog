@@ -25,7 +25,7 @@
 // line, and reports only codes + counts.
 
 import { readdir, stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { currentLang } from "./i18n";
 
 export type CanarySeverity = "break" | "degrade";
@@ -88,11 +88,18 @@ export function isRequestEcho(obj: unknown): boolean {
   return (obj as { type?: unknown } | null)?.type === "api-request-blob";
 }
 
+/** A LOCAL command the user typed (`/clear`): no model turn answers it, so it ends
+ *  no turn. Shared with the reader in parse-tags.ts. */
+export function isLocalCommandEcho(userText: string): boolean {
+  return /^\s*<(?:command-name|local-command-caveat|local-command-stdout)>/.test(userText);
+}
+
 export function inspectTranscript(raw: string): CanaryReport {
-  const lines = raw.split("\n").filter(Boolean);
+  const lines = raw.split("\n").filter(l => l.trim());
   const findings: CanaryFinding[] = [];
 
   let parsed = 0;
+  let judged = 0;   // parsed lines that belong to the conversation file itself
   let assistant = 0;
   let assistantWithText = 0;
   let user = 0;
@@ -116,7 +123,8 @@ export function inspectTranscript(raw: string): CanaryReport {
     let obj: Record<string, unknown> & { message?: { role?: unknown; content?: unknown } };
     try { obj = JSON.parse(line); } catch { continue; }
     parsed++;
-    if (isRequestEcho(obj)) continue;
+    if (!obj || typeof obj !== "object" || isRequestEcho(obj)) continue;
+    judged++;
 
     const role = obj.message?.role ?? (obj as { role?: unknown }).role;
     const content = obj.message?.content ?? (obj as { content?: unknown }).content;
@@ -132,14 +140,24 @@ export function inspectTranscript(raw: string): CanaryReport {
         // message legitimately yields nothing — that's why the verdict below is an
         // aggregate ("NO assistant message yields text"), never a per-entry one.
         hasText = content.some(b =>
-          (b as { type?: unknown })?.type === "text" && typeof (b as { text?: unknown })?.text === "string");
+          (b as { type?: unknown })?.type === "text" && typeof (b as { text?: unknown })?.text === "string"
+          && (b as { text: string }).text.trim() !== "");
       }
       if (hasText) { assistantWithText++; pendingWithText++; }
       continue;
     }
 
     if (role !== "user") continue;   // attachment / mode / system / snapshot lines
+    const textOf = (b: unknown) => ((b as { type?: unknown })?.type === "text" ? (b as { text?: unknown }).text : "");
+    if (isLocalCommandEcho(typeof content === "string" ? content
+      : Array.isArray(content) ? content.map(textOf).filter(t => typeof t === "string").join("\n") : "")) continue;
     user++;
+    const closeTurn = () => {
+      closedAssistant += pendingAssistant;
+      closedWithText += pendingWithText;
+      pendingAssistant = 0;
+      pendingWithText = 0;
+    };
 
     if (typeof content === "string") {
       userStrings++;
@@ -156,12 +174,7 @@ export function inspectTranscript(raw: string): CanaryReport {
       // Turn end: a genuine prompt, or our Stop-hook echo (it only fires once the
       // reply is over). Other meta strings — a loaded skill's body — land MID-turn,
       // before the text, so they close nothing.
-      if (!isMeta || isFeedback) {
-        closedAssistant += pendingAssistant;
-        closedWithText += pendingWithText;
-        pendingAssistant = 0;
-        pendingWithText = 0;
-      }
+      if (!isMeta || isFeedback) closeTurn();
       // A genuine (non-meta) user entry is a turn boundary: it must carry a key.
       if (!isMeta && !(obj as { uuid?: unknown }).uuid && !(obj as { timestamp?: unknown }).timestamp) {
         boundariesWithoutKey++;
@@ -173,6 +186,11 @@ export function inspectTranscript(raw: string): CanaryReport {
       }
       if (content.length > 0 && content.every(b => (b as { type?: unknown })?.type === "tool_result")) {
         userToolResult++;
+      } else if (userArrayBlocksTyped > 0 && (obj as { isMeta?: unknown }).isMeta !== true) {
+        // A prompt sent as blocks (text beside an image) opens a turn like a plain
+        // string does — unless blocks carry no type at all, which is finding (3b).
+        closeTurn();
+        if (!(obj as { uuid?: unknown }).uuid && !(obj as { timestamp?: unknown }).timestamp) boundariesWithoutKey++;
       }
     }
   }
@@ -198,7 +216,7 @@ export function inspectTranscript(raw: string): CanaryReport {
   // (2) Role vocabulary reachable at message.role / role? Only judgeable past the
   // preamble length — a short zero-role file falls through to the `sufficient`
   // gate below and reads as "nothing to judge yet", never as drift.
-  if (parsed >= MIN_PARSED_FOR_NO_ROLES && assistant === 0 && user === 0) {
+  if (judged >= MIN_PARSED_FOR_NO_ROLES && assistant === 0 && user === 0) {
     findings.push({
       code: "no-roles",
       severity: "break",
@@ -287,9 +305,11 @@ async function readTail(path: string): Promise<string> {
   const f = Bun.file(path);
   const size = f.size;
   if (size <= MAX_BYTES) return await f.text();
-  const raw = await f.slice(size - MAX_BYTES).text();
-  const nl = raw.indexOf("\n");   // drop the partial first line
-  return nl >= 0 ? raw.slice(nl + 1) : raw;
+  // One byte early: a cut that lands exactly on a line start then drops only the
+  // newline before it. No newline at all = one partial line, which proves nothing.
+  const raw = await f.slice(size - MAX_BYTES - 1).text();
+  const nl = raw.indexOf("\n");
+  return nl >= 0 ? raw.slice(nl + 1) : "";
 }
 
 /**
@@ -329,7 +349,8 @@ export async function pickAndInspect(transcriptPath: string): Promise<{ path: st
     }))).sort((a, b) => b.mtime - a.mtime);
   } catch { return null; }
 
-  for (const c of candidates.slice(0, 3)) {
+  const ownPath = resolve(transcriptPath);
+  for (const c of candidates.filter(x => resolve(x.p) !== ownPath).slice(0, 3)) {
     const hit = await consider(c.p, false);
     if (hit) return hit;
   }
@@ -365,6 +386,7 @@ export async function canaryWarningOnce(transcriptPath: string, sessionId: strin
 
   const hit = await pickAndInspect(transcriptPath);
   if (!hit) return null;          // nothing conclusive — keep the gate unspent
+  if (served.has(key)) return null;   // a parallel prompt answered while this one read the file
 
   // A CLEAN bill of health only counts when it came from the session's OWN
   // transcript — the file the Claude Code build running right now is writing. A

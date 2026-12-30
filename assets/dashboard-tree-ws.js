@@ -405,7 +405,7 @@
                     // «name@ver — …» headline and open the same modal (#1147).
                     const clickable = s.tag === 'security' || s.tag === 'security:dep';
                     const sattr = clickable
-                        ? ` data-action="show-vulns-tag" data-project="${esc(activeProject)}" data-content="${esc(s.content)}" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--pink);cursor:pointer;text-decoration:underline dotted"`
+                        ? ` data-action="show-vulns-tag" data-project="${esc(activeProject)}" data-eco="${esc((s.secKey || "").split(":")[0])}" data-content="${esc(s.content)}" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--pink);cursor:pointer;text-decoration:underline dotted"`
                         : ` style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--pink)"`;
                     const stitle = [clickable ? tr("vuln.clickDetails", { text: s.content }) : s.content, openedTitle(s.timestamp)].filter(Boolean).join('\n');
                     h += `<div style="display:flex;align-items:center;gap:6px;padding:3px 0;font-size:0.72em">

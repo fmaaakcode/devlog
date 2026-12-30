@@ -15,6 +15,8 @@
 // Pure: no I/O, no globals. The caller (server.ts doInject) loads the data,
 // applies the once-per-session/once-per-file gating, and logs the injection.
 
+import { clip } from "./clip";
+import { verdictOf } from "./lib-verdict";
 import type { DevLogData, InjectionConfig, ProjectProfile, TagEntry, InjectionEntry } from "./types";
 import { blankCode } from "./code-blank";
 import { roleNews } from "./project-role";
@@ -159,7 +161,7 @@ function formatOpenSummary(data: DevLogData, project: string, showUpcoming: bool
   // keeps the true total; the line names the newest MAX_OPEN_PER_LINE.
   const fmt = (items: TagEntry[]) => {
     const shown = items.slice(-MAX_OPEN_PER_LINE);
-    const line = shown.map(t => typeof t.num === "number" ? `#${t.num}` : safe(t.content.slice(0, 30))).join(", ");
+    const line = shown.map(t => typeof t.num === "number" ? `#${t.num}` : safe(clip(t.content, 30))).join(", ");
     const more = items.length - shown.length;
     return more > 0 ? `${line}${L(` (+${more} more)`, ` (+${more} أخرى)`)}` : line;
   };
@@ -370,7 +372,7 @@ export function newSecurityAlerts(data: DevLogData, project: string, sessionId: 
     const desc = t.content.split(" — ")[0];
     const at = desc.lastIndexOf("@");
     if (at <= 0) return false;
-    const vr = vulnResults[desc.slice(0, at)];
+    const vr = verdictOf(vulnResults, desc.slice(0, at), t.secKey?.split(":")[0]);
     if (!vr) return false;
     return vr.status === "danger" || vr.severity === "high" || vr.severity === "critical";
   });

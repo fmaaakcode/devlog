@@ -5,6 +5,7 @@
 // env-gate flags are re-derived here (same var, same value — as vuln-scan.ts
 // does) so makeStandardsRoutes() needs no injected state. Spread into routeDefs.
 
+import { verdictOf } from "./lib-verdict";
 import { isScannerTag } from "./scanner-tags";
 import { loadData, openTodos, openBugs, openSecurity, openPlanSteps, closedNums, normalizeTagContent, SECURITY_OPEN_TAGS } from "./data";
 import { tsToMs, orphanCounts, isTombstone, untaggedSessionCounts, partiallyTaggedCounts } from "./maintenance";
@@ -65,7 +66,7 @@ export function makeStandardsRoutes(): Record<string, unknown> {
           let hasWarn = false;
           let scannedAny = false;
           for (const l of p.libraries || []) {
-            const v = vulns[l.name];
+            const v = verdictOf(vulns, l.name, l.eco);
             if (!v || v.status === "indeterminate") continue;
             scannedAny = true;
             if (v.icon === "warning" || v.icon === "x") { hasDanger = true; break; }
@@ -204,7 +205,7 @@ export function makeStandardsRoutes(): Record<string, unknown> {
         }
         let items = closedItems(data, project);
         if (numParam !== null && numParam !== "") {
-          const n = parseInt(numParam, 10);
+          const n = /^\d+$/.test(numParam) ? Number(numParam) : Number.NaN;   // the whole value: `1abc` is not #1
           items = Number.isNaN(n) ? [] : items.filter(it => it.num === n);
         } else {
           items = items.slice(0, 10); // recent-closures preview
@@ -263,7 +264,7 @@ export function makeStandardsRoutes(): Record<string, unknown> {
         // the "per-record accounting" this route promises. The cap still holds
         // (the client chunks, telemetry-client.ts); what falls past it is now
         // counted under `rejected`, so stored + rejected === records.length.
-        const all = Array.isArray(body.records) ? body.records : [];
+        const all = Array.isArray(body?.records) ? body.records : [];
         const raw = all.slice(0, 50);
         const clean = raw.map(sanitizeRuleRecord).filter(r => r !== null);
         if (!clean.length) return Response.json({ ok: true, stored: 0, rejected: all.length });
@@ -276,8 +277,9 @@ export function makeStandardsRoutes(): Record<string, unknown> {
         // turnGateSummary filter by exact name).
         const resolved = cwd ? resolveProjectFor(await loadData(), cwd) : null;
         const project = resolved?.registered ? resolved.name : "";
-        await appendRuleTelemetry(clean.map(r => (project ? { ...r, project } : r)));
-        return Response.json({ ok: true, stored: clean.length, rejected: all.length - clean.length });
+        // What reached the disk, not what passed the check: a full disk stored nothing.
+        const stored = await appendRuleTelemetry(clean.map(r => (project ? { ...r, project } : r)));
+        return Response.json({ ok: stored > 0, stored, rejected: all.length - stored });
       },
     },
 
@@ -349,9 +351,8 @@ export function makeStandardsRoutes(): Record<string, unknown> {
         const proj = data.projects[name];
         if (!proj || !pathsEqual(proj.path, effectiveCwd)) return plain(L("No DevLog project registered for this path.", "لا مشروع DevLog مسجّل لهذا المسار."));
         const ecosystem = ecoMap[proj.language] || "";
-        const directNames = new Set((proj.libraries || []).map(l => l.name));
         const directLibs = (proj.libraries || []).map(l => ({ name: l.name, version: l.version, eco: l.eco }));
-        const result = await runProjectAudit({ dirPath: proj.path, ecosystem, directNames, directLibs, pkg: pkg || undefined });
+        const result = await runProjectAudit({ dirPath: proj.path, ecosystem, directLibs, pkg: pkg || undefined });
         return plain(formatAuditReport(name, result));
       },
     },

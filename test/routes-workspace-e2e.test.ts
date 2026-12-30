@@ -5,7 +5,7 @@
 import { test, expect, describe, beforeAll, afterAll } from "bun:test";
 import { asJson, scrubbedEnv } from "./_helpers";
 import { spawn, type Subprocess } from "bun";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -74,6 +74,34 @@ describe("routes-workspace (extracted group) still mounts + behaves", () => {
       method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ path: "/definitely/not/a/project", file: "x.ts" }),
     });
     expect(r.status).toBe(403);
+  });
+
+  test("POST /api/ignore: the answer matches the tree, and hiding a folder keeps the names it hid (#1543)", async () => {
+    const sub = join(projDir, "sub");
+    mkdirSync(sub);
+    for (const f of ["one.ts", "two.ts", "#three.ts"]) writeFileSync(join(sub, f), "x\n");
+    const name = Object.entries((await asJson(await fetch(`${BASE}/api/data`))).projects as Record<string, { path: string }>)
+      .find(([, p]) => p.path.replace(/\\/g, "/").toLowerCase() === projDir.replace(/\\/g, "/").toLowerCase())?.[0] ?? "";
+    const toggle = async (file?: string) => {
+      const r = await fetch(`${BASE}/api/ignore`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ path: sub, ...(file ? { file } : {}) }) });
+      return (await asJson(r)).ignored as boolean;
+    };
+    const shown = async (what: string) => JSON.stringify(await asJson(await fetch(`${BASE}/api/tree/${encodeURIComponent(name)}`))).includes(`"${what}"`);
+    expect(await shown("two.ts")).toBe(true);
+    for (const f of ["one.ts", "#three.ts"]) {
+      expect(await toggle(f)).toBe(true);
+      expect(await shown(f)).toBe(false);
+    }
+    expect(await toggle()).toBe(true);
+    expect(await shown("two.ts")).toBe(false);
+    expect(await toggle()).toBe(false);
+    expect([await shown("two.ts"), await shown("one.ts"), await shown("#three.ts")]).toEqual([true, false, false]);
+    expect(readFileSync(join(sub, ".devignore"), "utf8")).toBe("one.ts\n\\#three.ts\n");
+    expect([await toggle("one.ts"), await toggle("#three.ts")]).toEqual([false, false]);
+    expect(existsSync(join(sub, ".devignore"))).toBe(false);   // an empty file would hide the folder
+    writeFileSync(join(sub, ".devignore"), "");                // the older way to hide one still toggles
+    expect(await toggle()).toBe(false);
+    expect(await shown("two.ts")).toBe(true);
   });
 
   test("guard still wraps the group: non-JSON POST /api/worklog → 415", async () => {

@@ -12,6 +12,7 @@
 // release and never triggers closure checks. Resolution is pure and derived on
 // read; nothing beyond the tags themselves is stored.
 
+import { clip } from "./clip";
 import type { DevLogData } from "./types";
 import { leadingNums } from "./data";
 import { isRealVersion, parseVersion, parseVersionMarker, sameVersion } from "./release-html";
@@ -214,7 +215,7 @@ export function backfillCorpus(data: DevLogData, project: string): {
       const lines = tags
         .filter(t => (t.tag === "built" || t.tag === "update") &&
           +new Date(t.timestamp) > prevMs && +new Date(t.timestamp) <= r.ms)
-        .map(t => (t.content.length > MATERIAL_LINE_CAP ? `${t.content.slice(0, MATERIAL_LINE_CAP)}…` : t.content));
+        .map(t => (t.content.length > MATERIAL_LINE_CAP ? `${clip(t.content, MATERIAL_LINE_CAP)}…` : t.content));
       uncovered.push({
         version: r.version,
         date: new Date(r.ms).toISOString(),

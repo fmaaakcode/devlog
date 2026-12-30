@@ -29,6 +29,14 @@ export interface ClosureCheckCtx {
 
 export async function runClosureCheck(ctx: ClosureCheckCtx): Promise<void> {
   if (!ctx.cwd || process.env.DEVLOG_CLOSURE_CHECK === "0") return;
+  // A note that does not block is also said once per turn (#1306): the same words
+  // came back after every reply of it. A different note still gets through.
+  const note = async (text: string) => {
+    const key = `closure-note:${Bun.hash(text).toString(36)}`;
+    if (!(await ctx.shouldServeAsk(key))) return;
+    await ctx.markAskServed(key);
+    ctx.feedback.push(`\n[devlog closure-check]\n${text}\n`);
+  };
   try {
     const openRes = await fetch(`${ctx.server}/api/open-items?cwd=${encodeURIComponent(ctx.cwd)}`, {
       signal: AbortSignal.timeout(ctx.budget?.(3000) ?? 3000),
@@ -40,9 +48,9 @@ export async function runClosureCheck(ctx: ClosureCheckCtx): Promise<void> {
     // Say so on the feedback channel instead of silently judging against zero.
     if (reason) {
       await ctx.log(`closure-check: open list unknown (${reason}) — skipped`);
-      ctx.feedback.push(`\n[devlog closure-check]\n${ctx.L(
+      await note(ctx.L(
         `⚠ open items not checked: ${reason === "cwd-mismatch" ? "this folder is not the registered path of its project" : reason} — run from the project root so closures can be verified.`,
-        `⚠ لم تُفحص المفتوحات: ${reason === "cwd-mismatch" ? "هذا المجلد ليس المسار المسجَّل لمشروعه" : reason} — نفّذ من جذر المشروع ليمكن التحقق من الإغلاقات.`)}\n`);
+        `⚠ لم تُفحص المفتوحات: ${reason === "cwd-mismatch" ? "هذا المجلد ليس المسار المسجَّل لمشروعه" : reason} — نفّذ من جذر المشروع ليمكن التحقق من الإغلاقات.`));
       return;
     }
     const mod = await import("./closure-check");
@@ -53,7 +61,7 @@ export async function runClosureCheck(ctx: ClosureCheckCtx): Promise<void> {
     if (!result.unclosed.length && !result.warnings.length) return;
     const msg = mod.formatClosureMessage(result);
     if (!result.unclosed.length) {
-      ctx.feedback.push(`\n[devlog closure-check]\n${msg}\n`);
+      await note(msg);
       return;
     }
     if (!(await ctx.shouldServeAsk("closure-check"))) {

@@ -6,7 +6,7 @@
 
 import {
   DEFAULT_SERVER, generateTopic, isActive, loadSettings, normalizeServer, resolveTarget,
-  saveSettings, sendTo, validTopic, type NotifyEvent, type NotifySettings,
+  sendTo, updateSettings, validTopic, type NotifyEvent, type NotifySettings,
 } from "./phone-notify";
 import { currentLang } from "./i18n";
 import { autostartStatus, disableAutostart, enableAutostart } from "./autostart";
@@ -70,9 +70,8 @@ export function makeNotifyRoutes(): Record<string, unknown> {
         let body: Record<string, unknown>;
         try { body = (await req.json()) as Record<string, unknown>; } catch { return bad("invalid json"); }
         if (!body || typeof body !== "object") return bad("invalid json");
-        const next = applyPatch(loadSettings(), body);
+        const next = await updateSettings(cur => applyPatch(cur, body));
         if (typeof next === "string") return bad(next);
-        await saveSettings(next);
         return Response.json(view(next));
       },
     },

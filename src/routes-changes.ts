@@ -17,7 +17,7 @@ import { archiveMonthsFor, buildRecent, recentWindowStart } from "./recent";
 import { resolveProjectFor } from "./project-resolve";
 import { filePurposeFromHeader } from "./file-purpose";
 import { listArchiveMonths, readArchiveMonth } from "./event-archive";
-import { shellWriteTargets } from "./shell-write";
+import { leadingCd, msysToDrive, shellWriteTargets } from "./shell-write";
 import type { EventEntry } from "./types";
 
 /** Newest archived rows a file story carries (deep=1) before it is cut. */
@@ -279,7 +279,11 @@ export function makeChangesRoutes(): Record<string, unknown> {
           // list. One item per written path, derived at read time so the
           // stored event stays what the harness sent.
           if (e.type === "command" && e.command) {
-            for (const target of shellWriteTargets(e.command).targets) items.push(shellWriteItem(e, target));
+            // `cd sub && echo x > a.ts` wrote sub/a.ts, not the root's a.ts.
+            const dir = leadingCd(e.command);
+            for (const t of shellWriteTargets(e.command).targets) {
+              items.push(shellWriteItem(e, dir && !isAbsolute(msysToDrive(t)) ? normalizeSlashes(join(dir, t)) : t));
+            }
           }
         }
         // Session tag count rides along for the Stop hook's untagged-session

@@ -216,17 +216,19 @@ async function serveHit(row: AskRow, hit: AskHit, ctx: AskCtx): Promise<"empty" 
  * recent digest at 04:40, after its review was written: late enough to read
  * as lost. One block per turn also means one continuation instead of N.
  *
+ * `first` is an answer made before the rows ran (the rule commands, #1290): it
+ * travels in the same block instead of holding the others back a whole Stop.
+ *
  * A row that throws is logged and skipped — one broken command must never cost
  * the turn its tags, its summary, or the other commands.
  */
-export async function serveAsks(rows: AskRow[], ctx: AskCtx): Promise<void> {
-  if (!ctx.msg || !ctx.cwd) return;
-  const answers: string[] = [];
+export async function serveAsks(rows: AskRow[], ctx: AskCtx, first = ""): Promise<void> {
+  const answers: string[] = first ? [first] : [];
   const collect: AskCtx = {
     ...ctx,
     blockContinue: (async (text: string) => { answers.push(text); }) as AskCtx["blockContinue"],
   };
-  await serveRows(rows, collect);
+  if (ctx.msg && ctx.cwd) await serveRows(rows, collect);
   if (answers.length) await ctx.blockContinue(answers.join(""));
 }
 
@@ -248,7 +250,7 @@ async function serveRows(rows: AskRow[], ctx: AskCtx): Promise<void> {
             ctx.feedback.push(`\n[devlog ${row.label}]\n${bad.note}\n`);
             continue;
           }
-          if (await serveHit(row, hit, ctx) === "failed") break;   // retry next continuation
+          await serveHit(row, hit, ctx);   // one that failed says so and never holds the next one back
         }
       } else {
         await serveHit(row, hits[0], ctx);

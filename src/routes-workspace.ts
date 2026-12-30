@@ -12,6 +12,8 @@ import { isPathInside, normalizeSlashes, pathsEqual } from "./path-utils";
 import { obj, str } from "./validators";
 import { clipUnits } from "./text-clip";
 import { join, resolve, relative, sep } from "node:path";
+import { unlink } from "node:fs/promises";
+import { HIDE_ALL, ignoreLine } from "./skip-dirs";
 
 type ApiReq = Bun.BunRequest;
 
@@ -51,9 +53,13 @@ export function makeWorkspaceRoutes(): Record<string, unknown> {
     "/api/ignore": {
       async POST(req: ApiReq) {
         try {
-          const body = obj(await req.json());
+          const raw = await req.json().catch(() => null);
+          if (!raw || typeof raw !== "object") return Response.json({ error: "Invalid JSON" }, { status: 400 });
+          const body = obj(raw);
           const targetPath = str(body.path);
           const fileName = str(body.file);
+          // A `file` that is not a name used to fall through and hide the whole folder.
+          if (body.file !== undefined && !fileName) return Response.json({ error: "file must be a name" }, { status: 400 });
           if (!targetPath) return Response.json({ error: "No path" }, { status: 400 });
 
           // Validate path is inside a known project (containment, not prefix)
@@ -69,48 +75,21 @@ export function makeWorkspaceRoutes(): Record<string, unknown> {
           );
           if (!isKnownProject) return Response.json({ error: "Path not in known project" }, { status: 403 });
 
-          let ignored = false;
-
-          if (fileName) {
-            const ignoreFile = join(targetPath, ".devignore");
-            const file = Bun.file(ignoreFile);
-            let lines: string[] = [];
-            if (await file.exists()) {
-              const content = await file.text();
-              lines = content.split("\n").map(l => l.trim()).filter(Boolean);
-            }
-            const idx = lines.indexOf(fileName);
-            if (idx >= 0) {
-              lines.splice(idx, 1);
-              if (lines.length === 0) {
-                const { unlink } = await import("node:fs/promises");
-                await unlink(ignoreFile);
-              } else {
-                await Bun.write(ignoreFile, `${lines.join("\n")}\n`);
-              }
-              ignored = false;
-            } else {
-              lines.push(fileName);
-              await Bun.write(ignoreFile, `${lines.join("\n")}\n`);
-              ignored = true;
-            }
-          } else {
-            const ignoreFile = join(targetPath, ".devignore");
-            const file = Bun.file(ignoreFile);
-            if (await file.exists()) {
-              const content = await file.text();
-              if (!content.trim()) {
-                const { unlink } = await import("node:fs/promises");
-                await unlink(ignoreFile);
-                ignored = false;
-              } else {
-                ignored = true;
-              }
-            } else {
-              await Bun.write(ignoreFile, "");
-              ignored = true;
-            }
-          }
+          // One rule per line; hiding the folder itself is the HIDE_ALL line, or an
+          // empty file. A folder whose file already had names used to answer
+          // "hidden" and stay in the tree.
+          const ignoreFile = join(targetPath, ".devignore");
+          const file = Bun.file(ignoreFile);
+          const had = await file.exists();
+          const lines = had ? (await file.text()).split("\n").map(l => l.trim()).filter(Boolean) : [];
+          const rule = fileName ? ignoreLine(fileName) : HIDE_ALL;
+          const wasIgnored = lines.includes(rule) || (!fileName && had && !lines.length);
+          const next = lines.filter(l => l !== rule);
+          const ignored = !wasIgnored;
+          if (ignored) next.push(rule);
+          // Never leave an empty file behind: it means "hide everything".
+          if (next.length) await Bun.write(ignoreFile, `${next.join("\n")}\n`);
+          else if (had) await unlink(ignoreFile);
 
           // Re-scan project to update header stats — two-phase like /api/hook
           // (R9 sweep, same class as #730): the full disk walk stays OFF the
@@ -119,8 +98,10 @@ export function makeWorkspaceRoutes(): Record<string, unknown> {
           // Containment via the canonical helper, not a raw prefix: startsWith
           // is case-sensitive (d:/x vs D:/x on Windows) and lets "D:/helperX"
           // match project "D:/helper", silently skipping the rescan.
-          const hit = Object.entries(snap.projects).find(([, p]) =>
-            !!p.path && (pathsEqual(targetPath, p.path) || isPathInside(p.path, targetPath)));
+          // The nearest one when a project sits inside another.
+          const hit = Object.entries(snap.projects).filter(([, p]) =>
+            !!p.path && (pathsEqual(targetPath, p.path) || isPathInside(p.path, targetPath)))
+            .sort(([, a], [, b]) => b.path.length - a.path.length)[0];
           if (hit) {
             const [name, proj] = hit;
             // A missing folder now THROWS (#1063) — no fresh profile, keep the

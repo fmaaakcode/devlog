@@ -4,6 +4,7 @@
 // TypeError at click time.
 import { data, activeProject, showCompletedPlans, setShowCompletedPlans, setTodosTab, setPlansTab, setHeaderBuilt } from "./dashboard-state.js";
 import { rescanProject, vulnScan, flashCard, expandHistory, refreshActiveView } from "./dashboard-data.js";
+import { verdictOf } from "./lib-verdict.js";
 import { selectProject, deleteProject, renameProject, importProjectBundle, vulnCache } from "./dashboard-project.js";
 import { openSessionsPanel, openModelStatsPanel, killPid, killServer, refreshProcesses, renderActivePlanCard, renderTodosCard, hidePlan, togglePlanUpcoming, renderProject, planExpanded } from "./dashboard-panels.js";
 import { setLogFilter, clearInjectionOverride, toggleInjection, showInjectionContent, switchInjScope, openInjectionPanel, openStandardsPanel, closeInjectionPanel, closeStandardsPanel, openUpdatesPopup, openTargetFile, ignoreTarget } from "./dashboard-tree-ws.js";
@@ -209,7 +210,7 @@ const ACTIONS = {
     "show-injection-content": (el) => showInjectionContent(el.dataset.id),
     "switch-inj-scope": (el) => switchInjScope(el.dataset.scope),
     "show-vulns": (el) => showVulnsModal(el.dataset.project, el.dataset.lib),
-    "show-vulns-tag": (el) => showVulnsFromTag(el.dataset.project, el.dataset.content),
+    "show-vulns-tag": (el) => showVulnsFromTag(el.dataset.project, el.dataset.content, el.dataset.eco),
     "close-vulns-modal": () => { const m = document.getElementById('vulnsModal'); if (m) m.remove(); },
     "noop": () => { /* swallow clicks inside a modal so the backdrop doesn't close it */ },
     // Converted from the last inline onclick handlers in dashboard.html
@@ -301,8 +302,8 @@ function libFromSecurityTag(content) {
 }
 // Opening the modal from a security tag in the activity log (vs the deps
 // badge) — same modal, with the tag text as a fallback when no scan detail.
-function showVulnsFromTag(project, content) {
-    showVulnsModal(project, libFromSecurityTag(content), content);
+function showVulnsFromTag(project, content, eco) {
+    showVulnsModal(project, libFromSecurityTag(content), content, eco);
 }
 
 // Vuln-details modal: lists every advisory OSV reported for one library
@@ -310,9 +311,9 @@ function showVulnsFromTag(project, content) {
 // rendered through esc()/safeHref() — OSV data is external/untrusted
 // (matches the server-side sanitization at store time). fallbackText (the
 // tag headline) is shown when there's no scanned detail for the library.
-function showVulnsModal(project, lib, fallbackText) {
+function showVulnsModal(project, lib, fallbackText, eco) {
     const vulns = (vulnCache?.[project]) || (data.projects[project]?.vulnResults) || {};
-    const v = vulns[lib];
+    const v = verdictOf(vulns, lib, eco);
     const sevColors = { critical: '#ff1744', high: '#ff5252', moderate: '#ff9800', low: '#ffd93d', none: 'var(--text2)' };
     let titleCount = '';
     let fixLine = '';
@@ -357,6 +358,12 @@ function showVulnsModal(project, lib, fallbackText) {
                 return `<div class="vuln-item"><span class="vuln-dot" style="background:${col}"></span><div class="vuln-item-main"><div class="vuln-item-top"><span class="vuln-sev" style="color:${col}">${esc(sev)}</span> ${idHtml}</div><div class="vuln-item-sum">${esc(a.summary || '')}</div></div>${fix}</div>`;
             }).join("")
             : `<div class="vuln-item"><div class="vuln-item-main">${esc(v.message || tr("vuln.noDetails"))}${safeHref(v.detailsUrl) !== '#' ? ` <a href="${esc(safeHref(v.detailsUrl))}" target="_blank" rel="noopener" style="color:var(--blue)">↗</a>` : ''}</div></div>`;
+        // The record keeps the version it was written for; the scan moves on.
+        const tagged = String(fallbackText || '').split(' — ')[0].match(/[^@]@([^@]+)$/)?.[1]?.trim();
+        const now = v.vulnVersion || v.version;
+        if (tagged && now && tagged !== now) {
+            fixLine = `<div class="vuln-item-sum" style="margin-bottom:8px">${esc(fallbackText)}<br><b style="color:var(--gold)">${tr("vuln.otherVersion", { tagged: esc(tagged), now: esc(now) })}</b></div>${fixLine}`;
+        }
     } else if (fallbackText) {
         // No scanned detail (data cleared, or a pre-advisories scan) — show
         // the tag headline + a hint to re-scan for the full per-CVE list.
@@ -526,7 +533,8 @@ export const SEC_OPEN_TAGS = new Set(["security", "security:own", "security:dep"
 export function tagSummary(s, max = 120) {
     if (!s) return "";
     const firstLine = s.split("\n")[0];
-    return firstLine.length > max ? `${firstLine.slice(0, max - 1)}…` : firstLine;
+    // Never half an emoji before the dots (server twin: src/clip.ts).
+    return firstLine.length > max ? `${firstLine.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, "")}…` : firstLine;
 }
 // The client-side closure/fuzzy mirrors (sharedPrefixClose, isDoneFuzzy,
 // normTag, fuzzy, closedNumSet) were removed in #379 — open/closed
@@ -580,6 +588,7 @@ export let activeSessionsByProject = {};
 export async function refreshActiveSessions() {
     try {
         const r = await fetch(`${API}/api/sessions`);
+        if (!r.ok) return;   // an error body has no items: it emptied the map
         const j = await r.json();
         const map = {};
         for (const s of (j.items || [])) {

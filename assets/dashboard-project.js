@@ -7,6 +7,7 @@
         import { menuClass } from "./dashboard-project-menu.js";
         import { gitBadgeHtml, topbarLeftHtml } from "./dashboard-topbar.js";
         import { techLine } from "./tech-line.js";
+        import { verdictOf } from "./lib-verdict.js";
         import { t as tr, uiDir } from "./dashboard-i18n.js";
 
         function renderProjectItem(name) {
@@ -215,7 +216,7 @@
         // A bad hash is now reported once and treated as «no deep link».
         let badHashReported = false;
         export function projectFromHash() {
-            const m = location.hash.match(/project=([^&]+)/);
+            const m = location.hash.match(/[#&]project=([^&]+)/);
             if (!m) return null;
             try { return decodeURIComponent(m[1]); }
             catch {
@@ -402,9 +403,10 @@
                 matureCache[tool] = null;   // one fetch per tool per page load
                 fetch(`${API}/api/toolchain-latest/${encodeURIComponent(tool)}`)
                     .then(res => (res.ok ? res.json() : null))
-                    .then(j => { matureCache[tool] = j; render(); })
+                    .then(j => { matureCache[tool] = j; if (activeProject === p.name) render(); })   // not over the next project's popup
                     .catch(() => { delete matureCache[tool]; });
             };
+            el.onfocus = el.onmouseenter;
         }
 
         function patchStatsButton(p, tags) {
@@ -475,11 +477,11 @@
 
             // Determine overall status
             let status = 'unknown';
-            const anyScanned = libs.some(l => { const v = vulns[l.name]; return v && v.status !== "indeterminate"; });
+            const anyScanned = libs.some(l => { const v = verdictOf(vulns, l.name, l.eco); return v && v.status !== "indeterminate"; });
             if (anyScanned) {
                 status = 'safe';
                 for (const l of libs) {
-                    const v = vulns[l.name];
+                    const v = verdictOf(vulns, l.name, l.eco);
                     if (!v || v.status === "indeterminate") continue;
                     if (v.icon === 'warning' || v.icon === 'x') { status = 'danger'; break; }
                     if (v.isLatest === false && l.version !== 'latest') status = 'warn';
@@ -501,7 +503,7 @@
 
             // Sort: danger first, then warn, then safe, then unknown
             const rank = (l) => {
-                const v = vulns[l.name];
+                const v = verdictOf(vulns, l.name, l.eco);
                 if (v && (v.icon === 'warning' || v.icon === 'x')) return 0;
                 if (v && v.status !== 'indeterminate' && v.isLatest === false && l.version !== 'latest') return 1;
                 if (v && v.status !== 'indeterminate') return 2;
@@ -514,7 +516,7 @@
                 return;
             }
             popup.innerHTML = sorted.map(l => {
-                const v = vulns[l.name];
+                const v = verdictOf(vulns, l.name, l.eco);
                 let cls = 'unknown';
                 let target = '';
                 if (v && v.status !== 'indeterminate') {

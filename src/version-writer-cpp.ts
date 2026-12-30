@@ -39,8 +39,10 @@ export function encodeRc(text: string, enc: RcEncoding): Uint8Array {
   return enc === "utf16le-bom" ? Buffer.concat([Buffer.from([0xff, 0xfe]), body]) : body;
 }
 
-const BIN_RE = (key: string) => new RegExp(`^([ \\t]*${key}[ \\t]+)(\\d+)[ \\t]*,[ \\t]*(\\d+)[ \\t]*,[ \\t]*(\\d+)[ \\t]*,[ \\t]*(\\d+)`, "m");
-const STR_RE = (key: string) => new RegExp(`(VALUE[ \\t]+"${key}"[ \\t]*,[ \\t]*")([^"]*)(")`);
+const BIN_RE = (key: string) => new RegExp(`^([ \\t]*${key}[ \\t]+)(\\d+)[ \\t]*,[ \\t]*(\\d+)[ \\t]*,[ \\t]*(\\d+)[ \\t]*,[ \\t]*(\\d+)`, "gm");
+// The same row whatever its value: more of these than BIN_RE finds = one is a macro.
+const ROW_RE = (key: string) => new RegExp(`^[ \\t]*${key}[ \\t]`, "gm");
+const STR_RE = (key: string) => new RegExp(`(VALUE[ \\t]+"${key}"[ \\t]*,[ \\t]*")([^"]*)(")`, "g");
 // A version string we can rewrite without guessing its owner's format: 3 or 4
 // numbers joined by one consistent separator ("1.4.0.0", "1, 4, 0, 0").
 const STR_VALUE_RE = /^(\d+)(\.|,[ \t]*)(\d+)\2(\d+)(?:\2(\d+))?$/;
@@ -58,22 +60,27 @@ const asVersion = (n: number[]) => (n[3] ? n.join(".") : n.slice(0, 3).join(".")
 export function scanRc(text: string, compare: Compare): RcScan {
   if (!/\bVS_VERSION_INFO\b/.test(text)) return { kind: "none" };
   const spots: RcSpot[] = [];
+  // EVERY row, not the first: a file with a second language block (or a second
+  // resource) used to keep the old version there while the bump reported success.
   for (const key of ["FILEVERSION", "PRODUCTVERSION"]) {
-    const m = text.match(BIN_RE(key));
+    const rows = [...text.matchAll(BIN_RE(key))];
     // A versioned .rc without a literal numeric row (FILEVERSION VER_MAJOR,…)
     // is owned by a header/build step — refuse rather than bump half of it.
-    if (!m || m.index === undefined) return { kind: "unsupported" };
-    const prefix = m[1];
-    spots.push({ start: m.index, len: m[0].length, nums: m.slice(2, 6).map(Number), render: (n) => `${prefix}${n.join(",")}` });
+    if (!rows.length || rows.length !== [...text.matchAll(ROW_RE(key))].length) return { kind: "unsupported" };
+    for (const m of rows) {
+      const prefix = m[1];
+      spots.push({ start: m.index, len: m[0].length, nums: m.slice(2, 6).map(Number), render: (n) => `${prefix}${n.join(",")}` });
+    }
   }
   for (const key of ["FileVersion", "ProductVersion"]) {
-    const m = text.match(STR_RE(key));
-    if (!m || m.index === undefined) continue; // the string rows are optional
-    const v = m[2].match(STR_VALUE_RE);
-    if (!v) return { kind: "unsupported" };
-    const [open, close, sep, four] = [m[1], m[3], v[2], v[5] !== undefined];
-    const nums = [v[1], v[3], v[4], v[5] ?? "0"].map(Number);
-    spots.push({ start: m.index, len: m[0].length, nums, render: (n) => `${open}${(four ? n : n.slice(0, 3)).join(sep)}${close}` });
+    for (const m of text.matchAll(STR_RE(key))) { // the string rows are optional
+      if (/\/\//.test(text.slice(text.lastIndexOf("\n", m.index) + 1, m.index))) continue; // commented out
+      const v = m[2].match(STR_VALUE_RE);
+      if (!v) return { kind: "unsupported" };
+      const [open, close, sep, four] = [m[1], m[3], v[2], v[5] !== undefined];
+      const nums = [v[1], v[3], v[4], v[5] ?? "0"].map(Number);
+      spots.push({ start: m.index, len: m[0].length, nums, render: (n) => `${open}${(four ? n : n.slice(0, 3)).join(sep)}${close}` });
+    }
   }
   const version = spots.map((s) => asVersion(s.nums)).reduce((hi, v) => (compare(v, hi) > 0 ? v : hi));
   return { kind: "ok", version, spots };
@@ -122,14 +129,41 @@ function depsProjectVersion(raw: string): string | null {
   } catch { return null; }
 }
 
-// `"version"` inside the top-level "project" object only — bounded to the
-// first `}` so a dependency's own version can never be picked up.
-const DEPS_VERSION_RE = /("project"\s*:\s*\{[^}]*?"version"\s*:\s*")([^"]+)(")/;
+/** Where the string at `path` sits in valid JSON text. Walked, not searched: a
+ *  pattern took the first "version" it met, so `project.metadata.version` was
+ *  rewritten and the project's own left behind while the bump reported success. */
+export function jsonStringAt(raw: string, path: string[]): { start: number; len: number } | null {
+  let i = 0;
+  let found: { start: number; len: number } | null = null;
+  const ws = () => { while (/\s/.test(raw[i] ?? "")) i++; };
+  const str = () => { const from = i++; while (i < raw.length && raw[i] !== '"') i += raw[i] === "\\" ? 2 : 1; i++; return raw.slice(from, i); };
+  // `at` = how many path steps lead here; -1 once off the path.
+  const value = (at: number): void => {
+    ws();
+    if (raw[i] === '"') { str(); return; }
+    if (raw[i] !== "{" && raw[i] !== "[") { while (i < raw.length && !/[,\]}\s]/.test(raw[i])) i++; return; }
+    const isObj = raw[i] === "{";
+    i++;
+    for (ws(); i < raw.length && raw[i] !== "}" && raw[i] !== "]"; ws()) {
+      if (raw[i] === ",") { i++; continue; }
+      if (!isObj) { value(-1); continue; }
+      const key = str();
+      const onPath = at >= 0 && JSON.parse(key) === path[at];
+      ws(); i++; ws();                              // the colon
+      if (onPath) found = null;                     // a repeated key: the last one wins, as in JSON.parse
+      if (onPath && at === path.length - 1 && raw[i] === '"') { const start = i + 1; found = { start, len: str().length - 2 }; }
+      else value(onPath && at < path.length - 1 ? at + 1 : -1);
+    }
+    i++;
+  };
+  value(0);
+  return found;
+}
 
 /** `project.version` in dependencies.json and where its text starts. */
 export function depsVersion(raw: string): { from: string; start: number } | null {
-  const m = depsProjectVersion(raw) ? raw.match(DEPS_VERSION_RE) : null;
-  return m?.index === undefined ? null : { from: m[2], start: m.index + m[1].length };
+  const at = depsProjectVersion(raw) ? jsonStringAt(raw, ["project", "version"]) : null;
+  return at && { from: raw.slice(at.start, at.start + at.len), start: at.start };
 }
 
 // X.Y.Z only: the 4th (build) part of an .rc is not the release's.
@@ -193,13 +227,13 @@ export async function bumpCppManifests(projectPath: string, version: string, com
   if (existsSync(deps)) {
     try {
       const raw = await readFile(deps, "utf8");
-      const from = depsProjectVersion(raw);
-      const m = from ? raw.match(DEPS_VERSION_RE) : null;
-      if (from && m && m[2].split("+")[0] !== version.split("+")[0] && (!onlyFrom || m[2] === onlyFrom)) {
+      const at = depsVersion(raw);
+      const from = at?.from;
+      if (from && from.split("+")[0] !== version.split("+")[0] && (!onlyFrom || from === onlyFrom)) {
         if (!allowDowngrade && compare(version, from) < 0) {
           out.push({ file: deps, current: from, attempted: version, reason: "downgrade" });
         } else {
-          await atomicWriteText(deps, raw.replace(m[0], `${m[1]}${version}${m[3]}`));
+          await atomicWriteText(deps, `${raw.slice(0, at.start)}${version}${raw.slice(at.start + from.length)}`);
           out.push({ file: deps, from, to: version });
         }
       }

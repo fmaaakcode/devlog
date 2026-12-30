@@ -41,15 +41,15 @@ export function buildGroupIndex(paths) {
 // tree. `ambiguous` = another node shares the filename; then only the path
 // counts, because the bare name cannot say which one the tag meant.
 const escapeRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-// Whole-token occurrence: nothing path-ish right before, nothing word-ish after
-// — so `src/data.ts` is not found inside `assets/src/data.ts`, nor `data.ts`
-// inside `metadata.ts`.
-const mentionsToken = (c, tok) => new RegExp(`(^|[^\\w./-])${escapeRe(tok)}(?=$|[^\\w-])`).test(c);
+// Whole-token occurrence: nothing path-ish right before (a leading `./` aside) or
+// after — so `src/data.ts` is not found inside `assets/src/data.ts`, `data.ts.map`
+// or `data.ts/x`, nor `data.ts` inside `metadata.ts`. A full stop may follow.
+const mentionsToken = (c, tok) => new RegExp(`(^|[^\\w./-])(?:\\./)?${escapeRe(tok)}(?=$|[^\\w./-]|\\.(?!\\w))`).test(c);
 export function tagMentionsFile(content, path, ambiguous = false) {
   const c = String(content || '').toLowerCase().replace(/\\/g, '/');
   const p = String(path || '').toLowerCase().replace(/\\/g, '/');
   if (!p) return false;
-  if (mentionsToken(c, p)) return true;
+  if (mentionsToken(c, p)) return true;   // a root file's path IS its bare name: that lights the root
   if (ambiguous) return false;
   return mentionsToken(c, p.slice(p.lastIndexOf('/') + 1));
 }

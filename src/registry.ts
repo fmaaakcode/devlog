@@ -79,8 +79,7 @@ interface NugetIndex { items?: NugetPage[]; }
 // Unlisted versions (`listed:false`) are hidden from restore → skipped.
 // semver2 variant so SemVer 2.0 versions are seen; Bun's fetch un-gzips it.
 const NUGET_REG = "https://api.nuget.org/v3/registration5-gz-semver2";
-// NuGet versions may carry a 4th part (System.Data.SQLite 1.0.118.0); the
-// comparison math reads the first three.
+// NuGet versions may carry a 4th part (System.Data.SQLite 1.0.118.0).
 const NUGET_STABLE_RE = /^\d+\.\d+(?:\.\d+){0,2}$/;
 async function nugetEntries(name: string, maxPages: number, stopAtStable: boolean): Promise<NugetCatalogEntry[]> {
   const idx = await fetchJson<NugetIndex>(`${NUGET_REG}/${encodeURIComponent(name.toLowerCase())}/index.json`);
@@ -371,7 +370,7 @@ function sortVersionsDesc(entries: VersionEntry[]): VersionEntry[] {
     const av = parseVer(a.version);
     const bv = parseVer(b.version);
     if (av && bv) {
-      for (let i = 0; i < 3; i++) if (av[i] !== bv[i]) return bv[i] - av[i];
+      for (let i = 0; i < av.length; i++) if (av[i] !== bv[i]) return bv[i] - av[i];
       const aPre = isPreRelease(a.version);
       const bPre = isPreRelease(b.version);
       if (aPre !== bPre) return aPre ? 1 : -1;
@@ -470,10 +469,10 @@ async function queryHistory(ecosystem: string, name: string): Promise<VersionEnt
       return sortVersionsDesc(out);
     }
     case "nuget":
-      // Three newest pages ≈ the last ~190 releases: enough for latest + matured
-      // picks; for an install older than that, the "N releases behind" count
-      // stops at what those pages hold (an undercount, never a false "current").
-      return nugetStable(await nugetEntries(name, 3, false));
+      // Ten newest pages ≈ the last ~640 releases (it was three, #1340: an older
+      // install was told too small a "N releases behind"). Small packages have one
+      // page; past ten the count is still an undercount, never a false "current".
+      return nugetStable(await nugetEntries(name, 10, false));
     default:
       return []; // packagist/vcpkg: no cheap full history → matured math skipped
   }
@@ -513,16 +512,16 @@ export async function versionHistories(
 }
 
 function parseVer(v: string): number[] | null {
-  const m = v.replace(/^[vV=^~><\s]+/, "").match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?/);
+  const m = v.replace(/^[vV=^~><\s]+/, "").match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:\.(\d+))?/);
   if (!m) return null;
-  return [parseInt(m[1] || "0", 10), parseInt(m[2] || "0", 10), parseInt(m[3] || "0", 10)];
+  return [1, 2, 3, 4].map(i => parseInt(m[i] || "0", 10));   // NuGet and PyPI use a 4th part
 }
 
 // A pre-release suffix right after the numeric core ("5.0.0-beta.1"), with the
 // same prefix tolerance as parseVer.
 const isPreRelease = (v: string) => /^\d[\d.]*-/.test(v.replace(/^[vV=^~><\s]+/, ""));
 
-// True when `latest` is strictly newer than `current` (major→minor→patch).
+// True when `latest` is strictly newer than `current` (major→minor→patch→4th part).
 // Unparseable inputs (git refs, "*", "latest") are treated as "not behind".
 // Numeric tie: a pre-release is OLDER than its matching stable (semver §11) —
 // without this, nearestFix rejected an available fix for a canary/beta install
@@ -532,7 +531,7 @@ export function isVersionBehind(current: string, latest: string): boolean {
   const a = parseVer(current);
   const b = parseVer(latest);
   if (!a || !b) return false;
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < a.length; i++) {
     if (b[i] !== a[i]) return b[i] > a[i];
   }
   return isPreRelease(current) && !isPreRelease(latest);

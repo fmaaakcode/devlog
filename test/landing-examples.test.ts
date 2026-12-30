@@ -11,7 +11,8 @@ const PAGES = ["landing.html", "landing-en.html"];
 // Text content of every `<span class="c">…</span>` that follows a bug-fix tag chip.
 function bugFixExamples(html: string): string[] {
   const re = /-\(bug fix\)<\/span>\s*<span class="c">([^<]*)<\/span>/g;
-  return [...html.matchAll(re)].map((m) => m[1].trim());
+  const inline = /<code>-\(bug fix\)([^<]*)<\/code>/g;   // the steps above the terminal teach it too
+  return [...html.matchAll(re), ...html.matchAll(inline)].map((m) => m[1].trim());
 }
 
 describe("landing pages: protocol examples match the guards", () => {

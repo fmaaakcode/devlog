@@ -26,16 +26,22 @@
         // refreshDocsCard mirrors the fetched list into project.docFiles so the
         // shared hover-popover lookup (dashboard-core, kind "docs" → docFiles by
         // row index) keeps working with rows in fetch order (newest first).
+        let docsAsk = 0;
         export async function refreshDocsCard(projectName) {
-            const p = data.projects[projectName];
-            if (!p) return;
+            if (!data.projects[projectName]) return;
+            const ask = ++docsAsk;
             try {
                 const r = await fetch(`${API}/api/docs?project=${encodeURIComponent(projectName)}`);
                 // A JSON error body has no `docs` — it used to wipe the card to
                 // «لا توجد ملفات» (F-7.26); keep the last good list instead.
                 if (!r.ok) return;
                 const { docs = [] } = await r.json();
-                const sig = JSON.stringify(docs.map(d => [d.slug, d.updatedAt]));
+                // A slower, older answer must not land on a newer one, and the
+                // project object may have been replaced while this one travelled.
+                const p = data.projects[projectName];
+                if (ask !== docsAsk || !p) return;
+                // Everything shown: a file edited by hand keeps its index date.
+                const sig = JSON.stringify(docs);
                 if (p.__docsSig === sig) return;
                 p.__docsSig = sig;
                 p.docFiles = [...docs]
@@ -54,14 +60,6 @@
                 }
             } catch { /* keep the last rendered card on a transient fetch failure */ }
         }
-
-        // Clicking a docs row opens the rendered HTML page in its own tab
-        // (the hover popover stays the quick raw-markdown preview).
-        document.addEventListener('click', (e) => {
-            const row = e.target.closest('.mem-row[data-doc-slug]');
-            if (!row) return;
-            window.open(`${API}/api/doc-page?project=${encodeURIComponent(activeProject)}&slug=${encodeURIComponent(row.dataset.docSlug)}`, '_blank', 'noopener');
-        });
 
         export function buildDocsHtml(project) {
             const mem = project.memoryFiles || [];
@@ -87,11 +85,12 @@
                 h += `<div style="font-size:0.7em;color:var(--text2);margin:${mem.length ? '8px' : '0'} 0 4px">${tr("doc.docSection")}</div>`;
                 docs.forEach((d, i) => {
                     const color = isStudyDoc(d.name) ? 'var(--gold)' : 'var(--emerald)';
-                    h += `<div class="mem-row" data-mem-kind="docs" data-mem-idx="${i}" data-doc-slug="${esc(d.slug || '')}" title="${tr("doc.openFull")}" style="display:flex;align-items:center;gap:6px;padding:3px 4px;font-size:0.7em">
+                    // A real link to the rendered page: Tab reaches it, Enter opens it.
+                    h += `<a class="mem-row" data-mem-kind="docs" data-mem-idx="${i}" data-doc-slug="${esc(d.slug || '')}" href="${API}/api/doc-page?project=${encodeURIComponent(project.name)}&slug=${encodeURIComponent(d.slug || '')}" target="_blank" rel="noopener" title="${tr("doc.openFull")}" style="color:inherit;text-decoration:none;display:flex;align-items:center;gap:6px;padding:3px 4px;font-size:0.7em">
                         <span style="width:6px;height:6px;border-radius:50%;background:${color};flex-shrink:0"></span>
                         <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(d.name || d.file)}</span>
                         <span style="font-size:0.8em;color:${color};flex-shrink:0">${esc(docTypeLabel(d.name, d.docType))}</span>
-                    </div>`;
+                    </a>`;
                 });
             }
 

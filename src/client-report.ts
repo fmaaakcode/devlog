@@ -12,6 +12,7 @@
 // Same dual-language policy as inject.ts: English by default, Arabic when
 // DEVLOG_LANG=ar (the report language follows the developer's working language).
 
+import { verdictOf } from "./lib-verdict";
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { atomicWriteText } from "./atomic-write";
@@ -121,7 +122,7 @@ export function collectClientReport(data: DevLogData, project: string): ClientRe
       runtime: p.runtime ? `${p.runtime.name} ${p.runtime.version}` : "",
       libsTotal: libs.length,
       libsOutdated: openOutdatedLibs(p).filter(l => libNames.has(l.name)).length,
-      libsCurrent: libs.every(l => p.vulnResults?.[l.name]?.isLatest === true),
+      libsCurrent: libs.every(l => verdictOf(p.vulnResults, l.name, l.eco)?.isLatest === true),
       securityOpen: openSecurity(tags).length,
       vulnScanDate: p.vulnScanDate || "",
     },

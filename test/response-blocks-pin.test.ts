@@ -173,7 +173,7 @@ describe("release results (serve / reject blocks)", () => {
     const r = await hook(projDir, sid, "-(release) v0.1.0 — first cut");
     expect(r.blockReason).toContain("════════ DevLog Release ════════");
     expect(r.blockReason).toContain("✓ Release v0.1.0 recorded in DevLog.");
-    expect(r.blockReason).toContain("Version bump: no manifest to bump");
+    expect(r.blockReason).toContain("Version bump: no manifest changed");
     expect(r.blockReason).toContain("HTML/changelog: generated ✓");
     expect(r.blockReason).toContain("Continue post-release steps (e.g. building the output) without waiting for the user.");
   });

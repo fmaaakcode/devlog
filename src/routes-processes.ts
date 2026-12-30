@@ -84,7 +84,8 @@ export function makeProcessRoutes(): Record<string, unknown> {
           // Killed, or the row described a process that no longer exists —
           // either way it must leave the tracked list (and its kill button).
           await withData(async (data) => {
-            data.descendants = data.descendants.filter(d => d.pid !== pid);
+            // The same process, not whatever took its number while the kill ran.
+            data.descendants = data.descendants.filter(d => d.pid !== pid || d.name !== tracked.name || d.created !== tracked.created);
             broadcast("processes", { killed: pid });
           });
         }

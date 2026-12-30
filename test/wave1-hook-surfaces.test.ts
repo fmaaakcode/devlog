@@ -135,6 +135,19 @@ describe("#1041 — the closure-check blocks once per turn", () => {
     expect(r.flushed).toEqual([]);
     expect(r.feedback).toEqual([]);
   });
+
+  test("a note that does not block is said once per turn too (#1306)", async () => {
+    globalThis.fetch = (async () => Response.json({ items: [], reason: "cwd-mismatch" })) as unknown as typeof fetch;
+    const feedback: string[] = [], served = new Set<string>();
+    for (let reply = 0; reply < 3; reply++) {
+      await runClosureCheck({
+        L: (en: string) => en, server: "http://127.0.0.1:1", cwd: "D:/any", entries, log: () => { /* silent */ }, feedback,
+        flushBlock: async (k) => { throw new Exit(k); },
+        shouldServeAsk: async (c) => !served.has(c), markAskServed: async (c) => { served.add(c); },
+      });
+    }
+    expect(feedback).toHaveLength(1);
+  });
 });
 
 // ── tag-parser ──────────────────────────────────────────────────────────────

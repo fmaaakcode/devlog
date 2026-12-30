@@ -5,6 +5,7 @@
 // description, free from the registry JSON) and why is it in THIS project
 // (the purpose line, which only the project's own log can know).
 
+import { verdictOf } from "./lib-verdict";
 import type { DevLogData } from "./types";
 
 export interface DepPurpose {
@@ -92,7 +93,7 @@ export function buildDepsPayload(data: DevLogData, project: string): DepsExplain
   const vulns = p.vulnResults || {};
   const annotate = (l: { name: string; version: string; dev?: boolean; eco?: string; dir?: string }): DepExplainItem => {
     const pur = purposes.get(l.name.toLowerCase());
-    const v = vulns[l.name];
+    const v = verdictOf(vulns, l.name, l.eco);
     return {
       name: l.name,
       version: l.version,

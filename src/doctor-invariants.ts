@@ -25,6 +25,7 @@
 // Pure over the stored data — no server, no disk — so each is unit-testable and
 // can also run in-process at SessionStart (see inject-warnings.ts).
 
+import { clip } from "./clip";
 import { SINGLE_LINE_TAGS } from "./tag-parser";
 import { CLOSER_KINDS } from "./open-items";
 import type { DevLogData, TagEntry, PlanEntry } from "./types";
@@ -44,6 +45,10 @@ export interface Finding {
 // enough to cover a slow continuation chain (a hook re-read minutes later), narrow
 // enough that two genuine same-text tags a day apart are not accused.
 const NEAR_MS = 15 * 60 * 1000;
+
+/** Rows whose time can be compared. An unreadable one reads as 0 below, so two of
+ *  them looked «0 seconds apart» and were reported as twins to delete. */
+const dated = (tags: TagEntry[]): TagEntry[] => tags.filter(t => Number.isFinite(Date.parse(t.timestamp)));
 
 const ms = (t: string): number => {
   const v = Date.parse(t);
@@ -81,9 +86,11 @@ function distinctItems(openers: TagEntry[]): (a: TagEntry, b: TagEntry) => boole
 
 // The reason behind a release's version: `vX.Y.Z — reason` → "reason" (the same
 // shape resolveReleaseIntent writes at store time). Content with no leading
-// version returns unchanged.
+// version returns unchanged — «12 tests added» starts with a count, not a version.
+const releaseVersion = (s: string): string =>
+  (s || "").trim().match(/^(?:v\d[\w.\-+]*|\d+\.\d+[\w.\-+]*)/i)?.[0].replace(/^v/i, "").toLowerCase() ?? "";
 const releaseReason = (s: string): string => {
-  const m = (s || "").trim().match(/^v?\d[\w.\-+]*\s*(?:[—–\-:|]\s*)?/);
+  const m = (s || "").trim().match(/^(?:v\d[\w.\-+]*|\d+\.\d+[\w.\-+]*)\s*(?:[—–\-:|]\s*)?/i);
   return m ? (s || "").trim().slice(m[0].length) : (s || "").trim();
 };
 
@@ -98,7 +105,7 @@ const releaseReason = (s: string): string => {
  * two bare quick successive releases are plausible, not twins.
  */
 export function duplicateReleases(tags: TagEntry[]): Finding | null {
-  const releases = tags
+  const releases = dated(tags)
     .filter(t => t.tag === "release" || t.tag.startsWith("release:"))
     .sort((a, b) => ms(a.timestamp) - ms(b.timestamp));
 
@@ -108,27 +115,33 @@ export function duplicateReleases(tags: TagEntry[]): Finding | null {
   const consumed = new Set<number>();
   for (let i = 0; i < releases.length; i++) {
     if (consumed.has(i)) continue;
-    let textCopies = 0;
-    let lastDt = 0;
-    let reasonTwin: number | null = null;
+    const first = releases[i];
+    const text = norm(first.content), reason = norm(releaseReason(first.content)), version = releaseVersion(first.content);
+    if (!text) continue;                             // nothing to compare
+    // Every release of the group, by version: two copies of the second one count too.
+    const byVersion = new Map<string, { content: string; n: number }>([[version, { content: first.content, n: 1 }]]);
+    let copies = 0, lastDt = 0;
     for (let j = i + 1; j < releases.length; j++) {
-      const dt = ms(releases[j].timestamp) - ms(releases[i].timestamp);
+      const dt = ms(releases[j].timestamp) - ms(first.timestamp);
       if (dt > NEAR_MS) break;                       // sorted → nothing further is near
       if (consumed.has(j)) continue;
-      const sameText = norm(releases[i].content) === norm(releases[j].content);
-      const reason = norm(releaseReason(releases[i].content));
-      const sameReason = !sameText && !!reason && reason === norm(releaseReason(releases[j].content));
-      if (sameText) { textCopies++; consumed.add(j); lastDt = dt; }
-      else if (sameReason && reasonTwin === null) { reasonTwin = j; consumed.add(j); }
+      const other = releases[j].content;
+      if (norm(other) !== text && (!reason || reason !== norm(releaseReason(other)))) continue;
+      const seen = byVersion.get(releaseVersion(other));
+      if (seen) seen.n++; else byVersion.set(releaseVersion(other), { content: other, n: 1 });
+      copies++;
+      consumed.add(j);
+      lastDt = dt;
     }
-    if (textCopies) dups.push(`«${(releases[i].content || "").slice(0, 60)}» ×${textCopies + 1} (${Math.round(lastDt / 1000)}s apart)`);
-    if (reasonTwin !== null) {
-      const dt = ms(releases[reasonTwin].timestamp) - ms(releases[i].timestamp);
-      dups.push(L(
-        `«${(releases[i].content || "").slice(0, 40)}» and «${(releases[reasonTwin].content || "").slice(0, 40)}» — same reason, two versions (${Math.round(dt / 1000)}s apart)`,
-        `«${(releases[i].content || "").slice(0, 40)}» و«${(releases[reasonTwin].content || "").slice(0, 40)}» — نفس السبب بنسختين (${Math.round(dt / 1000)}s apart)`,
-      ));
-    }
+    if (!copies) continue;
+    const apart = `(${Math.round(lastDt / 1000)}s apart)`;
+    const rows = [...byVersion.values()];
+    if (rows.length === 1) { dups.push(`«${clip(first.content, 60)}» ×${rows[0].n} ${apart}`); continue; }
+    const names = rows.map(r => `«${clip(r.content, 40)}»${r.n > 1 ? ` ×${r.n}` : ""}`);
+    dups.push(L(
+      `${names.join(" and ")} — same reason, ${rows.length === 2 ? "two" : rows.length} versions ${apart}`,
+      `${names.join(" و")} — نفس السبب ${rows.length === 2 ? "بنسختين" : `بـ${rows.length} نسخ`} ${apart}`,
+    ));
   }
   if (!dups.length) return null;
   return {
@@ -165,7 +178,7 @@ export function duplicateTags(tags: TagEntry[], openers: TagEntry[] = tags): Fin
   const distinct = distinctItems(openers);
   // Releases are duplicateReleases' beat: same shape, different remedy (rollback),
   // different severity. Filtering them here keeps one finding per corruption.
-  const sorted = [...tags]
+  const sorted = dated(tags)
     .filter(t => t.tag !== "release" && !t.tag.startsWith("release:"))
     .sort((a, b) => ms(a.timestamp) - ms(b.timestamp));
 
@@ -188,7 +201,7 @@ export function duplicateTags(tags: TagEntry[], openers: TagEntry[] = tags): Fin
       consumed.add(j);
       lastDt = dt;
     }
-    if (copies) dups.push(`[${a.tag}] «${(a.content || "").slice(0, 50)}» ×${copies + 1} (${Math.round(lastDt / 1000)}s apart)`);
+    if (copies) dups.push(`[${a.tag}] «${clip(a.content || "", 50)}» ×${copies + 1} (${Math.round(lastDt / 1000)}s apart)`);
   }
   if (!dups.length) return null;
   return {
@@ -231,7 +244,8 @@ export function duplicateTags(tags: TagEntry[], openers: TagEntry[] = tags): Fin
  * SessionStart window can start after the item was opened).
  */
 export function bloatedTwins(tags: TagEntry[], openers: TagEntry[] = tags): Finding | null {
-  const sorted = [...tags].sort((a, b) => ms(a.timestamp) - ms(b.timestamp));
+  // Same instant: shorter first, so the verdict does not depend on input order.
+  const sorted = dated(tags).sort((a, b) => ms(a.timestamp) - ms(b.timestamp) || norm(a.content).length - norm(b.content).length);
   const twins: string[] = [];
   const consumed = new Set<number>();
   const distinct = distinctItems(openers);
@@ -253,8 +267,8 @@ export function bloatedTwins(tags: TagEntry[], openers: TagEntry[] = tags): Find
     }
     if (!longest) continue;
     twins.push(L(
-      `[${a.tag}] «${(a.content || "").slice(0, 40)}…» then a copy ${norm(longest.content).length - an.length} chars longer`,
-      `[${a.tag}] «${(a.content || "").slice(0, 40)}…» ثم نسخة أطول بـ${norm(longest.content).length - an.length} حرفًا`,
+      `[${a.tag}] «${clip(a.content || "", 40)}…» then a copy ${norm(longest.content).length - an.length} chars longer`,
+      `[${a.tag}] «${clip(a.content || "", 40)}…» ثم نسخة أطول بـ${norm(longest.content).length - an.length} حرفًا`,
     ));
   }
   if (!twins.length) return null;
@@ -297,6 +311,7 @@ export function numberGaps(tags: TagEntry[], plans: PlanEntry[]): Finding | null
   const used = new Set<number>();
   for (const t of tags) if (typeof t.num === "number") used.add(t.num);
   for (const p of plans) for (const s of p.steps || []) if (typeof s.num === "number") used.add(s.num);
+  for (const n of used) if (!Number.isInteger(n) || n < 1) used.delete(n);   // one NaN hid every gap
   if (!used.size) return null;
 
   const max = Math.max(...used);

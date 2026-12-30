@@ -120,7 +120,7 @@ export function renderDocHtml(meta: DocMeta, markdownBody: string): string {
     <div class="dl-doc-meta">
       <span><b>${L("Project", "المشروع")}:</b> ${escapeHtml(meta.project)}</span>
       &middot;
-      <time datetime="${escapeHtml(meta.createdAt.split("T")[0])}">${escapeHtml(fmtDate(meta.createdAt))}</time>
+      <time datetime="${escapeHtml(meta.createdAt)}">${escapeHtml(fmtDate(meta.createdAt))}</time>
       ${meta.updatedAt !== meta.createdAt ? `&middot; <span>${L("updated", "محدّث")} ${escapeHtml(fmtDate(meta.updatedAt))}</span>` : ""}
     </div>
   </header>

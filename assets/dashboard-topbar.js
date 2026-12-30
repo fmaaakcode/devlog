@@ -18,27 +18,27 @@ export function gitBadgeHtml(p) {
 export function topbarLeftHtml(p, version) {
     return `
         <span class="brand-name" id="hdr-name">${esc(p.name)}</span>
-        <span class="brand-version" id="hdr-version" data-release-pop="1" data-action="open-releases" style="${version ? "" : "display:none"}" title="">${esc(version)}</span>
-        <span class="stats-btn tb-tech" id="hdr-runtime" style="display:none">
+        <span class="brand-version" id="hdr-version" role="button" tabindex="0" data-release-pop="1" data-action="open-releases" style="${version ? "" : "display:none"}" title="">${esc(version)}</span>
+        <span class="stats-btn tb-tech" id="hdr-runtime" role="button" tabindex="0" style="display:none">
             <span id="hdr-runtime-text"></span>
             <span id="hdr-runtime-warn" style="color:var(--gold);display:none">●</span>
             <div class="stats-popup" id="hdr-runtime-popup"></div>
         </span>
         ${gitBadgeHtml(p)}
         <span class="tb-sep"></span>
-        <span class="deps-btn unknown" id="hdr-deps">
+        <span class="deps-btn unknown" id="hdr-deps" role="button" tabindex="0">
             <span class="deps-dot"></span>
             <span>dependencies</span>
             <span class="deps-count" id="hdr-deps-count">0</span>
             <div class="deps-popup" id="hdr-deps-popup"></div>
         </span>
-        <span class="stats-btn" id="hdr-stats">
+        <span class="stats-btn" id="hdr-stats" role="button" tabindex="0">
             <span>stats</span>
             <span class="stats-count" id="hdr-stats-count">0</span>
             <div class="stats-popup" id="hdr-stats-popup"></div>
         </span>
-        <span class="tb-item" id="hdr-sessions" data-action="open-sessions" data-project="${esc(p.name)}" style="display:none"></span>
-        <span class="stats-btn" id="hdr-inbox" data-action="open-inbox" data-project="${esc(p.name)}">
+        <span class="tb-item" id="hdr-sessions" role="button" tabindex="0" data-action="open-sessions" data-project="${esc(p.name)}" style="display:none"></span>
+        <span class="stats-btn" id="hdr-inbox" role="button" tabindex="0" data-action="open-inbox" data-project="${esc(p.name)}">
             <span id="hdr-inbox-dot" style="width:6px;height:6px;border-radius:50%;display:none"></span>
             <span>mail</span>
             <span class="stats-count" id="hdr-inbox-count"></span>
@@ -59,6 +59,14 @@ export function patchSessionsChip(el, sessions, active, orphans) {
     if (el.title !== tip) el.title = tip;
     if (el.textContent !== text) el.textContent = text;
 }
+
+// A <span> or <div> that acts as a button: Enter and Space press it, as they do a
+// real one. (Not real buttons: these hold a popup with links of its own.)
+document.addEventListener("keydown", (e) => {
+    if ((e.key !== "Enter" && e.key !== " ") || !e.target.matches?.('[role="button"], [role="switch"]')) return;
+    e.preventDefault();
+    e.target.click();
+});
 
 // The two menus. An item marked data-keep stays on screen after the click: it
 // reports its own progress in its label («scanning…»).

@@ -13,6 +13,7 @@
 // SNAPSHOT_LAG the next time the two manifests disagree. It never commits or
 // pushes — git stays with the release specialist.
 
+import { compareSemver } from "./version-writer";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DATA_DIR } from "./data";
@@ -73,7 +74,8 @@ export function snapshotLag(sourceRoot: string, record: PublishRecord | null): {
   if (!record?.target) return null;
   const source = manifestVersion(sourceRoot);
   const target = manifestVersion(record.target);
-  if (!source || !target || source === target) return null;
+  // A mirror at a NEWER version is not behind: re-publishing would take it back.
+  if (!source || !target || compareSemver(target, source) >= 0) return null;
   return { source, target, targetDir: record.target };
 }
 

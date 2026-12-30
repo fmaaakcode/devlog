@@ -193,11 +193,11 @@ h2 { font-size: clamp(1.5rem, 3.4vw, 2.1rem); font-weight: 800; margin-top: 8px;
     border-radius: 16px; padding: 34px 32px; max-width: 720px;
 }
 .cmdline {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
     background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
     padding: 13px 18px; margin-top: 12px;
 }
-.cmdline code { font-family: var(--mono); font-size: .92em; color: var(--emerald); }
+.cmdline code { min-width: 0; overflow-wrap: anywhere; font-family: var(--mono); font-size: .92em; color: var(--emerald); }
 .copy-btn {
     background: none; border: 1px solid var(--border); color: var(--text2);
     border-radius: 7px; padding: 4px 12px; font-size: .78em; cursor: pointer;
@@ -220,7 +220,7 @@ h2 { font-size: clamp(1.5rem, 3.4vw, 2.1rem); font-weight: 800; margin-top: 8px;
 .faq summary::before { content: "+"; color: var(--emerald); font-family: var(--mono); margin-inline-end: 10px; }
 .faq details[open] summary::before { content: "–"; }
 .faq details p { color: var(--text2); font-size: .92em; margin-top: 10px; }
-.faq details code { font-family: var(--mono); font-size: .85em; color: var(--gold); }
+.faq details code { max-width: 100%; overflow-wrap: anywhere; font-family: var(--mono); font-size: .85em; color: var(--gold); }
 
 /* ---------- footer ---------- */
 footer {
@@ -327,7 +327,7 @@ footer a:hover { color: var(--emerald); }
         <div class="steps">
             <div class="step">
                 <h3>Claude ends its response with short tags</h3>
-                <p>The protocol reaches Claude automatically at the start of every session, so it closes its work with lines like <code>-(built)</code>, <code>-(todo)</code> and <code>-(bug fix) #7</code>.</p>
+                <p>The protocol reaches Claude automatically at the start of every session, so it closes its work with lines like <code>-(built)</code>, <code>-(todo)</code> and <code>-(bug fix) #7 — the timer was never cleared</code>.</p>
             </div>
             <div class="step">
                 <h3>The hook captures them silently</h3>
@@ -486,8 +486,8 @@ footer a:hover { color: var(--emerald); }
         <h2>Not an added feature — it's the design itself</h2>
         <div class="privacy">
             <div class="priv">
-                <h3>100% local</h3>
-                <p>All your data stays on your machine. The server listens on 127.0.0.1 only — nothing leaves for the internet.</p>
+                <h3>Your record stays local</h3>
+                <p>Your record and your code stay on your machine, and the server listens on 127.0.0.1 only. The few outbound calls are all listed here.</p>
             </div>
             <div class="priv">
                 <h3>Zero runtime dependencies</h3>
@@ -495,7 +495,7 @@ footer a:hover { color: var(--emerald); }
             </div>
             <div class="priv">
                 <h3>No telemetry, no accounts</h3>
-                <p>No sign-up, no tracking, no cloud. The only outbound calls are dependency lookups — package names and versions to the official registries and OSV.dev, plus an update check to GitHub Releases. Metadata only, never your code or history; each one has its own off switch.</p>
+                <p>No sign-up, no tracking, no cloud. The only outbound calls are dependency lookups — package names and versions to the official registries and OSV.dev, release notes and an update check from GitHub, and phone notifications if you turn them on. Metadata only, never your code or history; each one has its own off switch.</p>
             </div>
             <div class="priv">
                 <h3>Production-grade security</h3>
@@ -537,7 +537,7 @@ footer a:hover { color: var(--emerald); }
         <div class="faq">
             <details>
                 <summary>Does it add files to my repos or pollute them?</summary>
-                <p>Almost none. Tags are captured straight from Claude's responses and the history is stored in DevLog's own directory (<code>~/.devlog/data</code>) outside your projects. What DevLog does write into a project is one <code>.devlog/</code> folder: a tiny identity file (<code>project.json</code>, kept out of git automatically), plus generated docs, release pages and the <code>DEVLOG_STATUS.md</code> mirror when those features are used. Add it to <code>.gitignore</code> or commit it; nothing else in your tree is touched.</p>
+                <p>Almost none. Tags are captured straight from Claude's responses and the history is stored in DevLog's own directory (<code>~/.devlog/data</code>) outside your projects. What DevLog does write into a project is one <code>.devlog/</code> folder: a tiny identity file (<code>project.json</code>, kept out of git automatically), plus generated docs, release pages and the <code>DEVLOG_STATUS.md</code> mirror when those features are used. Add it to <code>.gitignore</code> or commit it. When you ship a release, DevLog also raises the version number in your manifest (<code>package.json</code>, <code>Cargo.toml</code>, …); nothing else in your tree is touched.</p>
             </details>
             <details>
                 <summary>Does it eat Claude's context or slow it down?</summary>
@@ -565,12 +565,22 @@ footer a:hover { color: var(--emerald); }
 <script>
 // copy buttons
 document.querySelectorAll(".copy-btn").forEach(btn => {
+    let back;
+    const say = (text, done) => {
+        clearTimeout(back);   // the last press decides how long the answer stays
+        btn.textContent = text; btn.classList.toggle("done", done);
+        back = setTimeout(() => { btn.textContent = "Copy"; btn.classList.remove("done"); }, done ? 1800 : 6000);
+    };
+    btn.setAttribute("aria-live", "polite");
     btn.addEventListener("click", async () => {
         try {
             await navigator.clipboard.writeText(btn.dataset.cmd);
-            btn.textContent = "Copied ✓"; btn.classList.add("done");
-            setTimeout(() => { btn.textContent = "Copy"; btn.classList.remove("done"); }, 1800);
-        } catch { /* clipboard unavailable (file://) — ignore */ }
+            say("Copied ✓", true);
+        } catch {
+            // No clipboard (file://, or refused): select the command to copy by hand.
+            getSelection().selectAllChildren(btn.parentElement.querySelector("code"));
+            say("Press Ctrl+C to copy", false);
+        }
     });
 });
 // reveal on scroll — hide only what's below the fold, then animate it in.
@@ -584,7 +594,7 @@ if ("IntersectionObserver" in window) {
                 io.unobserve(e.target);
             }
         });
-    }, { threshold: 0.12 });
+    }, { threshold: 0 });
     document.querySelectorAll(".reveal").forEach(el => {
         if (el.getBoundingClientRect().top > window.innerHeight) el.classList.add("pre");
         io.observe(el);

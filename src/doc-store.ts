@@ -3,6 +3,7 @@
 //   <projectPath>/.devlog/docs/<slug>.{md,html}
 // alongside a small index.json tracking metadata.
 
+import { fencedLines } from "./md-lines";
 import { mkdir, readFile, readdir, stat, access } from "node:fs/promises";
 import { atomicWriteText } from "./atomic-write";
 import { join } from "node:path";
@@ -156,38 +157,25 @@ const PHASE_HEADING_RE = /^(P\d+(?:\.\d+)?)\b/;
 
 interface CheckboxLine { line: number; text: string; completed: boolean; phase?: string; sample?: true }
 
-/** Line numbers inside closed ``` / ~~~ blocks. An unclosed fence is a typo, not
- *  a reason to lose every step after it. */
-function fencedLines(lines: string[]): Set<number> {
-  const inside = new Set<number>();
-  let open: { mark: string; at: number } | null = null;
-  lines.forEach((l, i) => {
-    const m = l.match(/^\s*(`{3,}|~{3,})(.*)$/);
-    if (!m) return;
-    if (!open) open = { mark: m[1], at: i };
-    else if (m[1][0] === open.mark[0] && m[1].length >= open.mark.length && !m[2].trim()) {
-      for (let k = open.at; k <= i; k++) inside.add(k);
-      open = null;
-    }
-  });
-  return inside;
-}
-
 function checkboxLines(md: string): CheckboxLine[] {
   const out: CheckboxLine[] = [];
-  let currentPhase: string | undefined;
+  // A heading inside an example names the example's own phase: it used to rename
+  // the phase of every real step after the block.
+  const phases: { real?: string; sample?: string } = {};
   const all = md.split("\n"), fenced = fencedLines(all);
   all.forEach((raw, line) => {
+    const at = fenced.has(line) ? "sample" : "real";
     const h = raw.match(HEADING_RE);
     if (h) {
       // Any heading at the section level (### or shallower) resets the
       // active phase. Non-phase headings clear it so unrelated checkboxes
       // (e.g. "الخطوات الفورية") aren't tagged with the previous phase.
       // Deeper headings (#### …) inside a phase are left alone.
-      if (h[1].length <= 3) currentPhase = h[2].match(PHASE_HEADING_RE)?.[1];
+      if (h[1].length <= 3) phases[at] = h[2].match(PHASE_HEADING_RE)?.[1];
       return;
     }
     const c = raw.match(CHECKBOX_LINE_RE);
+    const currentPhase = phases[at];
     if (c) out.push({ line, text: c[2].trim(), completed: c[1].toLowerCase() === "x", ...(currentPhase ? { phase: currentPhase } : {}), ...(fenced.has(line) ? { sample: true as const } : {}) });
   });
   // A plan written wholly inside one block is a plan, not an example.

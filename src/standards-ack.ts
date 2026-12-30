@@ -30,7 +30,7 @@ export function enforceMarkerPath(projectDir: string): string {
  *  up makes every reader work when Claude's cwd is a subfolder. */
 export function findDevlogDir(cwd: string): string | null {
   let dir = cwd;
-  for (let i = 0; i < 40 && dir; i++) {
+  while (dir) {   // to the drive root: a depth cap sent a deep folder's rules to the global library
     try { if (existsSync(join(dir, ".devlog"))) return join(dir, ".devlog"); } catch { /* keep walking */ }
     const parent = dirname(dir);
     if (parent === dir) break;

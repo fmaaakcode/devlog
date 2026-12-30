@@ -79,19 +79,21 @@ export function sanitizeRuleRecord(x: unknown): Omit<RuleTelemetryRecord, "ts" |
   };
 }
 
-/** Append records (ts stamped here). Best-effort: a failed write degrades to a
+/** Append records (ts stamped here); answers how many were written. Best-effort: a failed write degrades to a
  *  softFail diagnostic, never to a failed gate/request. */
 export async function appendRuleTelemetry(
   records: Array<Omit<RuleTelemetryRecord, "ts">>,
-): Promise<void> {
-  if (!records.length) return;
+): Promise<number> {
+  if (!records.length) return 0;
   try {
     const ts = new Date().toISOString();
     const lines = records.map(r => `${JSON.stringify({ ts, ...r })}\n`).join("");
     await mkdir(DATA_DIR, { recursive: true });
     await appendFile(TELEMETRY_FILE, lines, "utf-8");
+    return records.length;
   } catch (e) {
     softFail("ruleTelemetry.append", e);
+    return 0;
   }
 }
 

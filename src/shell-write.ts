@@ -184,6 +184,8 @@ function segments(cmd: string, stripped: string): Segment[] {
     let j = i;
     while (j < n) {
       const c = stripped[j];
+      // `my\ file.ts` is one word; a backslash that ends a word (`dir\ `) is a path.
+      if (c === " " && j > i && stripped[j - 1] === "\\" && stripped[j - 2] !== "\\" && /[\w.]/.test(stripped[j + 1] ?? "")) { j++; continue; }
       if (/[\s;|()\n]/.test(c)) break;
       if (c === "&" && j > i && !/[<>]/.test(stripped[j - 1]) && stripped[j + 1] !== ">") break;
       j++;
@@ -203,7 +205,7 @@ const FORMATTERS = new Set(["prettier", "biome", "eslint", "rustfmt", "gofmt", "
 const DEFAULT_WRITERS = new Set(["black", "isort", "rustfmt", "dprint", "stylua", "swiftformat", "fmt", "format"]);
 const WRITE_FLAG_RE = /^(?:--write|-w|--fix|--fix-only|--unsafe-fixes|--in-place|-i)$/;
 const DRY_FLAG_RE = /^(?:--check|--dry-run|--diff|-l|--list-different|--verify)$/;
-const GIT_OPAQUE = new Set(["reset", "apply", "stash", "revert", "cherry-pick", "merge", "rebase", "pull", "clean", "am", "switch"]);
+const GIT_OPAQUE = new Set(["reset", "apply", "revert", "cherry-pick", "merge", "rebase", "pull", "clean", "am", "switch"]);
 const PM_MANIFEST: Record<string, string> = { bun: "package.json", npm: "package.json", pnpm: "package.json", yarn: "package.json", cargo: "Cargo.toml", poetry: "pyproject.toml", uv: "pyproject.toml", go: "go.mod", composer: "composer.json" };
 const PM_VERBS = new Set(["add", "install", "i", "remove", "rm", "uninstall", "un", "update", "up", "upgrade", "get", "require"]);
 const PS_WRITERS: Record<string, "path" | "dest"> = {
@@ -232,7 +234,8 @@ export function shellWriteTargets(cmd: string): ShellWrites {
   if (!src.trim()) return { targets: [], opaque };
   const stripped = stripShellLiterals(src);
 
-  for (const seg of segments(src, stripped)) {
+  for (const whole of segments(src, stripped)) {
+    const seg = whole.filter(t => !isBlankTok(t));   // `cp a b # note`: the comment is not the destination
     // Redirects anywhere in the segment; input redirects skip their operand.
     const words: Tok[] = [];
     for (let k = 0; k < seg.length; k++) {
@@ -265,6 +268,7 @@ export function shellWriteTargets(cmd: string): ShellWrites {
         if (pmVerb === "fmt" || pmVerb === "format") { verb = pmVerb; args = args.slice(a + 1); }
         else { verb = inner; args = args.slice(a + 1); }
       } else if (PM_MANIFEST[verb] && PM_VERBS.has(inner)) {
+        if (args.some(t => t.stripped === "--dry-run")) continue;
         const operands = args.slice(a + 1).filter(t => !isOpt(t));
         if (operands.length || /^(add|remove|rm|uninstall|un|require)$/.test(inner)) targets.add(PM_MANIFEST[verb]);
         continue;
@@ -311,8 +315,8 @@ export function shellWriteTargets(cmd: string): ShellWrites {
           const paths = dd >= 0 ? args.slice(dd + 1) : (sub === "restore" ? rest : []);
           if (paths.length) for (const p of paths) add(p.raw); else if (sub === "restore" || dd >= 0) opaque = true;
         } else if (sub === "rm" || sub === "mv") { for (const p of rest) add(p.raw); }
-        else if (GIT_OPAQUE.has(sub)) opaque = true;
-        else if (sub === "stash" && rest[0] && /^(pop|apply|drop)$/.test(verbOf(rest[0]))) opaque = true;
+        else if (sub === "stash") { if (!rest[0] || !/^(list|show|create)$/.test(verbOf(rest[0]))) opaque = true; }
+        else if (GIT_OPAQUE.has(sub) && !((sub === "clean" || sub === "apply") && args.some(t => /^(-n|--dry-run|--check|--stat|--numstat|--summary)$/.test(t.stripped)))) opaque = true;
         break;
       }
       default:
@@ -331,7 +335,7 @@ export function shellWriteTargets(cmd: string): ShellWrites {
 
   // Inline-script write APIs — scanned on the ORIGINAL text (they sit inside
   // the very quotes the stripper blanks).
-  const script = withoutSearches(src, stripped);
+  const script = withoutDocuments(withoutSearches(src, stripped));
   const named = inlineApiTargets(script);
   for (const t of named.targets) add(t);
   if (named.sawApi && !named.targets.length) {
@@ -345,6 +349,18 @@ export function shellWriteTargets(cmd: string): ShellWrites {
 // write API without calling one, and used to turn every quoted file name in the
 // same command into a write target (#1448).
 const SEARCHERS = new Set(["grep", "egrep", "fgrep", "rg", "ag", "ack", "findstr", "select-string", "sls"]);
+
+/** `src` without the text a `cat`/`tee` heredoc only saves: a README that mentions
+ *  `writeFileSync('a.ts')` writes the README. A body saved as a script and named
+ *  again in the same command is about to run, so it stays. */
+function withoutDocuments(src: string): string {
+  return src.replace(/^([^\n]*<<-?[ \t]*(['"]?)(\w+)\2[^\n]*\n)([\s\S]*?)(\n[ \t]*\3[ \t]*)$/gm, (all, head: string, _q, _d, body: string, tail: string, at: number) => {
+    if (!/(?:^|[;&|(]\s*)(?:cat|tee)\b/.test(head)) return all;
+    const file = /(?:>>?|\btee(?:[ \t]+-a)?)[ \t]*["']?([^\s"'<>|;&]+)/.exec(head)?.[1]?.split(/[\\/]/).pop();
+    if (file && (src.slice(0, at) + src.slice(at + all.length)).includes(file)) return all;
+    return head + " ".repeat(body.length) + tail;
+  });
+}
 
 /** `src` with the searching commands blanked, same length. */
 function withoutSearches(src: string, stripped: string): string {
@@ -395,13 +411,15 @@ function psWriter(verb: string, args: Tok[], add: (raw: string) => void): void {
 }
 
 const API_NAMED: RegExp[] = [
-  /(?:writeFileSync|writeFile|appendFileSync|appendFile|Bun\.write|copyFileSync|copyFile|renameSync|unlinkSync|rmSync|outputFile|outputFileSync)\s*\(\s*(['"`])([^'"`\n]+)\1/g,
+  /(?:writeFileSync|writeFile|appendFileSync|appendFile|Bun\.write|renameSync|unlinkSync|rmSync|outputFile|outputFileSync)\s*\(\s*(['"`])([^'"`\n]+)\1/g,
+  // A copy writes its SECOND argument; the first is only read.
+  /\b(?:copyFileSync|copyFile|cpSync)\s*\(\s*[^,\n]+,\s*(['"`])([^'"`\n]+)\1/g,
   /Path\(\s*(['"])([^'"\n]+)\1\s*\)\s*\.write_(?:text|bytes)\s*\(/g,
   /\bopen\(\s*(['"])([^'"\n]+)\1\s*,\s*(?:mode\s*=\s*)?['"][wax]/g,
   /shutil\.(?:copy|copyfile|copy2|move)\(\s*['"][^'"\n]+['"]\s*,\s*(['"])([^'"\n]+)\1/g,
   /os\.(?:remove|unlink|rename|replace)\(\s*(['"])([^'"\n]+)\1/g,
 ];
-const API_ANY = /\b(?:writeFileSync|writeFile|appendFileSync|appendFile|Bun\.write|copyFileSync|renameSync|unlinkSync|rmSync|write_text|write_bytes|shutil\.(?:copy|move)|os\.(?:remove|unlink|rename|replace))\b|\bopen\([^)\n]*,\s*(?:mode\s*=\s*)?['"][wax]/;
+const API_ANY = /\b(?:writeFileSync|writeFile|appendFileSync|appendFile|Bun\.write|copyFileSync|copyFile|cpSync|renameSync|unlinkSync|rmSync|write_text|write_bytes|shutil\.(?:copy|move)|os\.(?:remove|unlink|rename|replace))\b|\bopen\([^)\n]*,\s*(?:mode\s*=\s*)?['"][wax]/;
 
 function inlineApiTargets(src: string): { targets: string[]; sawApi: boolean } {
   const targets: string[] = [];
@@ -415,8 +433,20 @@ function inlineApiTargets(src: string): { targets: string[]; sawApi: boolean } {
 // Quoted literals that read as file paths (a segment + extension; not a URL,
 // not a device, the stem has a letter). Only consulted when a write API is
 // present but its target is a variable — "may have written one of these".
+// What a script imports, or copies FROM, is read: a scratch script that loaded
+// src/osv.ts and wrote its own temp file was taken for a rewrite of osv.ts (#1547).
+const READ_LITERAL_RE = /(?:\b(?:import|require)\s*\(|\bfrom\b|\bimport\b|\b(?:copyFileSync|copyFile|cpSync)\s*\()[^'"`,;\n]*(['"])[^'"\n]+\1/g;
 const PATH_LITERAL_RE = /(['"])((?:[\w.~-]+[\\/])*[\w-][\w.-]*\.[A-Za-z0-9]{1,5})\1/g;
-function candidatePathLiterals(src: string): string[] {
+// The same for a file the script plainly reads. A bare handle stays a candidate:
+// `Bun.file('a.ts')` can be handed to Bun.write, `open('a.ts')` with no `.read` too.
+const READ_CALL_RES: RegExp[] = [
+  /\b(?:readFileSync|readFile|existsSync|statSync|createReadStream)\s*\(\s*(['"])[^'"\n]+\1/g,
+  /\bBun\.file\(\s*(['"])[^'"\n]+\1\s*\)\s*\.(?:text|json|bytes|arrayBuffer|exists|stream)\b/g,
+  /\bopen\(\s*(['"])[^'"\n]+\1(?:\s*,\s*(?:mode\s*=\s*)?['"]rb?['"])?(?:\s*,\s*(?:encoding|newline|errors)\s*=\s*['"][^'"\n]*['"])*\s*\)\s*\.read/g,
+  /\bPath\(\s*(['"])[^'"\n]+\1\s*\)\s*\.(?:read_text|read_bytes|exists)\b/g,
+];
+function candidatePathLiterals(script: string): string[] {
+  const src = [READ_LITERAL_RE, ...READ_CALL_RES].reduce((s, re) => s.replace(re, " "), script);
   const out = new Set<string>();
   PATH_LITERAL_RE.lastIndex = 0;
   for (let m = PATH_LITERAL_RE.exec(src); m; m = PATH_LITERAL_RE.exec(src)) {

@@ -19,6 +19,9 @@
 // imports it directly and serves/writes rules even when the server is down.
 // The server only reads the catalog NAMES for SessionStart awareness injection.
 
+import { clip } from "./clip";
+import type { Dirent } from "node:fs";
+import { hiddenLines } from "./md-lines";
 import { readdir, readFile, mkdir } from "node:fs/promises";
 import { atomicWriteText } from "./atomic-write";
 import { blankCode } from "./code-blank";
@@ -98,11 +101,11 @@ async function scanDir(baseDir: string, scope: "global" | "project"): Promise<Ca
   }
   for (const ent of top) {
     if (ent.isDir) {
-      let files: string[];
-      try { files = await readdir(join(baseDir, ent.name)); } catch { continue; }
+      let files: Dirent[];
+      try { files = await readdir(join(baseDir, ent.name), { withFileTypes: true }); } catch { continue; }
       for (const f of files) {
-        if (!f.endsWith(".md") || isHiddenFile(f)) continue;
-        out.push({ category: f.slice(0, -3), axis: ent.name, path: join(baseDir, ent.name, f), scope });
+        if (!f.name.endsWith(".md") || f.isDirectory() || isHiddenFile(f.name)) continue;
+        out.push({ category: f.name.slice(0, -3), axis: ent.name, path: join(baseDir, ent.name, f.name), scope });
       }
     } else if (ent.name.endsWith(".md") && !isHiddenFile(ent.name)) {
       out.push({ category: ent.name.slice(0, -3), axis: "(root)", path: join(baseDir, ent.name), scope });
@@ -186,7 +189,18 @@ export function parseRuleCommands(msg: string): RuleCommand[] {
     const idx = (m as RegExpMatchArray & { indices?: Array<[number, number] | undefined> }).indices;
     const sliceOf = (g: number) => { const r = idx?.[g]; return r ? msg.slice(r[0], r[1]) : ""; };
     const argLine = sliceOf(2).trim();
-    const body = sliceOf(3).trim();
+    // A body line that is nothing but `code` is blank in the stripped copy, so
+    // the pattern stops before it: pick such lines up from the original.
+    let body = sliceOf(3), end = (m.index ?? 0) + m[0].length;
+    for (;;) {
+      const next = /^\n([^\n]*)/.exec(msg.slice(end));
+      if (!next) break;
+      const seen = stripped.slice(end + 1, end + next[0].length);
+      if (!/^[ \t]*`(?!``)/.test(next[1]) && (!seen.trim() || /^[ \t]*-\s*\(/.test(seen))) break;
+      body += next[0];
+      end += next[0].length;
+    }
+    body = body.replace(/\r\n/g, "\n").trim();
     // Ledger key from the FIRST body line only (#760): keying the full body let
     // a body that GREW between two reads of the same turn (a continuation's
     // prose gluing onto it) mint a fresh key and re-execute the command — the
@@ -207,19 +221,18 @@ interface RuleBlock { headingIdx: number; bullets: Array<{ lineIdx: number; text
  *  authors group rules under `### 1) …` sub-headings inside the section, and
  *  ending at the first `###` hid 12 of design.md's 15 rules from every command
  *  (unnumbered in ask:rules, unreachable by rule:rm, invisible to rule:add's
- *  dedup and to checkRules). Bullets inside fenced code are examples, never
- *  rules. */
+ *  dedup and to checkRules). Headings and bullets inside fenced code or an
+ *  HTML comment are examples, never rules. */
 function locateRules(lines: string[]): RuleBlock {
-  const headingIdx = lines.findIndex(l => RULES_HEADINGS.has(l.trim()));
+  const hidden = hiddenLines(lines);
+  const headingIdx = lines.findIndex((l, i) => !hidden.has(i) && RULES_HEADINGS.has(l.trim()));
   const bullets: Array<{ lineIdx: number; text: string }> = [];
   if (headingIdx < 0) return { headingIdx, bullets };
-  const level = (lines[headingIdx].match(/^(#{1,6})[ \t]/)?.[1].length) ?? 2;
-  let inFence = false;
+  const level = (lines[headingIdx].trim().match(/^(#{1,6})[ \t]/)?.[1].length) ?? 2;
   for (let i = headingIdx + 1; i < lines.length; i++) {
     const line = lines[i];
-    if (/^[ \t]*(```|~~~)/.test(line)) { inFence = !inFence; continue; }
-    if (inFence) continue;
-    const h = line.match(/^(#{1,6})[ \t]/);
+    if (hidden.has(i)) continue;
+    const h = line.match(/^ {0,3}(#{1,6})[ \t]/);
     if (h && h[1].length <= level) break;   // a peer/parent heading ends the block; a sub-heading does not
     const m = line.match(BULLET_RE);
     if (m) bullets.push({ lineIdx: i, text: m[1].trim() });
@@ -327,7 +340,7 @@ export async function readCategories(cats: string[], cwd?: string): Promise<Read
 }
 
 // ── Add a rule (append-only, dedup, never overwrites) ────────────────────────
-export interface AddResult { ok: boolean; message: string; }
+export interface AddResult { ok: boolean; message: string; /** The rule was already there: nothing was written. */ existed?: true }
 
 export async function addRule(cat: string, text: string, cwd?: string, scopeArg?: StandardsScope): Promise<AddResult> {
   const ruleText = text.trim();
@@ -375,19 +388,20 @@ async function appendRule(entry: Pick<CatalogEntry, "category" | "path" | "scope
   // new identity); the first line is the rule's identity here as it is there.
   const needle = normRule(ruleText.split("\n")[0]);
   if (bullets.some(b => normRule(b.text) === needle)) {
-    return { ok: true, message: L(
+    return { ok: true, existed: true, message: L(
       `already present in "${entry.category}" — no duplicate added.`,
       `موجودة مسبقاً في "${entry.category}" — لم تُضف نسخة مكررة.`) };
   }
 
   // Multi-line rules: keep the first line as the bullet, indent the rest.
   const ruleLines = ruleText.split("\n");
-  const bulletBlock = [`- ${ruleLines[0].trim()}`, ...ruleLines.slice(1).map(l => `  ${l.trim()}`)];
+  const cr = raw.includes("\r\n") ? "\r" : "";   // keep the file's own line ends
+  const bulletBlock = [`- ${ruleLines[0].trim()}`, ...ruleLines.slice(1).map(l => `  ${l.trim()}`)].map(l => l + cr);
 
   if (headingIdx < 0) {
     // No rules section yet — append one at the end.
-    if (lines.length && lines[lines.length - 1].trim() !== "") lines.push("");
-    lines.push(rulesHeading(), ...bulletBlock);
+    if (lines.length && lines[lines.length - 1].trim() !== "") lines.push(cr);
+    lines.push(rulesHeading() + cr, ...bulletBlock);
   } else {
     // Insert after the last existing bullet's WHOLE block (append-only,
     // preserves order). #769: a multi-line rule's continuation lines sit under
@@ -398,9 +412,11 @@ async function appendRule(entry: Pick<CatalogEntry, "category" | "path" | "scope
     let insertAt = headingIdx + 1;
     if (bullets.length) {
       insertAt = bullets[bullets.length - 1].lineIdx + 1;
-      while (insertAt < lines.length
-        && lines[insertAt].trim() !== ""
-        && !/^#{1,6}[ \t]/.test(lines[insertAt])) insertAt++;
+      // An example under the rule goes with it whole: its first blank line is
+      // not the rule's end, and a rule written there would be part of the example.
+      const hidden = hiddenLines(lines);
+      while (insertAt < lines.length && (hidden.has(insertAt)
+        || (lines[insertAt].trim() !== "" && !/^ {0,3}#{1,6}[ \t]/.test(lines[insertAt])))) insertAt++;
     }
     lines.splice(insertAt, 0, ...bulletBlock);
   }
@@ -445,7 +461,8 @@ export async function createCategory(axisRaw: string, cat: string, cwd?: string,
   // Validate BOTH segments against a strict charset before building the path:
   // `axis` flows into join(standardsDir(), axis), so an unvalidated "../.." would
   // let -(rule:new) write a .md file outside the standards dir (path traversal).
-  if (!/^[a-z0-9_-]+$/.test(category)) {
+  // A name the catalog hides (`readme`, `_draft`) would be created and never listed.
+  if (!/^[a-z0-9_-]+$/.test(category) || isHiddenFile(`${category}.md`)) {
     return { ok: false, message: L(
       `invalid category name: "${category}" (lowercase letters, digits and - only).`,
       `اسم تصنيف غير صالح: "${category}" (حروف صغيرة وأرقام و - فقط).`) };
@@ -550,8 +567,8 @@ async function cutRule(entry: CatalogEntry, num: number): Promise<RemoveResult> 
   lines.splice(target.lineIdx, end - target.lineIdx);
   await atomicWriteText(entry.path, lines.join("\n"));
   return { ok: true, removed, message: L(
-    `removed #${num} from "${entry.category}" (${entry.scope === "project" ? "project-local" : "global"}): ${removed.slice(0, 60)}`,
-    `حُذفت #${num} من "${entry.category}" (${entry.scope === "project" ? "خاص بالمشروع" : "عام"}): ${removed.slice(0, 60)}`) };
+    `removed #${num} from "${entry.category}" (${entry.scope === "project" ? "project-local" : "global"}): ${clip(removed, 60)}`,
+    `حُذفت #${num} من "${entry.category}" (${entry.scope === "project" ? "خاص بالمشروع" : "عام"}): ${clip(removed, 60)}`) };
 }
 
 // ── List the catalog ─────────────────────────────────────────────────────────
@@ -744,7 +761,7 @@ export async function runRuleCommands(cmds: RuleCommand[], cwd?: string, events?
       const ruleText = [inlineRest, c.body].filter(Boolean).join("\n").trim();
       if (!cat) { parts.push(L("⚠ -(rule:add) without a category.", "⚠ -(rule:add) بلا تصنيف.")); continue; }
       const r = await addRule(cat, ruleText, cwd, scope);
-      if (r.ok) events?.push({ action: "adopt", rule: cat, detail: ruleText.split("\n")[0].slice(0, 200) });
+      if (r.ok && !r.existed) events?.push({ action: "adopt", rule: cat, detail: ruleText.split("\n")[0].slice(0, 200) });
       parts.push(`${r.ok ? "✓" : "✗"} rule:add ${cat}: ${r.message}`);
     } else if (c.cmd === "rule:new") {
       const { scope, rest } = splitScopePrefix(c.argLine);

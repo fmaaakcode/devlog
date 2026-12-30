@@ -17,13 +17,14 @@ import { latestVersions, synthesizeStatus, versionHistories, isVersionBehind, ty
 import { behindInfo, type BehindInfo } from "./dep-check";
 import { settleGitFix, type PkgVuln } from "./osv";
 import { buildScanInventory, scanInventory, pkgKey } from "./vuln-inventory";
+import { addVerdict, verdictOf } from "./lib-verdict";
 import { chainTo, dependentsGraph, enumerateDepTree } from "./lockfile-tree";
 import { loadVulnIgnore } from "./vuln-ignore";
 import { broadcast } from "./broadcast";
 import { softFail } from "./soft-fail";
 import { currentLang } from "./i18n";
 import { ecoMap } from "./eco-map";
-import type { TagEntry } from "./types";
+import type { TagEntry, VulnResult } from "./types";
 import { REGISTRY_CHECK_DISABLED, VULN_CHECK_DISABLED } from "./check-flags";
 import { loadSettings, maybeSendDigest, notifyPhone, securityMessage, type NewVuln } from "./phone-notify";
 
@@ -221,7 +222,7 @@ export async function runVulnScan(name: string) {
 
       // Store vuln results
       if (libResults?.results) {
-        const vulnMap: Record<string, unknown> = {};
+        const vulnMap: Record<string, VulnResult> = {};
         // Sanitize fields from the (external, possibly attacker-controlled) Vuln API
         // at the source — defense-in-depth beyond safeHref at the render sink (D4).
         const sStr = (v: unknown, max: number) => typeof v === "string" ? v.slice(0, max) : "";
@@ -236,8 +237,8 @@ export async function runVulnScan(name: string) {
           // last known entry rather than overwriting it with a misleading
           // isLatest=true; if there's no prior entry, leave it out (R4 cq F1).
           if (pkg.status === "indeterminate") {
-            const keep = priorVuln[pkg.name];
-            if (keep) vulnMap[sStr(pkg.name, 100)] = keep;
+            const keep = verdictOf(priorVuln, pkg.name, pkg.eco);
+            if (keep) addVerdict(vulnMap, sStr(pkg.name, 100), { ...keep, eco: sStr(pkg.eco, 20) });
             continue;
           }
           // Don't store CLEAN transitive deps — a project's tree is hundreds of nodes
@@ -257,9 +258,9 @@ export async function runVulnScan(name: string) {
           const behind = typeof pkg.behind === "number" && pkg.behind > 0
             ? { behind: Math.min(pkg.behind, 9999), firstNewerDate: sDate(pkg.firstNewerDate), daysSinceFirstNewer: pkg.daysSinceFirstNewer ?? null, maturedVersion: sStr(pkg.maturedVersion, 50) }
             : {};
-          vulnMap[sStr(pkg.name, 100)] = { ...behind, status: sStr(pkg.status, 20), icon: sStr(pkg.icon, 20), message: sStr(pkg.message, 500), vulns: pkg.vulns ?? 0, notices: pkg.notices ?? 0, severity: sStr(pkg.severity, 20) || "none", topVuln: pkg.topVuln || null, fixVersion: sStr(pkg.fixVersion, 50), latestVersion: sStr(pkg.latestVersion, 50), ...(typeof pkg.isLatest === "boolean" ? { isLatest: pkg.isLatest } : {}), unscannableReason: sStr(pkg.unscannableReason, 200), detailsUrl: sUrl(pkg.detailsUrl), daysSinceFix: pkg.daysSinceFix ?? null, daysSinceLatest: pkg.daysSinceLatest ?? null, fixReleaseDate: sDate(pkg.fixReleaseDate), latestReleaseDate: sDate(pkg.latestReleaseDate), description: sStr(pkg.description, 300), advisories, transitive: pkg.direct === false, ...(Array.isArray(pkg.via) && pkg.via.length ? { via: pkg.via.slice(0, 8).map((n: unknown) => sStr(n, 100)) } : {}) };
+          addVerdict(vulnMap, sStr(pkg.name, 100), { ...behind, eco: sStr(pkg.eco, 20), status: sStr(pkg.status, 20), icon: sStr(pkg.icon, 20), message: sStr(pkg.message, 500), vulns: pkg.vulns ?? 0, notices: pkg.notices ?? 0, severity: sStr(pkg.severity, 20) || "none", topVuln: pkg.topVuln || null, fixVersion: sStr(pkg.fixVersion, 50), latestVersion: sStr(pkg.latestVersion, 50), ...(typeof pkg.isLatest === "boolean" ? { isLatest: pkg.isLatest } : {}), detailsUrl: sUrl(pkg.detailsUrl), daysSinceFix: pkg.daysSinceFix ?? null, daysSinceLatest: pkg.daysSinceLatest ?? null, fixReleaseDate: sDate(pkg.fixReleaseDate), latestReleaseDate: sDate(pkg.latestReleaseDate), description: sStr(pkg.description, 300), advisories, transitive: pkg.direct === false, ...(Array.isArray(pkg.via) && pkg.via.length ? { via: pkg.via.slice(0, 8).map((n: unknown) => sStr(n, 100)) } : {}) });
         }
-        project.vulnResults = vulnMap as typeof project.vulnResults;
+        project.vulnResults = vulnMap;
         // Two clocks (#1104/#1139): libScanDate = "a scan ran" (the sweep's
         // staleness clock); vulnScanDate = "OSV judged every queried group" — the
         // client report prints it as "last security scan", so a freshness-only
@@ -289,7 +290,7 @@ export async function runVulnScan(name: string) {
       const currentLibNames = new Set(projectSnap.libraries.map(l => l.name.toLowerCase()));
       data.tags = data.tags.filter(t => {
         if (t.project !== name || t.tag !== "outdated") return true;
-        const m = t.content.match(/^([^\s@]+)@/);
+        const m = t.content.match(/^(@?[^\s@]+)@/);
         if (!m) return true;
         return currentLibNames.has(m[1].toLowerCase());
       });
@@ -321,6 +322,16 @@ export async function runVulnScan(name: string) {
       const existingOutdatedTexts = new Set(data.tags.filter(t => t.project === name && t.tag === "outdated").map(t => normalizeTagContent(t.content)));
 
       if (libResults?.results) {
+        // `outdated` rows carry no ecosystem, so an up-to-date npm `demo` used to
+        // delete the row of an outdated crate `demo` and log an update that never
+        // happened. A row some package of THIS scan still earns is not stale.
+        const outdatedText = (p: { name: string; version: string; latestVersion: string }) =>
+          `${p.name}@${p.version} — ${L("latest", "احدث")}: ${p.latestVersion}`.slice(0, 100);
+        const isBehind = (p: { status: string; isLatest?: boolean; latestVersion?: string; version: string }) =>
+          !!p.latestVersion && (p.status === "outdated" || (p.status === "safe" && p.isLatest === false && p.version !== "latest"));
+        const earned = new Set(libResults.results.filter(isBehind).map(p => normalizeTagContent(outdatedText(p))));
+        const staleOutdated = (pkgName: string) => data.tags.findIndex(t => t.project === name && t.tag === "outdated"
+          && t.content.toLowerCase().startsWith(`${pkgName.toLowerCase()}@`) && !earned.has(normalizeTagContent(t.content)));
         for (const pkg of libResults.results) {
           // Indeterminate: native registry lookup failed (transient/404), latest
           // is UNKNOWN. Leave EVERY tag for this package untouched — never evict an
@@ -332,8 +343,6 @@ export async function runVulnScan(name: string) {
           //   "outdated" — no CVE, just behind on version → outdated tag (informational)
           //   "safe"     — no CVE AND on latest           → close any open tags
           const hasCve = pkg.status === "update" || pkg.status === "danger";
-          const isOutdated = pkg.status === "outdated";
-          const isSafe = pkg.status === "safe";
 
           // Security tags only when we actually have CVE data (external API) FOR
           // THIS PACKAGE'S ECOSYSTEM. A native version-only scan knows nothing
@@ -389,17 +398,16 @@ export async function runVulnScan(name: string) {
           }
 
           // Track outdated: status === "outdated", or status === "safe" but version is behind.
-          const behindVersion = pkg.isLatest === false && pkg.latestVersion && pkg.version !== "latest";
-          if ((isOutdated || (isSafe && behindVersion)) && pkg.latestVersion) {
-            const text = `${pkg.name}@${pkg.version} — ${L("latest", "احدث")}: ${pkg.latestVersion}`.slice(0, 100);
+          if (isBehind(pkg)) {
+            const text = outdatedText(pkg);
             if (!existingOutdatedTexts.has(normalizeTagContent(text))) {
-              const idx = data.tags.findIndex(t => t.project === name && t.tag === "outdated" && t.content.toLowerCase().startsWith(`${pkg.name.toLowerCase()}@`));
+              const idx = staleOutdated(pkg.name);
               if (idx >= 0) data.tags.splice(idx, 1);
               data.tags.push({ id: crypto.randomUUID(), project: name, tag: "outdated", content: text, timestamp: now });
             }
           } else if (pkg.isLatest === true) {
             // Library is latest — remove outdated tag + create update tag if was outdated
-            const outdatedIdx = data.tags.findIndex(t => t.project === name && t.tag === "outdated" && t.content.toLowerCase().startsWith(`${pkg.name.toLowerCase()}@`));
+            const outdatedIdx = staleOutdated(pkg.name);
             if (outdatedIdx >= 0) {
               data.tags.splice(outdatedIdx, 1);
               // Create update tag as proof it was updated

@@ -42,7 +42,9 @@ export function buildScanInventory(
   };
   for (const p of direct) push(p, true);
   for (const p of tree) push(p, false);
-  return { packages: all.slice(0, cap), skipped: Math.max(0, all.length - cap) };
+  // The cap drops transitive packages only, however many the project names itself.
+  const keep = Math.max(cap, all.filter(q => q.direct).length);
+  return { packages: all.slice(0, keep), skipped: Math.max(0, all.length - keep) };
 }
 
 export interface InventoryScan {

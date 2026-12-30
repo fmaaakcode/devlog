@@ -56,6 +56,18 @@ test("a failing ask does not hold back the one that succeeded", async () => {
   expect(ctx.feedback.join("\n")).toContain("503");   // and says so (#860)
 });
 
+test("a rules answer travels with the asks, and alone when there are none (#1290)", async () => {
+  fakeServer();
+  const both = ctxFor("-(ask:open)");
+  await serveAsks(ASK_ROWS, both.ctx, "[devlog standards] R");
+  expect(both.blocks).toHaveLength(1);
+  expect(both.blocks[0]).toContain("[devlog standards] R");
+  expect(both.blocks[0]).toContain("[devlog open]");
+  const alone = ctxFor("no asks");
+  await serveAsks(ASK_ROWS, { ...alone.ctx, cwd: "" }, "[devlog standards] R");
+  expect(alone.blocks).toEqual(["[devlog standards] R"]);
+});
+
 test("no asks → no block", async () => {
   const { ctx, blocks } = ctxFor("just text, no commands");
   await serveAsks(ASK_ROWS, ctx);
