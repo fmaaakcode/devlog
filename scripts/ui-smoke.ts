@@ -343,6 +343,53 @@ async function main(): Promise<void> {
   need(JSON.stringify(Object.entries(g2).sort()) === JSON.stringify(Object.entries(g0).sort()), "reset", [g0, g2]);
   console.log("✓ G: cards swap, hide, survive a reload, and go back to the original layout");
 
+  // 3H. The project menu: right-click or ⋯, on a project that is NOT the open one.
+  //     Make it a specialist, then back (which asks before erasing its line).
+  const has = (js: string, what: string) => pollPage<boolean>(cdp, happy, `!!(${js})`, v => v, `scenario H (${what})`);
+  const ROW = `document.querySelector('.project-item[data-project="other"]')`;
+  const rightClick = () => act(`(() => { const r = ${ROW}, b = r.getBoundingClientRect(); r.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + 40, clientY: b.top + 10 })); })()`);
+  const pick = (sel: string) => act(`document.querySelector('#projMenu ${sel}').click()`);
+  const SHUT = `document.getElementById('projMenu').style.display === 'none' && !document.querySelector('.ctx-on')`;
+  const serverRole = async () => ((await (await fetch(`${BASE}/api/projects-summary`)).text()).includes("يرفع التجارب"));
+  await rightClick();
+  await has(`${ROW}.classList.contains('ctx-on') && document.querySelectorAll('#projMenu button').length === 5`, "opens with five rows");
+  await has(`(() => { const m = document.getElementById('projMenu').getBoundingClientRect(); const r = ${ROW}.getBoundingClientRect(); return (m.top >= r.bottom || m.bottom <= r.top) && m.top >= 0 && m.left >= 0 && m.right <= innerWidth && m.bottom <= innerHeight; })()`, "does not cover the row, inside the window");
+  await act(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
+  await has(SHUT, "Escape closes it");
+  await act(`${ROW}.querySelector('.project-more').click()`);
+  await has(`${ROW}.classList.contains('ctx-on') && location.hash === '#project=real'`, "the ⋯ button opens it without opening the project");
+  await pick('[data-action="set-role"][data-kind="specialist"]');
+  await has(`document.querySelector('.confirm-input') && ${SHUT}`, "asks what it does");
+  await act(`document.querySelector('.confirm-input').value = 'يرفع التجارب', document.querySelector('.confirm-btn.primary').click()`);
+  await has(`${ROW}.innerHTML.includes('يرفع التجارب')`, "the badge changes in the list");
+  if (!(await serverRole())) throw new Error("scenario H: the role was not saved");
+  await has(`!document.querySelector('#inboxModal.open')`, "no messages panel pops up");
+  await rightClick();
+  await has(`document.querySelectorAll('#projMenu button').length === 6`, "a specialist gets the edit row");
+  await pick('[data-action="set-role"][data-kind="project"]');
+  await has(`document.querySelector('.confirm-msg')?.textContent.includes('يرفع التجارب')`, "asks before erasing the line");
+  await act(`document.querySelector('.confirm-btn:not(.primary)').click()`);
+  await Bun.sleep(400);
+  if (!(await serverRole())) throw new Error("scenario H: cancel erased the role anyway");
+  await rightClick();
+  await pick('[data-action="set-role"][data-kind="project"]');
+  await act(`document.querySelector('.confirm-btn.primary').click()`);
+  await has(`!${ROW}.innerHTML.includes('يرفع التجارب')`, "back to an ordinary project");
+  await rightClick();
+  await pick('[data-action="delete-project"]');
+  await has(`document.querySelector('.confirm-btn.danger')`, "delete asks first");
+  await act(`document.querySelector('.confirm-btn:not(.danger)').click()`);
+  await rightClick();
+  await pick('[data-action="rename-project"]');
+  await has(`document.querySelector('.confirm-input')?.value === 'other'`, "rename asks for the name");
+  if (process.env.DEVLOG_SMOKE_SHOT) {
+    await act(`document.querySelector('#confirmModal .confirm-btn:not(.primary)').click()`);
+    await rightClick();
+    const shot = await cdp.send<{ data: string }>("Page.captureScreenshot", { format: "png" }, happy);
+    writeFileSync(process.env.DEVLOG_SMOKE_SHOT, Buffer.from(shot.data, "base64"));
+  }
+  console.log("✓ H: the project menu opens both ways, changes the role, and asks before erasing or deleting");
+
   // 4. Teardown.
   clearTimeout(hardDeadline);
   cdp.close();

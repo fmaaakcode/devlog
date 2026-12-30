@@ -1,5 +1,5 @@
 // Strings of the inbox panel and the kind badge (dashboard-inbox.js), message
-// alerts, and arranging the cards (dashboard-cards.js), split out of
+// alerts, the project menu (dashboard-project-menu.js), and arranging the cards (dashboard-cards.js), split out of
 // dashboard-i18n.js like features-i18n.js to keep that dictionary under its size
 // budget. dashboard-i18n.js spreads INBOX_DICT into DICT.
 
@@ -37,6 +37,13 @@ export const INBOX_DICT = {
   "inbox.st.fixed": { en: "Done, not released yet", ar: "انحل، ولم يصدر بعد" },
   "inbox.st.fixedIn": { en: "Done, shipped in {v}", ar: "انحل، وصدر في {v}" },
   "inbox.st.withdrawn": { en: "Accepted, then dropped", ar: "قُبل ثم أُسقط" },
+  "pm.more": { en: "Project options", ar: "خيارات المشروع" },
+  "pm.project": { en: "Ordinary project", ar: "مشروع عادي" },
+  "pm.specialist": { en: "Specialist", ar: "مختص" },
+  "pm.specialistSub": { en: "does one job for your other projects", ar: "يعمل عملًا واحدًا لمشاريعك الأخرى" },
+  "pm.wipe": { en: "This erases the line describing its job:\n“{desc}”", ar: "سيُمسح السطر الذي يصف عمله:\n«{desc}»" },
+  "pm.export": { en: "Export its log", ar: "تصدير السجل" },
+  "pm.exportSub": { en: "a file you can move to another machine", ar: "ملف تنقله إلى جهاز آخر" },
   "cards.title": { en: "Arrange cards", ar: "ترتيب البطاقات" },
   "cards.how": { en: "Drag a card onto another to swap them, or click one, then the other.", ar: "اسحب بطاقة فوق ثانية ليتبادلا المكان، أو اضغط الأولى ثم الثانية." },
   "cards.hide": { en: "Hide", ar: "إخفاء" },

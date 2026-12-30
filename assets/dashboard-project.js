@@ -4,6 +4,7 @@
         import { summaryTagCounts, summaryVulnClass, summaryLastActivity, ACTIVE_WINDOW_MS, fetchProjectView, refreshActiveView, hideScanCard } from "./dashboard-data.js";
         import { patchSessions } from "./dashboard-panels.js";
         import { kindBadge, newMail, patchInboxButton } from "./dashboard-inbox.js";
+        import { menuClass } from "./dashboard-project-menu.js";
         import { gitBadgeHtml, topbarLeftHtml } from "./dashboard-topbar.js";
         import { techLine } from "./tech-line.js";
         import { t as tr, uiDir } from "./dashboard-i18n.js";
@@ -24,14 +25,12 @@
                 : '';
             const mail = newMail(name);
             const itemTitle = [mail ? tr("inbox.newMail", { n: mail }) : '', title || (livePids.length ? tr("side.liveShort", { pids: livePids.join(', ') }) : '')].filter(Boolean).join(' · ');
-            return `<div class="project-item ${activeProject === name ? 'active' : ''} ${vulnCls} ${mail ? 'has-mail' : ''}" data-action="select-project" data-project="${esc(name)}" ${itemTitle ? `title="${esc(itemTitle)}"` : ''}>
+            return `<div class="project-item ${activeProject === name ? 'active' : ''} ${vulnCls} ${mail ? 'has-mail' : ''} ${menuClass(name)}" data-action="select-project" data-project="${esc(name)}" ${itemTitle ? `title="${esc(itemTitle)}"` : ''}>
                 ${kindBadge(p)}
                 <span class="project-item-name">${esc(name)}</span>
+                <button type="button" class="project-more" data-action="project-menu" data-project="${esc(name)}" title="${tr("pm.more")}" aria-label="${tr("pm.more")}" aria-haspopup="menu">⋯</button>
                 <span class="project-item-count">${tagCount}</span>
                 ${liveDot}
-                <button class="project-export" data-action="export-project" data-project="${esc(name)}" title="${tr("side.exportTitle")}">⤓</button>
-                <button class="project-rename" data-action="rename-project" data-project="${esc(name)}" title="${tr("side.renameTitle")}">✎</button>
-                <button class="project-delete" data-action="delete-project" data-project="${esc(name)}" title="${tr("side.deleteTitle")}">✕</button>
             </div>`;
         }
 

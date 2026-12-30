@@ -25,6 +25,7 @@ const JS_FILES = [
   "assets/dashboard-trends.js",
   "assets/dashboard-topbar.js",
   "assets/dashboard-inbox.js",
+  "assets/dashboard-project-menu.js",
   "assets/dashboard-mail-alert.js",
   "assets/dashboard-cards.js",
   "assets/dashboard-cleanup.js",

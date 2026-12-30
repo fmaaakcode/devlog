@@ -358,8 +358,6 @@ export const DICT = {
   "side.vulnSafe": { en: "All libraries clean and up to date", ar: "كل المكتبات سليمة ومحدثة" },
   "side.liveTitle": { en: "Claude Code session running · PID {pids}", ar: "جلسة Claude Code شغّالة · PID {pids}" },
   "side.liveShort": { en: "Session running · PID {pids}", ar: "جلسة شغّالة · PID {pids}" },
-  "side.exportTitle": { en: "Export the project's full log (JSON file) to move it to another machine", ar: "تصدير سجل المشروع كاملًا (ملف JSON) لنقله إلى جهاز آخر" },
-  "side.renameTitle": { en: "Rename project", ar: "إعادة تسمية المشروع" },
   "side.deleteTitle": { en: "Delete project", ar: "حذف المشروع" },
   "side.empty": {
     en: "No projects yet<br>Start working in any project and it appears here automatically",

@@ -15,6 +15,7 @@ import { MAIL_ALERT_ACTIONS } from "./dashboard-mail-alert.js";
 import { CARDS_ACTIONS, revealHidden } from "./dashboard-cards.js";
 import { CLEANUP_ACTIONS } from "./dashboard-cleanup.js";
 import { INBOX_ACTIONS } from "./dashboard-inbox.js";
+import { PROJECT_MENU_ACTIONS } from "./dashboard-project-menu.js";
 // Token resolution for the spots var() can't reach (audit C1).
 import { cssVar } from "./theme.js";
 // esc()/safeHref() live in dom-safe.js since audit C2 — one barrier,
@@ -154,6 +155,7 @@ const ACTIONS = {
     ...CARDS_ACTIONS,
     ...CLEANUP_ACTIONS,  // logs of projects gone from disk (dashboard-cleanup.js)
     ...INBOX_ACTIONS,    // messages between projects + the folder's role (dashboard-inbox.js)
+    ...PROJECT_MENU_ACTIONS,   // right-click or ⋯ on a project in the list
     "select-project": (el) => selectProject(el.dataset.project),
     "delete-project": (el, e) => { e.stopPropagation(); deleteProject(el.dataset.project); },
     "rename-project": (el, e) => { e.stopPropagation(); renameProject(el.dataset.project); },

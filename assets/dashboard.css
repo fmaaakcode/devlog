@@ -154,12 +154,13 @@
         .topbar-logo {
             font-family: 'Cascadia Code', Consolas, monospace;
             font-weight: 700;
-            letter-spacing: 0.15em;
-            font-size: 0.85em;
-            color: var(--gold);
+            letter-spacing: 0.5px;
+            font-size: 1.25em;
+            color: var(--text);
             padding-inline-start: 14px;
             border-inline-start: 1px solid var(--border);
         }
+        .topbar-logo span { color: var(--emerald); }
         .topbar:not(.has-project) .tb-project { display: none; }
         /* Narrow window: two rows instead of buttons past the edge (the bar cannot scroll). */
         @media (max-width: 700px) {
@@ -489,26 +490,11 @@
             padding: 1px 6px;
             border-radius: 8px;
         }
-        .project-delete, .project-rename, .project-export {
-            display: none;
-            font-size: 0.7em;
-            color: var(--text2);
-            background: none;
-            border: none;
-            cursor: pointer;
-            padding: 2px 5px;
-            border-radius: 4px;
-            font-family: inherit;
-            line-height: 1;
-        }
-        .project-delete:hover { color: var(--pink); background: #2a0a0a; }
-        .project-rename:hover { color: var(--accent, #6aa6ff); background: #0a1a2a; }
-        .project-export:hover { color: var(--emerald, #06d6a0); background: #0a2a1a; }
-        .project-item:hover .project-delete,
-        .project-item:hover .project-rename,
-        .project-item:hover .project-export { display: block; }
-        .project-item:hover .project-item-count { display: none; }
-        .project-item:hover .project-live { display: none; }
+        .project-more { display: none; font: inherit; line-height: 1; color: var(--text2); background: none; border: 0; border-radius: 4px; padding: 0 5px; cursor: pointer; }
+        .project-more:hover { color: var(--text); background: var(--border); }
+        .project-item:hover .project-more, .project-item.ctx-on .project-more { display: block; }
+        @media (hover: none) { .project-more { display: block; } }
+        .project-item.ctx-on { outline: 1px solid var(--gold); outline-offset: -1px; }
         .project-live {
             width: 7px; height: 7px;
             border-radius: 50%;
@@ -974,6 +960,15 @@
             font-family: inherit;
         }
         .ctx-menu-item:hover { background: var(--border); }
+        /* A project's menu in the list (dashboard-project-menu.js). */
+        .proj-menu { min-width: 230px; padding: 6px 0; }
+        .proj-menu .head { padding: 4px 14px 8px; margin-bottom: 4px; border-bottom: 1px solid var(--border); font-size: 0.7em; color: var(--text2); }
+        .proj-menu .ctx-menu-item { display: flex; gap: 8px; align-items: flex-start; width: 100%; padding: 8px 14px; font-size: 0.8em; text-align: start; background: none; border: 0; }
+        .proj-menu .ctx-menu-item:hover, .proj-menu .ctx-menu-item:focus-visible { background: var(--border); outline: none; }
+        .proj-menu .tick { width: 14px; flex-shrink: 0; color: var(--emerald); font-weight: 700; }
+        .proj-menu small { display: block; max-width: 230px; margin-top: 2px; font-size: 0.88em; color: var(--text2); overflow-wrap: anywhere; }
+        .proj-menu hr { border: 0; border-top: 1px solid var(--border); margin: 4px 0; }
+        .proj-menu .danger { color: var(--pink); }
         .tree-file.ctx-selected, .tree-dir.ctx-selected {
             background: rgba(255, 209, 102, 0.16);
             outline: 1px solid var(--gold);

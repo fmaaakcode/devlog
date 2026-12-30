@@ -43,6 +43,7 @@ import techLineJs from "../assets/tech-line.js" with { type: "text" };
 import dashboardMailAlertJs from "../assets/dashboard-mail-alert.js" with { type: "text" };
 import dashboardCardsJs from "../assets/dashboard-cards.js" with { type: "text" };
 import dashboardCleanupJs from "../assets/dashboard-cleanup.js" with { type: "text" };
+import dashboardProjectMenuJs from "../assets/dashboard-project-menu.js" with { type: "text" };
 import dashboardInboxJs from "../assets/dashboard-inbox.js" with { type: "text" };
 import pageI18nJs from "../assets/page-i18n.js" with { type: "text" };
 import faviconSvg from "../assets/favicon.svg" with { type: "text" };
@@ -84,6 +85,7 @@ export const STATIC_ASSETS: Record<string, Asset> = {
   "dashboard-cleanup.js": { text: dashboardCleanupJs, mime: "application/javascript; charset=utf-8" },
   "dashboard-mail-alert.js": { text: dashboardMailAlertJs, mime: "application/javascript; charset=utf-8" },
   "dashboard-cards.js": { text: dashboardCardsJs, mime: "application/javascript; charset=utf-8" },
+  "dashboard-project-menu.js": { text: dashboardProjectMenuJs, mime: "application/javascript; charset=utf-8" },
   "dashboard-inbox.js": { text: dashboardInboxJs, mime: "application/javascript; charset=utf-8" },
   "page-i18n.js": { text: pageI18nJs, mime: "application/javascript; charset=utf-8" },
   "favicon.svg": { text: faviconSvg, mime: "image/svg+xml" },

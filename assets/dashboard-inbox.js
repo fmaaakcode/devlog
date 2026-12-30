@@ -5,7 +5,7 @@
 // anything as read: that belongs to the session (`-(ask:inbox)`).
 // Styles are inline: dashboard.css sits on its size cap.
 
-import { API, esc, langColors, destructiveHeaders, httpErrorText, localStamp, uiAlert, uiPrompt } from "./dashboard-core.js";
+import { API, esc, langColors, destructiveHeaders, httpErrorText, localStamp, uiAlert, uiConfirm, uiPrompt } from "./dashboard-core.js";
 import { refreshActiveView, summaryInbox, summaryMail, summaryNewsAt } from "./dashboard-data.js";
 import { renderSidebar } from "./dashboard-project.js";
 import { data, activeProject } from "./dashboard-state.js";
@@ -144,16 +144,15 @@ async function openInbox(project) {
 
 // The token header matters for the role route: it sits under /api/project/, which
 // token.ts protects when DEVLOG_REQUIRE_TOKEN=1.
-async function send(path, body) {
-    const project = open.project;
+async function send(project, path, body) {
     try {
         const r = await fetch(`${API}${path}`, { method: "POST", headers: { "Content-Type": "application/json", ...(await destructiveHeaders()) }, body: JSON.stringify(body) });
         if (!r.ok) { await uiAlert(await httpErrorText(r)); return; }
     } catch (e) { await uiAlert(String(e?.message || e)); return; }
     await refreshActiveView();
-    await openInbox(project);
+    if (open) await openInbox(project);   // the role can also change from the list's menu, with no panel up
 }
-const answer = (num, body) => send(`/api/inbox/${encodeURIComponent(open.project)}/${num}`, body);
+const answer = (num, body) => send(open.project, `/api/inbox/${encodeURIComponent(open.project)}/${num}`, body);
 
 export const INBOX_ACTIONS = {
     "open-inbox": (el, e) => { e.stopPropagation(); return openInbox(el.dataset.project); },
@@ -165,7 +164,12 @@ export const INBOX_ACTIONS = {
     },
     "set-role": async (el) => {
         const kind = el.dataset.kind;
-        const desc = kind === "specialist" ? await uiPrompt(tr("inbox.whatJob"), data.projects[open.project]?.role?.desc || "", { title: tr("inbox.specialist") }) : "";
-        if (desc !== null) await send(`/api/project/${encodeURIComponent(open.project)}/role`, { kind, desc });
+        const project = el.dataset.project || open.project;
+        const old = data.projects[project]?.role?.desc || "";
+        const title = `${tr(kind === "specialist" ? "pm.specialist" : "pm.project")} — ${project}`;
+        // Going back to an ordinary project erases the line the user wrote: ask first.
+        if (kind === "project" && old && !(await uiConfirm(tr("pm.wipe", { desc: old }), { title, okText: tr("inbox.makeProject"), danger: false }))) return;
+        const desc = kind === "specialist" ? await uiPrompt(tr("inbox.whatJob"), old, { title }) : "";
+        if (desc !== null) await send(project, `/api/project/${encodeURIComponent(project)}/role`, { kind, desc });
     },
 };
