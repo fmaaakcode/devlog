@@ -2,10 +2,10 @@
 // cross-file functions are explicit imports — a renamed or missing one
 // now fails at load with a visible import error instead of a swallowed
 // TypeError at click time.
-import { data, activeProject, showCompletedPlans, setShowCompletedPlans, setTodosTab, setPlansTab, setHeaderBuilt } from "./dashboard-state.js";
+import { data, activeProject, showCompletedPlans, setShowCompletedPlans, setTodosTab, showDoneTodos, setShowDoneTodos, setPlansTab, setHeaderBuilt } from "./dashboard-state.js";
 import { rescanProject, vulnScan, flashCard, expandHistory, refreshActiveView } from "./dashboard-data.js";
 import { verdictOf } from "./lib-verdict.js";
-import { selectProject, deleteProject, renameProject, importProjectBundle, vulnCache } from "./dashboard-project.js";
+import { toggleVulnOnly, selectProject, deleteProject, renameProject, importProjectBundle, vulnCache } from "./dashboard-project.js";
 import { openSessionsPanel, openModelStatsPanel, killPid, killServer, refreshProcesses, renderActivePlanCard, renderTodosCard, hidePlan, togglePlanUpcoming, renderProject, planExpanded } from "./dashboard-panels.js";
 import { setLogFilter, clearInjectionOverride, toggleInjection, showInjectionContent, switchInjScope, openInjectionPanel, openStandardsPanel, closeInjectionPanel, closeStandardsPanel, openUpdatesPopup, openTargetFile, ignoreTarget } from "./dashboard-tree-ws.js";
 // i18n (#700): UI strings come from the shared dictionary. Imported as
@@ -157,6 +157,8 @@ const ACTIONS = {
     ...CLEANUP_ACTIONS,  // logs of projects gone from disk (dashboard-cleanup.js)
     ...INBOX_ACTIONS,    // messages between projects + the folder's role (dashboard-inbox.js)
     ...PROJECT_MENU_ACTIONS,   // right-click or ⋯ on a project in the list
+    "toggle-vuln-only": () => toggleVulnOnly(),
+    "retry-summary": () => refreshActiveView(),
     "select-project": (el) => selectProject(el.dataset.project),
     "delete-project": (el, e) => { e.stopPropagation(); deleteProject(el.dataset.project); },
     "rename-project": (el, e) => { e.stopPropagation(); renameProject(el.dataset.project); },
@@ -183,6 +185,7 @@ const ACTIONS = {
     // الحالية/القادمة tabs (tasks + plans cards) + plan defer/promote.
     // Each tab switch redraws ITS card only, without the live-update
     // flash — cards are independent; switching one must not reload the rest.
+    "toggle-done-todos": () => { setShowDoneTodos(!showDoneTodos); renderTodosCard(false); },
     "set-todos-tab": (el) => { setTodosTab(el.dataset.key); renderTodosCard(false); },
     "set-plans-tab": (el) => { setPlansTab(el.dataset.key); renderActivePlanCard(activeProject, false); },
     "toggle-plan-upcoming": (el, e) => {
@@ -554,6 +557,22 @@ export function localStamp(ts) {
     if (Number.isNaN(d.getTime())) return String(ts ?? '');
     const p = (n) => String(n).padStart(2, '0');
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+// Day separator for a list whose rows show the hour only (#1587): call the returned
+// function with each row's time, and it answers with a heading when the day changes.
+export function dayRows() {
+    let last = "";
+    const today = localStamp(Date.now()).slice(0, 10);
+    const y = new Date();
+    y.setDate(y.getDate() - 1);
+    const yesterday = localStamp(y).slice(0, 10);
+    return (ts) => {
+        const day = localStamp(ts).slice(0, 10);
+        if (day === last) return "";
+        last = day;
+        const label = day === today ? tr("days.today") : day === yesterday ? tr("days.yesterday") : day;
+        return `<div class="log-day">${esc(label)}</div>`;
+    };
 }
 export const openedTitle = (ts) => ts ? tr("core.openedAt", { ts: localStamp(ts) }) : '';
 export function tagClass(tag) { return tag.replace(/[\s:]+/g, ""); }

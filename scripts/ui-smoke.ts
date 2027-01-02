@@ -18,11 +18,11 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, readFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Subprocess } from "bun";
-import { startServer, waitForServer } from "../test/_helpers";
+import { startServer, stopServer, waitForServer } from "../test/_helpers";
 
 const PORT = 17877;
 const BASE = `http://127.0.0.1:${PORT}`;
-const DEADLINE_MS = 90_000;
+const DEADLINE_MS = 120_000;
 
 // ── Browser discovery ────────────────────────────────────────────────────────
 function findBrowser(): string {
@@ -137,6 +137,8 @@ async function main(): Promise<void> {
   const dataDir = mkdtempSync(join(tmpdir(), "devlog-smoke-"));
   const userDataDir = mkdtempSync(join(tmpdir(), "devlog-smoke-udd-"));
   const now = new Date().toISOString();
+  const older = new Date(Date.now() - 3 * 86_400_000);   // inside the 7 days events stay in the hot store
+  const olderDay = `${older.getFullYear()}-${String(older.getMonth() + 1).padStart(2, "0")}-${String(older.getDate()).padStart(2, "0")}`;
   // The project folder must EXIST: since #1199 (wave 1) POST /api/tags rejects a
   // cwd that is not a real directory with 400, so scenario E's tag post needs a
   // real path — it used to point at a folder that was never created.
@@ -145,7 +147,7 @@ async function main(): Promise<void> {
   writeFileSync(join(dataDir, "projects.json"), JSON.stringify({
     real: { name: "real", path: join(dataDir, "nowhere"), description: "smoke", blueprint: [], language: "TypeScript", framework: "", libraries: [], files: { ts: 1 }, directories: [], totalFiles: 1, lastScan: now },
     // Only a sender for scenario F: a project cannot write to itself.
-    other: { name: "other", path: join(dataDir, "other"), description: "", blueprint: [], language: "", framework: "", libraries: [], files: {}, directories: [], totalFiles: 0, lastScan: now },
+    other: { name: "other", path: join(dataDir, "other"), description: "", blueprint: [], language: "", framework: "", libraries: [{ name: "bad", version: "1.0.0" }], vulnResults: { bad: { icon: "x", status: "vulnerable" } }, files: {}, directories: [], totalFiles: 0, lastScan: now },
   }));
   // Position memory (#486) seed: a change event + a tag stamped with the same
   // file, so scenario D can click the 📍 button and see a non-empty story.
@@ -157,6 +159,8 @@ async function main(): Promise<void> {
     { id: crypto.randomUUID(), project: "real", tag: "bug found", content: "خلل مفتوح", num: 2, timestamp: now },
   ]));
   writeFileSync(join(dataDir, "events.json"), JSON.stringify([
+    { id: crypto.randomUUID(), project: "real", event: "PostToolUse", tool: "Edit", type: "change",
+      file_path: smokeFile, old_string: "z", new_string: "a", session_id: "smoke", timestamp: older.toISOString() },
     { id: crypto.randomUUID(), project: "real", event: "PostToolUse", tool: "Edit", type: "change",
       file_path: smokeFile, old_string: "a", new_string: "b", session_id: "smoke", timestamp: now },
   ]));
@@ -447,12 +451,139 @@ async function main(): Promise<void> {
   }
   console.log("✓ J: top bar and map work from the keyboard, pages fit a phone, a refused copy is told");
 
+  // 3K. Days are named, the list and the dialogs work with real key presses, and a
+  //     dead server is announced (#1587, #1588, #1590). Last: it stops the server.
+  const k = await openDashboard(cdp);
+  const inK = (js: string, what: string) => pollPage<boolean>(cdp, k, `!!(${js})`, v => v, `scenario K (${what})`);
+  const key = async (name: string, code: number, modifiers = 0) => {
+    const text = name === "Enter" ? "\r" : undefined;
+    await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: name, code: name, windowsVirtualKeyCode: code, modifiers, text }, k);
+    await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: name, code: name, windowsVirtualKeyCode: code, modifiers }, k);
+  };
+  const run = (js: string) => evalJson<string>(cdp, k, `(${js}, 'ok')`);
+  await cdp.send("Page.bringToFront", {}, k);
+  await inK(`['#changesList', '#eventsCard'].every(c => { const d = [...document.querySelectorAll(c + ' .log-day')].map(e => e.textContent); return d.length === 2 && d[1] === '${olderDay}' && !/\\d/.test(d[0]); }) && document.querySelector('#cardTags .log-day')`, "day headings");
+
+  // Finished tasks fold under one line, and «none open» is said out loud (#1591).
+  const todoIs = (none: boolean, struck: boolean, what: string) => inK(`(() => { const c = document.getElementById('cardTodos'), b = c.querySelector('[data-action="toggle-done-todos"]');
+    return !!c.querySelector('.todos-none') === ${none} && !!b && c.innerHTML.includes('line-through') === ${struck}; })()`, what);
+  const open = ((await (await fetch(`${BASE}/api/verdicts/real`)).json()) as { todos: { num: number; state: string }[] }).todos.filter(t => t.state === "open").map(t => t.num);
+  const finish = (nums: number[]) => fetch(`${BASE}/api/tags`, { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ cwd: join(dataDir, "nowhere"), entries: nums.map(n => ({ tag: "done", content: `#${n}` })) }) });
+  await finish(open.slice(0, 1));
+  await todoIs(false, false, "one finished task is folded, the open one stays");
+  await finish(open.slice(1));
+  await todoIs(true, false, "no open tasks is said");
+  await run(`document.querySelector('[data-action="toggle-done-todos"]').click()`);
+  await todoIs(true, true, "finished tasks unfold");
+  await run(`document.querySelector('[data-action="toggle-done-todos"]').click()`);
+  await todoIs(true, false, "and fold again");
+
+  // A redrawn card hands the focus to the same button in the new markup (#1597).
+  for (const [name, box] of [["open plan", " "], ["finished plan", "x"]]) await fetch(`${BASE}/api/tags`, { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ cwd: join(dataDir, "nowhere"), entries: [{ tag: "doc:plan", content: `${name}\n# ${name}\n\n## P1: first\n- [${box}] step one\n- [${box}] step two` }] }) });
+  await inK("document.querySelector('#cardActivePlan [data-action=\"toggle-plan\"]') && document.querySelector('[data-action=\"toggle-completed-plans\"]')", "both plans listed");
+  for (const [card, sel] of [["cardTodos", '[data-action="toggle-done-todos"]'], ["cardTodos", '[data-action="set-todos-tab"][data-key="upcoming"]'], ["cardTodos", '[data-action="set-todos-tab"][data-key="current"]'],
+    ["cardTags", '[data-action="set-log-filter"][data-key="tasks"]'], ["cardTags", '[data-action="set-log-filter"][data-key="all"]'],
+    ["cardActivePlan", '[data-action="toggle-completed-plans"]'], ["cardActivePlan", '[data-action="toggle-plan"] [role="button"]']]) {
+    await run(`(() => { window.__old = document.querySelector('#${card} ${sel}'); window.__old.focus(); })()`);
+    await key("Enter", 13);
+    await inK(`!window.__old.isConnected && document.activeElement.matches('#${card} ${sel}')`, `${sel}: focus survives the redraw`);
+  }
+
+  // One project out of many: by name, or by having vulnerable libraries (#1589).
+  const listed = (names: string, what: string) => inK(`[...document.querySelectorAll('.project-item')].map(e => e.dataset.project).sort().join() === '${names}'`, what);
+  const type = (text: string) => run(`(() => { const i = document.getElementById('sideSearch'); i.value = '${text}'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await listed("other,real", "both projects listed");
+  await type("REA");
+  await listed("real", "search by part of a name, any case");
+  await type("");
+  await inK("document.getElementById('sideVuln').textContent.includes('1')", "vulnerable projects counted");
+  await run("document.getElementById('sideVuln').click()");
+  await listed("other", "only the vulnerable one");
+  await type("zzz");
+  await listed("", "no match");
+  await type("");
+  await run("document.getElementById('sideVuln').click()");
+  await listed("other,real", "everything back");
+
+  await inK("document.querySelector('.project-item[data-project=\"other\"] .project-item-name')", "the list");
+  await run("document.querySelector('.project-item[data-project=\"other\"] .project-item-name').focus()");
+  await key("Enter", 13);
+  await inK("location.hash.includes('other') && document.activeElement.closest('.project-item')?.dataset.project === 'other' && document.activeElement.getAttribute('aria-current') === 'true'", "Enter opens a project and keeps the row");
+
+  const inside = "document.activeElement.closest('[role=\"dialog\"][aria-modal=\"true\"][aria-label]')";
+  for (const [action, shell] of [["open-injection-panel", "#injModal.open"], ["open-standards-panel", "#stdModal.open"], ["open-notify-panel", "#notifyModal.open"], ["open-mail-alert", ".inj-modal-bg.open"], ["open-model-stats", "#modelStatsModal"], ["open-inbox", ".inj-modal-bg.open"], ["open-sessions", "#sessionsModal"]]) {
+    const opener = action === "open-model-stats" ? "[data-menu=\"menuProject\"]" : action === "open-inbox" ? "#hdr-inbox" : action === "open-sessions" ? "#hdr-sessions" : "[data-menu=\"menuSettings\"]";
+    await run(`(() => { const b = document.querySelector('${opener}'); b.style.display = 'inline-flex'; b.focus(); document.querySelector('[data-action="${action}"]').click(); })()`);
+    await inK(`document.querySelector('${shell}') && ${inside}`, `${action}: focus goes in`);
+    await key("Tab", 9, 8);
+    await key("Tab", 9);
+    await key("Tab", 9);
+    await inK(inside, `${action}: Tab stays in`);
+    await key("Escape", 27);
+    await inK(`!document.querySelector('${shell}') && document.activeElement === document.querySelector('${opener}')`, `${action}: Escape closes, focus returns`);
+  }
+
+  // A closed <details> is no place for Tab to end (#1594).
+  await run(`(document.querySelector('[data-menu="menuSettings"]').focus(), document.querySelector('[data-action="open-notify-panel"]').click())`);
+  await inK("document.querySelector('#notifyModal.open #notifyBody')?.children.length", "alerts loaded");
+  // «Advanced» is drawn only once a channel is set up: a stand-in of the same shape.
+  await run("document.getElementById('notifyBody').insertAdjacentHTML('beforeend', '<details><summary>advanced</summary><button>hidden</button></details>')");
+  await run("document.querySelector('#notifyModal .inj-close').focus()");
+  await key("Tab", 9, 8);
+  await inK("document.activeElement.matches('#notifyModal summary')", "Shift+Tab reaches the last item");
+  await key("Tab", 9);
+  await inK("document.activeElement.matches('#notifyModal .inj-close')", "Tab wraps to the first");
+  await key("Escape", 27);
+
+  // Escape inside a top menu goes back to its button (#1595).
+  await run(`(() => { const b = document.querySelector('[data-menu="menuSettings"]'); b.focus(); b.click(); document.querySelector('#menuSettings button').focus(); })()`);
+  await key("Escape", 27);
+  await inK("document.activeElement.dataset.menu === 'menuSettings' && !document.querySelector('.tb-menu.open')", "Escape in a menu returns to its button");
+
+  // Files are reached with the arrows and show their preview (#1596).
+  await run("document.querySelector('.project-item[data-project=\"real\"]').click()");
+  await inK("location.hash.includes('real') && document.querySelector('#cardTree .tree-dir') && document.querySelector('#cardTree .tree-file')", "the tree");
+  await run("[...document.querySelectorAll('#cardTree .tree-dir')].at(-1).focus()");
+  await key("ArrowDown", 40);
+  await inK("document.activeElement.matches('.tree-file') && document.getElementById('filePopup').style.display === 'block'", "arrow to a file, preview shown");
+  await key("Escape", 27);
+  await inK("document.getElementById('filePopup').style.display === 'none'", "Escape hides the preview");
+
+  // A slow file story shows at once, and never lands on another project (#1593).
+  await run("(() => { const f = window.fetch; window.fetch = async (u, o) => { if (String(u).includes('/api/file-story')) { await new Promise(r => setTimeout(r, 1200)); window.__late = (window.__late || 0) + 1; } return f(u, o); }; })()");
+  const story = "document.querySelector('#changesList .ch-story').click()";
+  await inK("document.querySelector('#changesList .ch-story')", "changes listed");
+  await run(story);
+  await inK("document.querySelector('#fileStoryOverlay [role=\"status\"]') && !window.__late", "loading is shown before the answer");
+  await key("Escape", 27);
+  await inK("window.__late === 1", "the answer arrived after closing");
+  await run(story);
+  await run("document.querySelector('.project-item[data-project=\"other\"]').click()");
+  await inK("window.__late === 2", "the answer arrived after switching");
+  await Bun.sleep(400);
+  await inK("!document.getElementById('fileStoryOverlay')", "a late story is dropped");
+
+  const failed = await openDashboard(cdp, ["*/api/projects-summary"]);
+  await pollPage<boolean>(cdp, failed, "!!document.querySelector('#projectListActive [data-action=\"retry-summary\"]')", v => v, "scenario K (a list that did not load says so)");
+
+  await inK("!document.getElementById('offlineBar')", "no notice while connected");
+  await stopServer(server);
+  await inK("document.getElementById('offlineBar')?.getAttribute('role') === 'status' && getComputedStyle(document.getElementById('statsNumbers')).opacity === '0.5'", "outage announced, numbers dimmed");
+  const revived = startServer(dataDir, PORT);
+  killAtExit.push(() => { try { revived.kill(); } catch { /* dead */ } });
+  await waitForServer(BASE);
+  await run("document.querySelector('#offlineBar button')?.click()");
+  await inK("!document.getElementById('offlineBar') && !document.getElementById('viewErrorBar') && getComputedStyle(document.getElementById('statsNumbers')).opacity === '1'", "back to live");
+  console.log("✓ K: days named, list and dialogs work by keyboard, a dead server is announced and recovered from");
+
   // 4. Teardown.
   clearTimeout(hardDeadline);
   cdp.close();
   try { browser.kill(); } catch { /* dead */ }
-  try { server.kill(); } catch { /* dead */ }
-  await Promise.race([Promise.allSettled([browser.exited, server.exited]), Bun.sleep(3000)]);
+  try { revived.kill(); } catch { /* dead */ }
+  await Promise.race([Promise.allSettled([browser.exited, revived.exited]), Bun.sleep(3000)]);
   rmSync(dataDir, { recursive: true, force: true });
   try { rmSync(userDataDir, { recursive: true, force: true }); } catch { /* browser may still hold files on Windows */ }
   console.log("✓ ui-smoke: all scenarios proved");

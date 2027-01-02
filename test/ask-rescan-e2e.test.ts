@@ -18,7 +18,7 @@ import type { Subprocess } from "bun";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startServer, stopServer, waitForServer, runHook as runHookRaw, HOOK_STATE_DIR } from "./_helpers";
+import { startServer, stopServer, waitForServer, runHook as runHookRaw, blockReason, HOOK_STATE_DIR } from "./_helpers";
 
 const TEST_PORT = 17863;
 const TURN_STATE_DIR = join(HOOK_STATE_DIR, "turn-state");
@@ -62,7 +62,7 @@ describe("multi-occurrence ask scan (E2E)", () => {
     // Hook #1: the original ask serves and blocks.
     const tx1 = writeTranscript(projDir, "T1", ["looking back\n\n-(ask:search) first attempt"]);
     const first = await runHookRaw(TEST_PORT, { cwd: projDir, session_id: sid, transcript_path: tx1, stop_hook_active: false });
-    expect(JSON.parse(first.out.trim()).reason).toContain("[devlog recall]");
+    expect(blockReason(first)).toContain("[devlog recall]");
 
     // Hook #2: the continuation carries a CORRECTED ask after the original —
     // the old first-match scan saw only the served original and went silent.
@@ -101,10 +101,10 @@ describe("multi-occurrence ask scan (E2E)", () => {
     ]);
     // Run 1 serves the first target (blockContinue exits per serve)…
     const first = await runHookRaw(TEST_PORT, { cwd: projDir, session_id: sid, transcript_path: tx, stop_hook_active: false });
-    expect(JSON.parse(first.out.trim()).reason).toContain("[devlog closed]");
+    expect(blockReason(first)).toContain("[devlog closed]");
     // …and run 2 (the continuation) picks up the SECOND, previously masked one.
     const second = await runHookRaw(TEST_PORT, { cwd: projDir, session_id: sid, transcript_path: tx, stop_hook_active: true });
-    expect(JSON.parse(second.out.trim()).reason).toContain("[devlog closed]");
+    expect(blockReason(second)).toContain("[devlog closed]");
     // A third run finds nothing unserved — no loop.
     const third = await runHookRaw(TEST_PORT, { cwd: projDir, session_id: sid, transcript_path: tx, stop_hook_active: true });
     expect(third.out).not.toContain("[devlog closed]");

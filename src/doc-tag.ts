@@ -8,7 +8,7 @@
 // the /api/tags response (same turn) and the next SessionStart.
 
 import type { DevLogData } from "./types";
-import { appendDoc, writeDoc } from "./doc-store";
+import { appendDoc, HalfSavedError, writeDoc } from "./doc-store";
 import { pathsEqual } from "./path-utils";
 import { pushRejection } from "./tags-service";
 import { registerPlan } from "./plan-sync";
@@ -46,7 +46,7 @@ export async function handleDocTag(
     // truth as the rendered .md/.html.
     // A plan already tracked is updated even when the new body has no checkboxes:
     // skipping it left the removed steps open forever, with no line to tick.
-    if (result.type === "plan" && (result.steps.length > 0 || data.plans.some(p => pathsEqual(p.file_path, result.mdPath)))) {
+    if (result.type === "plan" && (result.steps.some(s => !s.sample) || data.plans.some(p => pathsEqual(p.file_path, result.mdPath)))) {
       registerPlan(data, project, result.slug, result.steps, result.mdPath);
     }
     // The same name written as another type is no plan any more: its open steps
@@ -74,8 +74,14 @@ export async function handleDocTag(
     const why = (e as Error)?.message || String(e);
     console.error(`[/api/tags doc] error:`, why);
     const name = rawContent.split(/\r?\n/)[0].trim().slice(0, 60);
+    if (e instanceof HalfSavedError) {
+      pushRejection(data, project, "doc-half-saved", L(
+        `\`-(${entry.tag}) ${name}\`: the text WAS saved, its page or the document list was not (${why}). Do NOT re-emit it: DevLog completes it with the next document written here. Tell the user.`,
+        `\`-(${entry.tag}) ${name}\`: النص حُفظ، ولم تُحفظ صفحته أو قائمة المستندات (${why}). لا تعد إرساله: يكمله DevLog مع أول مستند يُكتب هنا. أخبر المستخدم.`));
+      return;
+    }
     pushRejection(data, project, "doc-failed", L(
-      `\`-(${entry.tag}) ${name}\` was NOT written: ${why}. The document does not exist — fix the cause and re-emit it.`,
-      `\`-(${entry.tag}) ${name}\` لم يُكتَب: ${why}. المستند غير موجود — عالج السبب وأعد إصداره.`));
+      `\`-(${entry.tag}) ${name}\` was NOT written: ${why}. Nothing changed on disk — fix the cause and re-emit it.`,
+      `\`-(${entry.tag}) ${name}\` لم يُكتَب: ${why}. لم يتغيّر شيء على القرص — عالج السبب وأعد إصداره.`));
   }
 }

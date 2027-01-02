@@ -10,7 +10,8 @@ export function fencedLines(lines: string[]): Set<number> {
   lines.forEach((l, i) => {
     const m = l.match(/^\s*(`{3,}|~{3,})(.*)$/);
     if (!m) return;
-    if (!open) open = { mark: m[1], at: i };
+    // «```x``` is code» is a sentence: a backtick fence has no backtick after its mark.
+    if (!open) { if (m[1][0] === "~" || !m[2].includes("`")) open = { mark: m[1], at: i }; }
     else if (m[1][0] === open.mark[0] && m[1].length >= open.mark.length && !m[2].trim()) {
       for (let k = open.at; k <= i; k++) inside.add(k);
       open = null;

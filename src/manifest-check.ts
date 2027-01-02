@@ -51,6 +51,12 @@ export function parseCargoManifest(text: string): ManifestState {
   return { edition: pin("edition"), version: pin("rust-version") };
 }
 
+/** The two places a Cargo.toml sets its edition, in order: the package, the workspace. */
+function cargoEditions(text: string): unknown[] | null {
+  const toml = parseToml(text);
+  return toml && [tomlTable(toml.package).edition, tomlTable(tomlTable(toml.workspace).package).edition];
+}
+
 /** The text to judge for a write to a build file. A whole write is judged as it is;
  *  an edit by what it writes — unless it moves the edition without spelling the
  *  field out (`2024` → `2021`), which only the resulting file shows. */
@@ -66,8 +72,17 @@ export function judgedManifestText(
   for (const e of edits) {
     if (e.old_string) after = e.replace_all ? after.replaceAll(e.old_string, () => e.new_string ?? "") : after.replace(e.old_string, () => e.new_string ?? "");
   }
-  const edition = (t: string) => (manifestKind(filePath) === "cargo" ? parseCargoManifest(t) : parseCppManifest(t)).edition;
-  return edition(after) === edition(before) ? written : after;
+  if (manifestKind(filePath) === "cargo") {
+    // The result says which table a line belongs to; the edit alone does not, and a field
+    // called `edition` under [package.metadata.…] was taken for the package's.
+    const now = cargoEditions(after), was = cargoEditions(before);
+    if (now) {
+      const moved = now.find((e, i) => typeof e === "string" && e !== was?.[i]);
+      return moved !== undefined ? `edition = ${JSON.stringify(moved)}` : parseCargoManifest(written).edition ? "" : written;
+    }
+    return written;
+  }
+  return parseCppManifest(after).edition === parseCppManifest(before).edition ? written : after;
 }
 
 /** The C++ standard a build file pins, mirroring scanner.ts's detectRuntime:

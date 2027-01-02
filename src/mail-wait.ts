@@ -15,7 +15,7 @@
 //   • the text asks for one line to the user and nothing else until they answer.
 
 import { clipUnits } from "./text-clip";
-import { getEffectiveConfig, sessionBaseline, trimInjectionsLog } from "./inject";
+import { getEffectiveConfig, sessionBaseline, trimInjectionsLog, WAKE_TYPE, WAKE_WINDOW_MS } from "./inject";
 import { currentLang } from "./i18n";
 import { type Arrival, arrivals } from "./inbox";
 import { errands, errandText, hasErrandRules, isQuiet, markCarried } from "./standing-orders";
@@ -23,9 +23,7 @@ import type { DevLogData, InjectionEntry } from "./types";
 
 const L = (en: string, ar: string): string => (currentLang() === "ar" ? ar : en);
 
-export const WAKE_TYPE = "MailWake";
 export const WAKES_PER_HOUR = 6;
-const HOUR_MS = 3_600_000;
 const SHOWN = 3;
 const CLIP = 200;
 
@@ -38,16 +36,18 @@ const wakes = (data: DevLogData, project: string): number[] =>
 export function wakeText(data: DevLogData, project: string, sessionId: string, floor: number, now = Date.now()): string {
   if (!isWatched(data, project)) return "";
   const past = wakes(data, project);
-  if (past.filter(t => now - t < HOUR_MS).length >= WAKES_PER_HOUR) return "";
+  if (past.filter(t => now - t < WAKE_WINDOW_MS).length >= WAKES_PER_HOUR) return "";
   const since = Math.max(sessionBaseline(data, project, sessionId) || floor, ...past);
   const work = errandText(data, project);
   const acting = new Set(errands(data, project).map(e => e.m.id));
-  const mail = arrivals(data, project, since).filter(a => !acting.has(a.id));
+  // Quiet news is neither a reason to wake nor part of what is told: it took the three
+  // places, and the news that woke the session was only counted.
+  const mail = arrivals(data, project, since).filter(a => !acting.has(a.id) && !isQuiet(data, project, a.id));
   if (work) {
     return [L("[DevLog] ✉ Not an error: this arrived while the user was silent.", "[DevLog] ✉ ليس خطأ: وصل هذا والمستخدم لم يكتب شيئًا الآن."), work,
       ...(mail.length ? [L("Also arrived — only mention it, do nothing about it:", "ووصل أيضًا، اذكره فقط ولا تعمل به شيئًا:"), ...mail.slice(0, SHOWN).map(describe)] : [])].join("\n");
   }
-  if (getEffectiveConfig(data, project).mailAlert !== "now" || mail.every(a => isQuiet(data, project, a.id))) return "";
+  if (getEffectiveConfig(data, project).mailAlert !== "now" || !mail.length) return "";
   return compose(mail);
 }
 
@@ -65,6 +65,7 @@ function describe(a: Arrival): string {
     return a.version ? L(`- your report${num} to ${a.from} is fixed and out in ${a.version}: «${text}»`, `- بلاغك${num} إلى ${a.from} أُصلح وصدر في ${a.version}: «${text}»`)
       : L(`- ${a.from} fixed your report${num}, not released yet: «${text}»`, `- ${a.from} أصلح بلاغك${num}، ولم يصدر بعد: «${text}»`);
   }
+  if (a.kind === "undone") return L(`- ${a.from} took back its acceptance of your report${num}: «${text}»`, `- ${a.from} تراجع عن قبول بلاغك${num}: «${text}»`);
   if (a.kind === "withdrawn") return L(`- ${a.from} accepted your report${num}, then dropped it: «${text}»`, `- ${a.from} قبل بلاغك${num} ثم أسقطه: «${text}»`);
   return L(`- ${a.from} ${a.kind} your report${num}: «${text}»`, `- ${a.from} ${a.kind === "accepted" ? "قبل" : "رفض"} بلاغك${num}: «${text}»`);
 }

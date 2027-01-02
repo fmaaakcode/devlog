@@ -14,7 +14,7 @@ import type { Subprocess } from "bun";
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startServer, stopServer, waitForServer, runHook as runHookRaw, HOOK_STATE_DIR } from "./_helpers";
+import { startServer, stopServer, waitForServer, runHook as runHookRaw, blockReason, HOOK_STATE_DIR } from "./_helpers";
 
 const TEST_PORT = 17861;
 const TURN_STATE_DIR = join(HOOK_STATE_DIR, "turn-state");
@@ -110,7 +110,7 @@ describe("on-demand pull re-serve semantics (E2E)", () => {
     try {
       // Turn 1 → serves the rust standard.
       const first = await run("T1", false);
-      expect(JSON.parse(first.out.trim()).reason).toContain("[devlog standards]");
+      expect(blockReason(first)).toContain("[devlog standards]");
 
       // SAME turn (T1, continuation) → already served → suppressed (no loop).
       const same = await run("T1", true);
@@ -118,7 +118,7 @@ describe("on-demand pull re-serve semantics (E2E)", () => {
 
       // NEW user turn (T2) → the old session dedup muted this forever; now it serves.
       const second = await run("T2", false);
-      expect(JSON.parse(second.out.trim()).reason).toContain("[devlog standards]");
+      expect(blockReason(second)).toContain("[devlog standards]");
     } finally {
       rmSync(stdDir, { recursive: true, force: true });
     }

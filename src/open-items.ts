@@ -138,10 +138,27 @@ export const CLOSURE_TAGS = new Set(Object.keys(CLOSER_KINDS));
  * `#N` in trailing prose (`-(done) #5 — same root as bug #11, see PR #312`) does
  * NOT include #11/#312 — that would silently lose an unrelated open item (R4
  * code-quality F3). Shared by closedNums (below) and closed-items (#409).
+ * A run holding a broken number names nothing at all (brokenNumRef).
  */
 export function leadingNums(content: string): number[] {
+  if (brokenNumRef(content)) return [];
   const prefix = (content || "").match(/^(?:\s*#\d+)+/);
   return prefix ? [...prefix[0].matchAll(/#(\d+)/g)].map(m => parseInt(m[1], 10)) : [];
+}
+
+/** What follows a number's digits when it is not a whole number: one rule for
+ *  every `#N` reader (closers, `⟲ #N`, a story's lead). */
+export const BROKEN_NUM_END = String.raw`(?!\d)(?:[\p{L}\p{N}_]|[.,،\-–/]\p{N})`;
+const BROKEN_NUM_RE = new RegExp(String.raw`^(?:\s*#\d+(?!\d))*\s*(#\d+${BROKEN_NUM_END}\S*)`, "u");
+
+/**
+ * The first reference in the leading run that is not a whole number (`#1abc`,
+ * `#1.5`, `#1-3`), or null. Reading only its digits closed item #1 on a typo and
+ * let a release ship over it, so the whole run is refused instead of guessed at.
+ * Punctuation that ends a word (`#1.`, `#1:`, `#1 — …`) is not part of a number.
+ */
+export function brokenNumRef(content: string): string | null {
+  return (content || "").match(BROKEN_NUM_RE)?.[1] ?? null;
 }
 
 /** The numbers a STORED closer closes: its recorded `closes`, else (older rows)
@@ -158,6 +175,13 @@ export function closerNums(t: { content: string; closes?: number[] }): number[] 
 export function singleHashNum(content: string): number | null {
   const m = (content || "").match(/^#?\s*(\d+)\s*$/);
   return m ? parseInt(m[1], 10) : null;
+}
+
+/** Every number a closer being WRITTEN names, in either accepted form: the leading
+ *  `#N #M` run, or the whole content as one bare `12`. */
+export function closerRefs(content: string): number[] {
+  const bare = singleHashNum(content);
+  return bare !== null ? [bare] : leadingNums(content);
 }
 
 /**
@@ -201,11 +225,11 @@ export function inflightClosures(entries: { tag: string; content?: string }[]): 
     // `-(bug fix) #12 same root as #13` must not count #13 as closed — the
     // server-side release guard read it that way and let a release through
     // with #13 still open.
-    const nums = leadingNums(String(e.content || ""));
-    if (!nums.length) continue;
-    if (e.tag === "upcoming") { for (const n of nums) deferred.add(n); continue; }
+    const content = String(e.content || "");
+    // A bare `12` closes but does not defer: `-(upcoming) 12` opens an item called «12».
+    if (e.tag === "upcoming") { for (const n of leadingNums(content)) deferred.add(n); continue; }
     if (!CLOSURE_TAGS.has(e.tag)) continue;
-    for (const n of nums) {
+    for (const n of closerRefs(content)) {
       let verbs = byNum.get(n);
       if (!verbs) { verbs = new Set<string>(); byNum.set(n, verbs); }
       verbs.add(e.tag);
@@ -220,6 +244,18 @@ export function inflightClosures(entries: { tag: string; content?: string }[]): 
     },
     deferred,
   };
+}
+
+/** The rows of /api/open-items a release must still wait for once this response's own
+ *  closers and deferrals land. Security is never deferrable; a plan step is closed by
+ *  the todo verbs and deferred alone, its siblings stay (#806). */
+export function openAfterReply<T extends { num?: number; tag: string; upcoming?: boolean }>(
+  items: T[], entries: { tag: string; content?: string }[],
+): T[] {
+  const { closes, deferred } = inflightClosures(entries);
+  return items.filter(it => !it.upcoming
+    && !closes(it.num, it.tag === "plan-step" ? "todo" : it.tag)
+    && (SECURITY_OPEN_TAGS.has(it.tag) || it.num === undefined || !deferred.has(it.num)));
 }
 
 // Orphan closure GC (#230) lives in ./orphan-closures — extracted under the

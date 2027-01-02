@@ -81,8 +81,9 @@ export async function manifestStamps(root: string, statMs: StatMs = fileMtime, l
  *  out of reach (an unplugged drive deleted nothing). */
 export async function changedStamp(root: string, stamps: Record<string, number>, statMs: StatMs = fileMtime): Promise<string | null> {
   if ((await statMs(root)) === null) return null;
-  // The walk is paid only by a project the scan knew to be .NET.
-  const now = await manifestStamps(root, statMs, listDirSafe, Object.keys(stamps).some(isNugetPath) ? findNugetFiles(root) : []);
+  // The whole tree, for every project: a first .csproj in a deep folder makes a project
+  // .NET, and only looking finds it (57 projects took 50 ms together, every 5 minutes).
+  const now = await manifestStamps(root, statMs);
   return [...Object.keys(now), ...Object.keys(stamps)].find(k => now[k] !== stamps[k]) ?? null;
 }
 

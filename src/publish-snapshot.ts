@@ -25,9 +25,10 @@ export interface SnapshotPlan {
   same: number;
 }
 
-/** Paths never carried into the snapshot even when git would list them. */
+/** Paths never carried into the snapshot even when git would list them. An environment
+ *  file holds secrets wherever it sits: `backend/.env` is as private as the root's. */
 export const NEVER_SHIP: ReadonlyArray<RegExp> = [
-  /^\.devlog(?:\/|$)/, /^\.devlog-data(?:-backups)?(?:\/|$)/, /^\.env(?:\.|$)/, /^\.claude(?:\/|$)/,
+  /^\.devlog(?:\/|$)/, /^\.devlog-data(?:-backups)?(?:\/|$)/, /(?:^|\/)\.env(?:[./]|$)/i, /^\.claude(?:\/|$)/,
 ];
 
 export function shippable(rel: string): boolean {

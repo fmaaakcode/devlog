@@ -66,16 +66,16 @@
 - `/api/cleanup-orphans` — purge store data for an explicit list of orphan names; registered names are refused (POST, audited, token-gated when enabled)
 
 ## Plans (`routes-plan.ts`)
-- `/api/plan` — register/upsert a doc:plan (POST)
+- `/api/plan` — register/upsert a doc:plan, body `{ cwd, file_path, content }`; a missing or blank `file_path`/`content` is refused with 400 (POST)
 - `/api/plan/:id` — hide a plan (DELETE, token-gated when enabled)
-- `/api/plan/:id/upcoming` — defer a plan to «قادمة» or promote it back, body `{ upcoming: boolean }` (POST, token-gated when enabled)
+- `/api/plan/:id/upcoming` — defer a plan to «قادمة» or promote it back, body `{ upcoming: boolean }` (empty = defer; anything else is refused with 400) (POST, token-gated when enabled)
 - `/api/changelog/since-last-release` — changelog JSON/markdown (GET)
 
 ## Standards / reports (`routes-standards.ts`)
 - `/api/projects-summary` — lightweight per-project metadata + counts (GET; avoids full `/api/data`)
 - `/api/open-items` — still-open numbered items, the release guard (GET)
 - `/api/verdicts/:project` — per-item open/closed verdicts (todos/bugs/security) the dashboard cards render from; same resolvers as open-items (GET)
-- `/api/closed-items` — closed items with when/how (GET; `?num=N` for one, else 10 most recent) — powers `-(ask:closed)`
+- `/api/closed-items` — closed items with when/how (GET; `?num=N` for one, else the 10 most recent, `&limit=N` up to 100) — powers `-(ask:closed)`
 - `/api/standards` — the standards catalog (GET)
 - `/api/rule-telemetry` — rule-effectiveness telemetry sink: gate hooks POST fire/ack/pass/adopt decisions, server stamps + appends JSONL (POST)
 - `/api/dep-freshness` — dependency-freshness verdicts (GET)

@@ -12,8 +12,10 @@ export interface CodexOpenItem { num: number; tag: string; content: string; upco
 const MAX_ITEMS = 20;
 const MAX_CHARS = 300;
 
-/** The addendum for SessionStart. Deferred items are only counted. */
-export function codexSessionNote(items: CodexOpenItem[], skillDir: string, ar: boolean): string {
+/** The addendum for SessionStart. Deferred items are only counted. `null` = the list
+ *  did not arrive, which is not the same as having nothing open. */
+export function codexSessionNote(list: CodexOpenItem[] | null, skillDir: string, ar: boolean): string {
+  const items = list ?? [];
   const active = items.filter(i => !i.upcoming);
   const later = items.length - active.length;
   const lines = active.slice(0, MAX_ITEMS).map(i => {
@@ -22,19 +24,21 @@ export function codexSessionNote(items: CodexOpenItem[], skillDir: string, ar: b
   });
   const rest = active.length - lines.length;
   if (rest > 0) lines.push(ar ? `- …و${rest} أخرى` : `- …and ${rest} more`);
-  if (!active.length) lines.push(ar ? "لا شيء." : "None.");
+  if (list && !active.length) lines.push(ar ? "لا شيء." : "None.");
   if (later) lines.push(ar ? `(و${later} مؤجلة)` : `(plus ${later} deferred)`);
+  const open = list
+    ? `${ar ? "العناصر المفتوحة الآن بنصوصها (لا تطلب `-(ask:open)` لمعرفتها):" : "Open items right now, in full (no need for `-(ask:open)`):"}\n${lines.join("\n")}`
+    : ar ? "تعذّرت قراءة قائمة العناصر المفتوحة الآن، فلا تعتبرها فارغة. اطلبها بـ`-(ask:open)` إن احتجتها."
+      : "The list of open items could not be read right now; do not take it for empty. Ask with `-(ask:open)` if you need it.";
   return ar
     ? `<devlog-codex>
-العناصر المفتوحة الآن بنصوصها (لا تطلب \`-(ask:open)\` لمعرفتها):
-${lines.join("\n")}
+${open}
 
 أوامر \`-(ask:…)\` تُجاب بعد أن ينتهي ردك، لا أثناءه. إن احتجت الجواب قبل العمل فاكتب الأمر وأنهِ ردك فورًا، وسيصلك الجواب لتكمل. لا تكتبها ثم تتابع العمل، ولا تبحث عن بيانات DevLog في القرص.
 التاقات في آخر الرد فقط. الصياغة الدقيقة عند الحاجة: ${skillDir}
 </devlog-codex>`
     : `<devlog-codex>
-Open items right now, in full (no need for \`-(ask:open)\`):
-${lines.join("\n")}
+${open}
 
 \`-(ask:…)\` commands are answered AFTER your reply ends, not during it. If you need the answer before working, write the command and end the reply at once; the answer arrives and you continue. Never write one and keep working, and never search the disk for DevLog's data.
 Tags go at the end of the reply only. Exact syntax when needed: ${skillDir}

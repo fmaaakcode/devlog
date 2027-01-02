@@ -85,6 +85,33 @@ describe("plan steps with the same text", () => {
     expect(await p.md()).toBe("- [ ] Run tests\n- [x] Run tests");
   });
 
+  // A dropped step's line is gone from the file, so a line that is there belongs to an
+  // open or done twin first. Matched in file order, the open step lost its number and its
+  // place in the log while its box stayed in the document (external review, batch 56 #3).
+  for (const [name, plan, left] of [
+    ["in one phase", "Check\n### P1\n- [ ] Verify\n- [ ] Verify", [2]],
+    ["among three", "Check\n### P1\n- [ ] Verify\n- [ ] Verify\n- [ ] Verify", [2, 3]],
+    ["in two phases, then moved to a third", "Check\n### P1\n- [ ] Verify\n### P2\n- [ ] Verify", [2]],
+  ] as Array<[string, string, number[]]>) test(`an append keeps the open twin of a dropped step: ${name}`, async () => {
+    const p = await project(`twin-drop-append-${name.length}`);
+    await p.send(["doc:plan", plan]);
+    await p.send(["dropped", "#1"]);
+    if (name.includes("moved")) await p.send(["doc:plan", "Check\n### P3\n- [ ] Verify"]);
+    await p.send(["doc:update", "Check\n- [ ] Next"]);
+    expect(await p.open()).toEqual([...left, Math.max(...left) + 1]);
+    const r = await p.send(["done", `#${left[0]}`]);
+    expect(r.closed).toEqual([{ num: left[0], text: "Verify" }]);
+    expect(await p.md()).toContain("- [x] Verify");
+  });
+
+  test("the whole document sent again does not revive the dropped twin", async () => {
+    const p = await project("twin-drop-resend"), plan = "Check\n### P1\n- [ ] Verify\n- [ ] Verify";
+    await p.send(["doc:plan", plan]);
+    await p.send(["dropped", "#1"]);
+    await p.send(["doc:plan", plan]);
+    expect(await p.open()).toEqual([2]);
+  });
+
   test("undo removes one step and one line", async () => {
     const p = await project("twin-undo");
     await p.send(["doc:plan", TWINS]);
@@ -223,5 +250,54 @@ describe("older history and other surfaces", () => {
       expect(res.unresolvedRefs).toBe(1);
     }
     expect(await p.open()).toEqual([1]);
+  });
+});
+
+// Each plan used to be tried for a text match AND for the phase code in the text before
+// the next plan was looked at: `-(dropped) Review P1 notes` deleted every P1 step of an
+// earlier plan and left the step it named open (external review, batch 56 #1).
+describe("text that names an item is never read as a phase", () => {
+  const FIRST = "first\n### P1\n- [ ] One\n- [ ] Two", SECOND = "second\n### P2\n- [ ] Review P1 notes\n- [ ] Move P1 into P2";
+  const plans = async (p: Awaited<ReturnType<typeof project>>) => (await p.data()).plans
+    .map(x => [x.title, ...x.steps.map(s => s.completed ? "done" : s.dropped ? "dropped" : "open")]).sort();
+  const firstMd = async (p: Awaited<ReturnType<typeof project>>) =>
+    readFileSync((await p.data()).plans.find(x => x.title === "first")?.file_path ?? "", "utf8");
+
+  for (const [verb, state] of [["dropped", "dropped"], ["done", "done"]] as const) {
+    test(`-(${verb}) a step of a later plan, sent twice`, async () => {
+      const p = await project(`phase-text-${verb}`);
+      await p.send(["doc:plan", FIRST]);
+      await p.send(["doc:plan", SECOND]);
+      await p.send([verb, "Review P1 notes"]);
+      expect(await plans(p)).toEqual([["first", "open", "open"], ["second", state, "open"]]);
+      await p.send([verb, "Review P1 notes"]);   // already closed: still that step's name
+      expect(await plans(p)).toEqual([["first", "open", "open"], ["second", state, "open"]]);
+      expect(await firstMd(p)).toContain("- [ ] One");
+      expect(await firstMd(p)).toContain("- [ ] Two");
+    });
+  }
+
+  test("a step naming two phases closes without an «ambiguous» refusal", async () => {
+    const p = await project("phase-two");
+    await p.send(["doc:plan", FIRST]);
+    await p.send(["doc:plan", SECOND]);
+    expect((await p.send(["done", "Move P1 into P2"])).rejections).toEqual([]);
+    expect(await plans(p)).toEqual([["first", "open", "open"], ["second", "open", "done"]]);
+  });
+
+  test("a todo whose words mention a phase closes alone", async () => {
+    const p = await project("phase-todo");
+    await p.send(["doc:plan", FIRST]);
+    await p.send(["todo", "Review P1 notes"]);
+    await p.send(["done", "Review P1 notes"]);
+    expect(await p.open()).toEqual([1, 2]);
+  });
+
+  test("the phase code itself still closes its phase", async () => {
+    const p = await project("phase-bare");
+    await p.send(["doc:plan", SECOND]);
+    await p.send(["doc:plan", FIRST]);
+    await p.send(["done", "P1"]);
+    expect(await plans(p)).toEqual([["first", "done", "done"], ["second", "open", "open"]]);
   });
 });

@@ -19,12 +19,20 @@ import type { VersionReject, VersionUpdate } from "./version-writer";
 import type { BumpRecord } from "./types";
 
 type Compare = (a: string, b: string) => number;
-type RcEncoding = "utf8" | "utf8-bom" | "utf16le" | "utf16le-bom";
+type RcEncoding = "bytes" | "utf8" | "utf8-bom" | "utf16le" | "utf16le-bom";
 
 // Visual Studio saves .rc as UTF-16LE (with BOM) by default; MinGW/hand-written
 // ones are ASCII. Decoding UTF-16 as UTF-8 and writing it back would destroy
 // the file, so the encoding is detected and the write re-encodes in kind.
+// An old code page (1252, 1256…) names no encoding DevLog could detect, and as UTF-8 its
+// letters came back as «�», undo included. What does not survive the round trip is read
+// one byte per character instead: the version rows are ASCII, the rest stays as it was.
 export function decodeRc(bytes: Uint8Array): { text: string; enc: RcEncoding } {
+  const read = decodeKnown(bytes);
+  return Buffer.from(encodeRc(read.text, read.enc)).equals(bytes) ? read : { text: Buffer.from(bytes).toString("latin1"), enc: "bytes" };
+}
+
+function decodeKnown(bytes: Uint8Array): { text: string; enc: RcEncoding } {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return { text: Buffer.from(bytes.subarray(2)).toString("utf16le"), enc: "utf16le-bom" };
   if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return { text: Buffer.from(bytes.subarray(3)).toString("utf8"), enc: "utf8-bom" };
   // BOM-less UTF-16LE: ASCII source text puts a NUL in every odd byte.
@@ -33,6 +41,7 @@ export function decodeRc(bytes: Uint8Array): { text: string; enc: RcEncoding } {
 }
 
 export function encodeRc(text: string, enc: RcEncoding): Uint8Array {
+  if (enc === "bytes") return Buffer.from(text, "latin1");
   if (enc === "utf8") return Buffer.from(text, "utf8");
   if (enc === "utf8-bom") return Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(text, "utf8")]);
   const body = Buffer.from(text, "utf16le");

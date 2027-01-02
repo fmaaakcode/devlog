@@ -10,10 +10,13 @@
 
 import { readFile } from "node:fs/promises";
 import type { DevLogData, PlanEntry, PlanStep } from "./types";
-import { assignNum, isStepClosed } from "./data";
-import { applyTaskCompletion, applyTaskDrop, extractCheckboxes, type StepRef } from "./doc-store";
+import { assignNum, CLOSER_KINDS, isStepClosed, normalizeTagContent } from "./data";
+import { applyTaskCompletion, applyTaskDrop, extractCheckboxes, normalizeStepText, taskLine, type StepRef } from "./doc-store";
 import { pathsEqual } from "./path-utils";
+import { currentLang } from "./i18n";
 import { pushRejection } from "./tags-service";
+
+const L = (en: string, ar: string) => (currentLang() === "ar" ? ar : en);
 
 // ── Plan registration (shared by /api/plan and the doc:plan branch) ──────────
 export type RegisterPlanResult = { ok: true } | { skipped: "different-owner"; owner: string };
@@ -70,7 +73,10 @@ export function registerPlan(
   if (ownerIdx >= 0) {
     const owner = data.plans[ownerIdx];
     if (owner.project !== project) return { skipped: "different-owner", owner: owner.project };
-    const pairs = matchSteps(owner.steps, real);
+    // A dropped step has no line in the file any more, so the lines there are go to its
+    // open and done twins first; only a line left over can be the dropped one, sent again.
+    const pairs = matchSteps(owner.steps.filter(o => !o.dropped), real);
+    for (const [s, o] of matchSteps(owner.steps.filter(o => o.dropped), real.filter(s => !pairs.has(s)))) pairs.set(s, o);
     if (real.length < parsed.length) {
       const taken = new Set(pairs.values());
       const known = matchSteps(owner.steps.filter(o => !taken.has(o)), parsed.filter(s => s.sample));
@@ -124,19 +130,35 @@ const isDocPlan = (plan: PlanEntry) => /[\\/]\.devlog[\\/]docs[\\/]/.test(plan.f
 
 /** Close exactly this step: `done` completes it, `dropped` archives it in place
  *  (#410). doc:plan steps round-trip to their .md; a native ~/.claude/plans file
- *  has no checkbox to touch and must never reach applyDocMutation. */
-async function closeStep(tag: string, plan: PlanEntry, step: PlanStep, projectPath: string, project: string): Promise<void> {
+ *  has no checkbox to touch and must never reach applyDocMutation. Returns why the file
+ *  does NOT show the closure, or null: unreported, the log and the file part in silence. */
+async function closeStep(tag: string, plan: PlanEntry, step: PlanStep, projectPath: string, project: string): Promise<string | null> {
   const ref = stepRef(plan, step);
   if (tag === "done") step.completed = true;
   else step.dropped = true;
   plan.updatedAt = new Date().toISOString();
-  if (!isDocPlan(plan)) return;
+  if (!isDocPlan(plan)) return null;
   try {
-    if (tag === "done") await applyTaskCompletion(projectPath, project, plan.file_path, ref, true);
-    else await applyTaskDrop(projectPath, project, plan.file_path, ref);
+    const changed = tag === "done"
+      ? await applyTaskCompletion(projectPath, project, plan.file_path, ref, true)
+      : await applyTaskDrop(projectPath, project, plan.file_path, ref);
+    // Unchanged is fine when the box was already ticked by hand.
+    if (changed || await taskLine(plan.file_path, ref) !== "missing") return null;
+    return L("no line with that text: reworded or removed by hand", "لا سطر بهذا النص: عُدّل أو حُذف يدويًا");
   } catch (e) {
     console.error("[/api/tags plan-sync] error:", (e as Error)?.message);
+    return (e as Error)?.message || String(e);
   }
+}
+
+/** One notice per closer, however many steps it closed. The closure stands: the work is
+ *  finished whether or not the file could be written. */
+function reportStale(data: DevLogData, project: string, plan: PlanEntry, failed: Array<{ step: PlanStep; why: string }>): void {
+  if (!failed.length) return;
+  const names = failed.map(f => (typeof f.step.num === "number" ? `#${f.step.num}` : f.step.text.slice(0, 60))).join(", ");
+  pushRejection(data, project, "plan-file-not-updated", L(
+    `${names} WAS closed in the log, but its line in ${plan.file_path} was not updated (${failed[0].why}). Do not close it again: fix that line in the file, and tell the user.`,
+    `${names} أُغلق في السجل، لكن سطره في ${plan.file_path} لم يُحدَّث (${failed[0].why}). لا تُغلقه مرة ثانية: صحّح السطر في الملف وأخبر المستخدم.`));
 }
 
 /** Close the open plan step numbered `num`. False when no plan here has one. */
@@ -146,7 +168,8 @@ export async function closePlanStepByNum(tag: string, num: number, data: DevLogD
     if (plan.project !== project) continue;
     const step = plan.steps.find(s => s.num === num && !isStepClosed(s));
     if (!step) continue;
-    await closeStep(tag, plan, step, projectPath, project);
+    const why = await closeStep(tag, plan, step, projectPath, project);
+    if (why) reportStale(data, project, plan, [{ step, why }]);
     return true;
   }
   return false;
@@ -160,21 +183,49 @@ export interface PhaseExpansion { phase: string; steps: Array<{ num?: number; te
  * closePlanStepByNum). Mode 1: exact (normalized) text match closes a single
  * step. Mode 2: a lone `Pn`/`Pn.m` phase code closes every open step with that
  * phase. `done` checks the box; `dropped` removes the line.
+ * Mode 1 is settled across EVERY plan, and against the other items, before mode 2
+ * is considered: text that names an item is that item's name, whatever phase code it
+ * mentions. Tried plan by plan, `-(dropped) Review P1 notes` deleted the P1 steps of
+ * an earlier plan and never reached the step it named.
  *
  * A BARE phase code (the content is nothing but `Pn`) returns the steps it
  * closed so the caller stores one resolved closure per step instead of the
  * literal — a stored «done P1» tells the log/recall nothing (SNIP audit,
  * directive 2026-07-27: every stored closure reads by its item, like `#N`).
  * Prose that merely mentions a phase keeps its own text; a non-phase closure
- * returns null.
+ * returns null. "refused": the text fits several different steps, and the caller must
+ * not store it as a closure.
  */
-export async function syncPlanSteps(tag: string, content: string, data: DevLogData, project: string): Promise<PhaseExpansion | null> {
+export async function syncPlanSteps(tag: string, content: string, data: DevLogData, project: string): Promise<PhaseExpansion | "refused" | null> {
   const projectPath = data.projects[project]?.path;
   if (!projectPath) return null;
   const barePhase = /^P\d+(?:\.\d+)?$/.test(content.trim());
   const phaseClosed: PhaseExpansion["steps"] = [];
-  const norm = (s: string) =>
-    s.replace(/`[^`\n]*`/g, " ").replace(/`/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+  const plans = data.plans.filter(p => p.project === project && p.file_path);
+  // Mode 1. A dropped step is retained in plan.steps (#410), so only an OPEN one is
+  // closed — otherwise a re-emitted text closer would re-process finished work.
+  // The whole text decides, code included; a closer with no code at all may have lost it
+  // on the way, and then finds a step by the rest — if only one step reads that way.
+  const text = normalizeTagContent(content), rest = content.includes("`") ? "" : normalizeStepText(content);
+  const exact = (s: PlanStep) => normalizeTagContent(s.text) === text;
+  const loose = (s: PlanStep) => rest !== "" && normalizeStepText(s.text) === rest;
+  const open = plans.flatMap(plan => plan.steps.filter(s => !isStepClosed(s)).map(step => ({ plan, step })));
+  const exactly = open.filter(o => exact(o.step)), fits = exactly.length ? exactly : open.filter(o => loose(o.step));
+  if (new Set(fits.map(o => normalizeTagContent(o.step.text))).size > 1) {
+    const list = fits.map(o => `${o.step.num === undefined ? "" : `#${o.step.num} `}«${o.step.text.slice(0, 60)}»`).join(L(", ", "، "));
+    pushRejection(data, project, "ambiguous-text", L(
+      `\`-(${tag}) ${content.slice(0, 80)}\` was NOT applied: this text fits more than one plan step (${list}), so nothing was closed. Name the one you mean: \`-(${tag}) #N\`.`,
+      `\`-(${tag}) ${content.slice(0, 80)}\` لم يُطبَّق: هذا النص يطابق أكثر من خطوة (${list})، فلم يُغلق شيء. سمِّ المقصودة برقمها: \`-(${tag}) #N\`.`));
+    return "refused";
+  }
+  if (fits.length) {
+    const { plan, step } = fits[0], why = await closeStep(tag, plan, step, projectPath, project);
+    if (why) reportStale(data, project, plan, [{ step, why }]);
+    return null;
+  }
+  // The name of a step already closed, or of a todo/bug (open or closed), is no phase.
+  if (!barePhase && (plans.some(p => p.steps.some(s => exact(s) || loose(s)))
+    || data.tags.some(t => t.project === project && CLOSER_KINDS[tag]?.includes(t.tag) && normalizeTagContent(t.content) === text))) return null;
 
   const phaseMatches = content.match(/\bP\d+(?:\.\d+)?\b/g) || [];
   const phaseCode = phaseMatches.length === 1 ? phaseMatches[0] : null;
@@ -183,21 +234,7 @@ export async function syncPlanSteps(tag: string, content: string, data: DevLogDa
       `\`-(${tag}) ${content.slice(0, 80)}\` — multiple phase tokens (${phaseMatches.join(", ")}). Use exactly one.`);
   }
 
-  let textMatched = false;
-  for (const plan of data.plans) {
-    if (plan.project !== project) continue;
-    if (!plan.file_path) continue;
-
-    // Mode 1: exact text match on an OPEN step (preferred — most precise). A
-    // dropped step is now retained in plan.steps (#410), so exclude closed steps —
-    // otherwise a re-emitted text closer would re-process already-closed work.
-    const step = plan.steps.find(s => !isStepClosed(s) && norm(s.text) === norm(content));
-    if (step) {
-      await closeStep(tag, plan, step, projectPath, project);
-      textMatched = true;
-      break;
-    }
-
+  for (const plan of plans) {
     // Mode 2: phase-close fallback. Backfill phase info on legacy plans once.
     if (!phaseCode) continue;
     if (!plan.steps.some(s => s.phase)) {
@@ -206,7 +243,7 @@ export async function syncPlanSteps(tag: string, content: string, data: DevLogDa
         const left = extractCheckboxes(await readFile(plan.file_path, "utf-8"));
         for (const s of plan.steps) {
           if (s.dropped) continue;   // its line is gone from the file
-          const at = left.findIndex(x => norm(x.text) === norm(s.text));
+          const at = left.findIndex(x => normalizeTagContent(x.text) === normalizeTagContent(s.text));
           if (at < 0) continue;
           const [line] = left.splice(at, 1);
           if (line.phase) s.phase = line.phase;
@@ -218,15 +255,17 @@ export async function syncPlanSteps(tag: string, content: string, data: DevLogDa
     const targets = plan.steps.filter(s => s.phase === phaseCode && !isStepClosed(s));
     if (targets.length === 0) continue;
 
+    const failed: Array<{ step: PlanStep; why: string }> = [];
     for (const target of targets) {
-      await closeStep(tag, plan, target, projectPath, project);
+      const why = await closeStep(tag, plan, target, projectPath, project);
+      if (why) failed.push({ step: target, why });
       phaseClosed.push({ ...(typeof target.num === "number" ? { num: target.num } : {}), text: target.text });
     }
+    reportStale(data, project, plan, failed);
     console.log(`[plan] phase-close ${phaseCode} on ${plan.title}: ${targets.length} steps via -(${tag})`);
     break;
   }
-  // Expansion applies only to the documented bulk syntax (bare `Pn`). A step
-  // whose literal text is "P1" (mode 1 above) stays a normal text closure.
-  if (textMatched || !barePhase) return null;
+  // Expansion applies only to the documented bulk syntax (bare `Pn`).
+  if (!barePhase) return null;
   return { phase: content.trim(), steps: phaseClosed };
 }

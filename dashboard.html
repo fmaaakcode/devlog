@@ -53,6 +53,10 @@
 
     <div class="page-body">
     <div class="sidebar">
+        <div class="side-find">
+            <input type="search" id="sideSearch" dir="auto" autocomplete="off" spellcheck="false" data-i18n-ph="side.search" placeholder="Find a project">
+            <button type="button" id="sideVuln" data-action="toggle-vuln-only" aria-pressed="false" data-i18n-title="side.vulnOnly" style="display:none"></button>
+        </div>
         <div class="project-list project-list-active" id="projectListActive"></div>
         <div class="project-list project-list-other" id="projectListOther"></div>
     </div>

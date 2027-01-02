@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { resolveWorkspaceMemberDirs } from "./cargo-workspace";
 import { atomicWriteText } from "./atomic-write";
 import { escapeRegex } from "./regex-escape";
+import { findTomlString, tomlStatements, type TomlString } from "./toml-lines";
 import { bumpCppManifests, readCppVersions } from "./version-writer-cpp";
 
 /** Agent plugin manifests that carry the project's version: Claude Code, Codex. */
@@ -94,12 +95,25 @@ export function extractVersion(content: string): string | null {
 // release after an rc was refused as a "downgrade" by the tag guard, the auto
 // bump skipped straight to 2.0.1, and the writer let 2.0.0 → 2.0.0-beta.2
 // through as a non-downgrade. Build metadata (`+…`) never participates (§10).
+// Python writes the suffix without a dash (PEP 440: 2.0.8rc1, 2.0.8.dev1, 2.0.8.post1);
+// read as «not a number» it became 2.0.0 and a release moved the project backwards.
 // Returns -1 if a < b, 0 if equal, 1 if a > b.
+const PEP440 = /^(\d+(?:\.\d+)*)[._]?(a|alpha|b|beta|c|rc|pre|preview|dev|post)[._]?(\d*)/i;
+/** A Python version in the dashed form the rest of this file reads. `dev` comes before
+ *  every other pre-release, hence its numeric place; `post` is a later build of the same. */
+function dashedPre(core: string): string {
+  const m = core.match(PEP440);
+  if (!m) return core;
+  const word = m[2].toLowerCase(), n = Number(m[3] || 0);
+  if (word === "post") return `${[...m[1].split("."), "0", "0"].slice(0, Math.max(3, m[1].split(".").length)).join(".")}.${n + 1}`;
+  return `${m[1]}-${word === "dev" ? "0" : word[0] === "a" ? "alpha" : word[0] === "b" ? "beta" : "rc"}.${n}`;
+}
+
 export function compareSemver(a: string, b: string): number {
   const parse = (v: string) => {
-    const core = v.replace(/^v/i, "").split("+")[0];
+    const core = dashedPre(v.replace(/^v/i, "").split("+")[0]);
     const dash = core.indexOf("-");
-    const nums = (dash >= 0 ? core.slice(0, dash) : core).split(".").map((s) => Number(s) || 0);
+    const nums = (dash >= 0 ? core.slice(0, dash) : core).split(".").map((s) => Number.parseInt(s, 10) || 0);
     const pre = dash >= 0 ? core.slice(dash + 1).split(".").filter(Boolean) : [];
     return { nums, pre };
   };
@@ -140,7 +154,7 @@ function comparePreRelease(x: string[], y: string[]): number {
 // A version carrying a pre-release suffix (`-rc.1`, `-beta`) — the state a
 // project is in between "the next version is decided" and "it shipped".
 export const isPreRelease = (v: string): boolean =>
-  /-[\w.]+/.test((v || "").replace(/^v/i, "").split("+")[0]);
+  /-[\w.]+/.test(dashedPre((v || "").replace(/^v/i, "").split("+")[0]));
 
 export type BumpType = "major" | "minor" | "patch";
 
@@ -154,7 +168,7 @@ export type BumpType = "major" | "minor" | "patch";
 // the pre-release already claimed still moves the number (1.5.0-beta.1 +
 // major → 2.0.0).
 export function computeNextVersion(current: string, bump: BumpType): string {
-  const raw = (current || "0.0.0").replace(/^v/i, "").split(/[-+]/)[0];
+  const raw = dashedPre((current || "0.0.0").replace(/^v/i, "").split("+")[0]).split("-")[0];
   const parts = raw.split(".");
   const maj = Number(parts[0]) || 0;
   const min = Number(parts[1]) || 0;
@@ -165,29 +179,10 @@ export function computeNextVersion(current: string, bump: BumpType): string {
   return pre ? `${maj}.${min}.${pat}` : `${maj}.${min}.${pat + 1}`;
 }
 
-interface BlockVersion {
-  from: string;   // the literal version currently in the block
-  start: number;  // absolute offset of the match in the raw text
-  len: number;    // length of the matched `\nversion = "..."` run
-  prefix: string; // `\nversion = "` — kept verbatim on rewrite
-  suffix: string; // closing quote
-}
-
-// Locate the literal `version = "..."` line inside a named top-level section
-// ([package] or [workspace.package]), bounded before the next section so a
-// dependency's version can never be picked up. An inherited version
-// (`version.workspace = true`) has no quoted literal → null.
-export function findBlockVersion(raw: string, section: string): BlockVersion | null {
-  const idx = raw.indexOf(section);
-  if (idx < 0) return null;
-  const after = raw.slice(idx);
-  const nextSection = after.slice(1).search(/\n\[/);
-  const block = nextSection >= 0 ? after.slice(0, nextSection + 1) : after;
-  // TOML has two one-line strings: "1.0.0" and '1.0.0'.
-  const m = block.match(/(\nversion\s*=\s*(["']))([^"'\n]+)(\2)/);
-  if (!m || m.index === undefined) return null;
-  return { from: m[3], start: idx + m.index, len: m[0].length, prefix: m[1], suffix: m[4] };
-}
+// The literal `version = "..."` of a named section ([package] or [workspace.package]),
+// wherever it stands in the file (toml-lines.ts): a dependency's version can never be
+// picked up. An inherited version (`version.workspace = true`) has no literal → null.
+export const findBlockVersion = (raw: string, section: string): TomlString | null => findTomlString(raw, section, "version");
 
 // The project's current version = the HIGHEST version across its manifests, so a
 // computed bump can never move backward regardless of which manifest lags behind.
@@ -329,18 +324,8 @@ async function bumpTomlVersion(
   return { file: filePath, from: reportFrom, to: newVersion, parts: Object.fromEntries(edits.map((t) => [t.section, t.from])) };
 }
 
-// Extract the crate name from a Cargo.toml's [package] section — needed to find
-// the matching [[package]] block in Cargo.lock. Bounded to the [package] block so a
-// dependency's `name =` (rare, but possible in renamed deps) can't be picked up.
-function cargoPackageName(cargoRaw: string): string | null {
-  const pkgIdx = cargoRaw.indexOf("[package]");
-  if (pkgIdx < 0) return null;
-  const after = cargoRaw.slice(pkgIdx);
-  const nextSection = after.slice(1).search(/\n\[/);
-  const block = nextSection >= 0 ? after.slice(0, nextSection + 1) : after;
-  const m = block.match(/\nname\s*=\s*"([^"]+)"/);
-  return m ? m[1] : null;
-}
+// The crate's own name — needed to find the matching [[package]] block in Cargo.lock.
+const cargoPackageName = (cargoRaw: string): string | null => findTomlString(cargoRaw, "package", "name")?.from ?? null;
 
 // Sync the ROOT crate's own version line in Cargo.lock. After a release bumps
 // Cargo.toml's [package] version, Cargo.lock still records `[[package]] name=<crate>
@@ -362,17 +347,12 @@ export function syncCargoLockContent(raw: string, packageName: string, newVersio
   return { content: raw.replace(m[0], `${m[1]}${newVersion}${m[3]}`), from };
 }
 
-// Does this crate inherit its version from the workspace? Both spellings:
-// `version.workspace = true` and `version = { workspace = true }`, bounded to
-// the [package] block so a dependency's `workspace = true` can't match.
-function inheritsWorkspaceVersion(cargoRaw: string): boolean {
-  const pkgIdx = cargoRaw.indexOf("[package]");
-  if (pkgIdx < 0) return false;
-  const after = cargoRaw.slice(pkgIdx);
-  const nextSection = after.slice(1).search(/\n\[/);
-  const block = nextSection >= 0 ? after.slice(0, nextSection + 1) : after;
-  return /\nversion\s*(?:\.workspace\s*=\s*true|=\s*\{[^}\n]*workspace\s*=\s*true)/.test(block);
-}
+// Does this crate inherit its version from the workspace? Every spelling of it:
+// `version.workspace = true`, `version = { workspace = true }` and a
+// `[package.version]` table. A dependency's `workspace = true` is in another table.
+const inheritsWorkspaceVersion = (cargoRaw: string): boolean => tomlStatements(cargoRaw).some(s =>
+  (s.table === "package" && /^\s*version\s*(?:\.\s*workspace\s*=\s*true|=\s*\{[^}]*\bworkspace\s*=\s*true)/.test(s.text))
+  || (s.table === "package.version" && /^\s*workspace\s*=\s*true/.test(s.text)));
 
 async function syncCargoLock(projectPath: string, newVersion: string, onlyFrom?: string): Promise<VersionUpdate | null> {
   const lockPath = join(projectPath, "Cargo.lock");

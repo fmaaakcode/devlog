@@ -44,6 +44,8 @@ import type { RollbackResult } from "./release-rollback";
 import { parseCloserTail, closerTail, type ParsedCloserTail } from "./failure-class";
 import { closerNums, leadingNums, singleHashNum } from "./open-items";
 import { PLAN_STEP_STAGE } from "./plan-step-stage";
+import { NUMBER_REF_STAGE } from "./number-ref-stage";
+import { AMBIGUOUS_TEXT_STAGE } from "./ambiguous-text-stage";
 import type { DevLogData, ProjectRole, TagEntry } from "./types";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -290,6 +292,8 @@ export const ENTRY_STAGES: EntryStage[] = [
       return "stop";
     },
   },
+  NUMBER_REF_STAGE,
+  AMBIGUOUS_TEXT_STAGE,
   // A wrong-verb closure (e.g. -(done) on a bug) would silently no-op
   // and store a junk `#N` tag. Skip it and collect a correction the
   // Stop hook feeds back so Claude re-closes with the right verb.

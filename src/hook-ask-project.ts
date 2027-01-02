@@ -154,6 +154,7 @@ export const PROJECT_ASK_ROWS: AskRow[] = [
         if (o?.state === "accepted") return L("accepted, still open", "مقبول، والعمل عليه لم ينتهِ");
         if (o?.state === "rejected") return L("rejected", "مرفوض") + why;
         if (o?.state === "fixed") return (o.version ? L(`done, shipped in ${o.version}`, `انحل، وصدر في ${o.version}`) : L("done, not released yet", "انحل، ولم يصدر بعد")) + why;
+        if (o?.state === "undone") return L("accepted, then the acceptance was undone — send it again if it still matters", "قُبل ثم تراجعوا عن قبوله — أعد إرساله إن كان ما زال مهمًا");
         if (o?.state === "withdrawn") return L("accepted, then dropped", "قُبل ثم أُسقط") + why;
         return L("the project was deleted", "المشروع حُذف");
       };

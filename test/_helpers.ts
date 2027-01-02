@@ -165,6 +165,16 @@ export async function runHook(
   return { code, out, err };
 }
 
+/** The block text of a hook run. A run that did not block fails HERE, printing what
+ *  the hook said instead: an ask whose fetch timed out answers in another field, and
+ *  a bare `.reason` reported only that undefined is not a string (#1584). */
+export function blockReason(run: { code: number; out: string; err: string }): string {
+  let reason: unknown;
+  try { reason = JSON.parse(run.out.trim()).reason; } catch { /* no JSON: shown below */ }
+  if (typeof reason === "string") return reason;
+  throw new Error(`the hook did not block (exit ${run.code})\nstdout: ${run.out}\nstderr: ${run.err}`);
+}
+
 /** Git Bash on Windows, never the WSL launcher; null = no bash here. */
 export function findBash(): string | null {
   if (process.platform === "win32") {

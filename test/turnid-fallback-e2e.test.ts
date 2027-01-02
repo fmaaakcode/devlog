@@ -15,7 +15,7 @@ import type { Subprocess } from "bun";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startServer, stopServer, waitForServer, runHook as runHookRaw, HOOK_STATE_DIR } from "./_helpers";
+import { startServer, stopServer, waitForServer, runHook as runHookRaw, blockReason, HOOK_STATE_DIR } from "./_helpers";
 
 const TEST_PORT = 17877;
 const BASE = `http://127.0.0.1:${TEST_PORT}`;
@@ -60,7 +60,7 @@ describe("turnId fallback ladder (E2E canary)", () => {
 
     // First pass serves the pull.
     const first = await runHookRaw(TEST_PORT, { cwd: projDir, session_id: sid, transcript_path: tx, stop_hook_active: false });
-    expect(JSON.parse(first.out.trim()).reason).toContain("[devlog open]");
+    expect(blockReason(first)).toContain("[devlog open]");
 
     // Same transcript, stop_hook_active=false — the DISTINGUISHER: on the
     // zero-degree path (empty turnId) the legacy guard would re-serve here.
@@ -88,30 +88,30 @@ describe("turnId fallback ladder (E2E canary)", () => {
     };
     const txA = write("T1", "2026-09-06T10:00:00.000Z");
     const first = await runHookRaw(TEST_PORT, { cwd: projDir, session_id: sid, transcript_path: txA, stop_hook_active: false });
-    expect(JSON.parse(first.out.trim()).reason).toContain("[devlog open]");
+    expect(blockReason(first)).toContain("[devlog open]");
     // Same transcript again → same turn → served once only.
     const again = await runHookRaw(TEST_PORT, { cwd: projDir, session_id: sid, transcript_path: txA, stop_hook_active: false });
     expect(again.out).not.toContain("[devlog open]");
     // Same user TEXT, later timestamp → a new turn → the pull serves again.
     const txB = write("T2", "2026-09-06T10:05:00.000Z");
     const second = await runHookRaw(TEST_PORT, { cwd: projDir, session_id: sid, transcript_path: txB, stop_hook_active: false });
-    expect(JSON.parse(second.out.trim()).reason).toContain("[devlog open]");
+    expect(blockReason(second)).toContain("[devlog open]");
   });
 
   test("a different id-less user text is a different turn — the pull serves again", async () => {
     const txA = writeIdLessTranscript(projDir, "H2", "first question", "look\n\n-(ask:open)");
     const first = await runHookRaw(TEST_PORT, { cwd: projDir, session_id: sid, transcript_path: txA, stop_hook_active: false });
-    expect(JSON.parse(first.out.trim()).reason).toContain("[devlog open]");
+    expect(blockReason(first)).toContain("[devlog open]");
 
     const txB = writeIdLessTranscript(projDir, "H3", "second question", "look\n\n-(ask:open)");
     const second = await runHookRaw(TEST_PORT, { cwd: projDir, session_id: sid, transcript_path: txB, stop_hook_active: false });
-    expect(JSON.parse(second.out.trim()).reason).toContain("[devlog open]");
+    expect(blockReason(second)).toContain("[devlog open]");
   });
 
   test("zero-degree (no transcript at all): the legacy stop_hook_active guard governs", async () => {
     const msg = "checking\n\n-(ask:open)";
     const fresh = await runHookRaw(TEST_PORT, { cwd: projDir, session_id: sid, last_assistant_message: msg, stop_hook_active: false });
-    expect(JSON.parse(fresh.out.trim()).reason).toContain("[devlog open]");
+    expect(blockReason(fresh)).toContain("[devlog open]");
 
     const continuation = await runHookRaw(TEST_PORT, { cwd: projDir, session_id: sid, last_assistant_message: msg, stop_hook_active: true });
     expect(continuation.out).not.toContain("[devlog open]");

@@ -14,6 +14,7 @@ import { makeBlockChannel, type BlockKey } from "./src/block-channel.ts";
 import { runResponseRows } from "./src/hook-response-rows.ts";
 import { runClosureCheck } from "./src/hook-closure-check.ts";
 import { makeBudget } from "./src/hook-budget.ts";
+import { brokenNumRef, CLOSURE_TAGS, openAfterReply } from "./src/open-items.ts";
 import { runDemolitionWhy } from "./src/hook-demolition-why.ts";
 import { storyNudgeCloserCount, storyWhisper } from "./src/story-nudge.ts";
 import { makeOutcomeCollector, type ShellOutcome } from "./src/command-outcomes.ts";
@@ -415,38 +416,10 @@ if (msg) {
         const allItems: any[] = openBody?.items || [];
         // «قادمة» never blocks a release — the deferred tier exists precisely
         // so recorded ambition doesn't gate shipping.
-        const rawItems = allItems.filter(it => !it.upcoming);
-        // Apply in-flight closures from THIS response. Type-matched: done/
-        // dropped close todo+plan-step, bug fix closes bug found, security
-        // fix closes security*. Lets Claude close items AND release in the
-        // same turn (otherwise the user is forced to split into two turns).
-        // In-flight DEFERRALS count too (2026-07-13 deadlock): `-(upcoming) #N` in this same
-        // response moves the item to the never-blocks tier — without this the
-        // documented defer-then-release flow deadlocked (this guard refused to
-        // persist ANY tag, including the deferral that would satisfy it, and
-        // the transcript echo re-fired it on every continuation). Security is
-        // never subtracted by deferral: applyUpcoming refuses to defer it.
-        const inflight = { done: new Set(), bugFix: new Set(), secFix: new Set(), deferred: new Set() };
-        for (const e of entries) {
-          const nums = [...((e.content || "").matchAll(/#(\d+)/g))].map(m => parseInt(m[1], 10));
-          if (!nums.length) continue;
-          if (e.tag === "done" || e.tag === "dropped") for (const n of nums) inflight.done.add(n);
-          else if (e.tag === "bug fix") for (const n of nums) inflight.bugFix.add(n);
-          else if (e.tag === "security fix") for (const n of nums) inflight.secFix.add(n);
-          else if (e.tag === "upcoming") for (const n of nums) inflight.deferred.add(n);
-        }
-        // Deferring one plan STEP defers the whole owning plan (applyUpcoming's
-        // rule), so sibling steps of a deferred step clear too — by plan title.
-        const deferredPlans = new Set(rawItems
-          .filter(it => it.tag === "plan-step" && inflight.deferred.has(it.num))
-          .map(it => it.planTitle));
-        const items = rawItems.filter(it => {
-          if (it.tag === "todo") return !inflight.done.has(it.num) && !inflight.deferred.has(it.num);
-          if (it.tag === "plan-step") return !inflight.done.has(it.num) && !inflight.deferred.has(it.num) && !deferredPlans.has(it.planTitle);
-          if (it.tag === "bug found") return !inflight.bugFix.has(it.num) && !inflight.deferred.has(it.num);
-          if (it.tag === "security" || it.tag === "security:own" || it.tag === "security:dep") return !inflight.secFix.has(it.num);
-          return true;
-        });
+        // This response's own closers and deferrals count too, by the server's rule
+        // (openAfterReply): "close everything, then release" happens in ONE reply, and
+        // a guard that misses one holds back the very closer that would satisfy it.
+        const items = openAfterReply(allItems, entries);
         if (items.length > 0) {
           const byTag: Record<string, any[]> = {};
           for (const it of items) {
@@ -468,6 +441,8 @@ if (msg) {
             }
             if (arr.length > 20) out.push(L(`    ... +${arr.length - 20} more`, `    ... +${arr.length - 20} أخرى`));
           }
+          const broken = entries.filter(e => CLOSURE_TAGS.has(e.tag)).map(e => brokenNumRef(e.content || "")).filter(Boolean);
+          if (broken.length) out.push("", L(`⚠ Not a whole number, so it closes nothing: ${broken.join(", ")}`, `⚠ ليس رقمًا كاملًا، فلا يُغلق شيئًا: ${broken.join("، ")}`));
           out.push("");
           out.push(L(
             "Fix: close every #N with -(done) / -(dropped) / -(bug fix) / -(security fix) in your next response,",

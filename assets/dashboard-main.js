@@ -7,6 +7,7 @@ import "./dashboard-core.js";
 import "./dashboard-data.js";
 import "./dashboard-project.js";
 import "./dashboard-panels.js";
+import "./dashboard-modal.js";
 import { initDashboard } from "./dashboard-tree-ws.js";
 import { applyI18n } from "./dashboard-i18n.js";
 

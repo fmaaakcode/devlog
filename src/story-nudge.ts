@@ -11,6 +11,7 @@
 // Closers-only on purpose: a bare -(release) narrates nothing itself.
 // Mute: DEVLOG_STORY_NUDGE=0.
 
+import { BROKEN_NUM_END } from "./open-items";
 type Lang = (en: string, ar: string) => string;
 
 const STORY_CLOSERS = new Set(["done", "bug fix", "bug fix:interim", "security fix"]);
@@ -40,12 +41,14 @@ export function storyWhisper(L: Lang, closerCount: number, closedNums: number[])
   ].join("\n");
 }
 
+const BROKEN_LEAD = new RegExp(String.raw`^\s*(?:#\d+[\s,،]*)*#\d+${BROKEN_NUM_END}`, "u");
+
 /** A story's leading `#N #M` names the items it narrates (the whisper's form,
  *  for a story written AFTER its closers were recorded). Returns the numbers
  *  and the text without them; no lead → no numbers, text unchanged. */
 export function linkStoryNums(content: string): { nums: number[]; text: string } {
   const m = content.match(/^\s*((?:#\d+[\s,،]*)+)/);
-  if (!m) return { nums: [], text: content };
+  if (!m || BROKEN_LEAD.test(content)) return { nums: [], text: content };
   const nums = [...new Set([...m[1].matchAll(/#(\d+)/g)].map(x => Number(x[1])))];
   return { nums, text: content.slice(m[0].length).trim() || content };
 }

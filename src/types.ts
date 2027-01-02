@@ -98,6 +98,8 @@ export interface InboxMessage {
   text: string;
   /** Name of the sender's stored document this message points at. */
   doc?: string;
+  /** Only when `text` was cut or a value blanked: tells two such messages apart. */
+  mark?: string;
   /** Number in the RECEIVER's sequence; the accepted item keeps it. Reports only. */
   num?: number;
   status: "pending" | "accepted" | "rejected";

@@ -20,7 +20,6 @@
 // Pure over DevLogData. mail-wait.ts wakes with these texts, inject.ts carries them
 // into a session's start or next prompt, routes-orders.ts is the page's side.
 
-import { clipUnits } from "./text-clip";
 import { currentLang } from "./i18n";
 import { idOf, profileById, resolveTarget } from "./inbox";
 import { assignNum, DEFAULT_INJECTION_CONFIG } from "./data";
@@ -53,9 +52,11 @@ type Added = { ok: true; order: StandingOrder } | { ok: false; error: string };
 export function addOrder(data: DevLogData, project: string, on: string, sender: string, raw: string): Added {
   const p = data.projects[project];
   if (!p || !EVENTS.includes(on as OrderEvent)) return { ok: false, error: L("unknown project or event", "مشروع أو حدث غير معروف") };
-  const said = raw.split(/\r?\n[ \t]*\r?\n/)[0].replace(/\s+/g, " ").trim();
-  const safe = redactSecrets(said);
-  const text = clipUnits(safe, ORDER_MAX);
+  // Kept whole or refused: a cut order lost its last condition («only after I say yes»)
+  // and was carried out without it.
+  const said = raw.replace(/\s+/g, " ").trim();
+  const safe = redactSecrets(said), text = safe;
+  if (text.length > ORDER_MAX) return { ok: false, error: L(`an order is at most ${ORDER_MAX} characters, this one is ${text.length} — say it shorter`, `التعليمة ${ORDER_MAX} حرف كحد أقصى، وهذه ${text.length} — اختصرها`) };
   if (!text) return { ok: false, error: L("an order needs its text: what should be done?", "التعليمة تحتاج نصًا: ماذا يُعمل؟") };
   let from: StandingOrder["from"];
   if (sender && !/^(?:\*|any|all|الكل|أي مشروع)$/iu.test(sender)) {
@@ -74,7 +75,8 @@ export function addOrder(data: DevLogData, project: string, on: string, sender: 
   // enough to tell two wishes from each other and too little to give a secret back.
   const mark = safe === said ? undefined : new Bun.CryptoHasher("sha256").update(said).digest("hex").slice(0, 8);
   const twin = mine.find(o => o.on === on && o.from?.id === from?.id && o.text === text && o.mark === mark);
-  if (twin) { delete twin.off; return { ok: true, order: twin }; }
+  // Said again while paused, it is resumed — and a resumed order starts afresh.
+  if (twin) { changeOrder(data, project, twin.num, "resume"); return { ok: true, order: twin }; }
   if (mine.length >= ORDERS_PER_PROJECT) return { ok: false, error: L(`at most ${ORDERS_PER_PROJECT} orders per project — remove one first`, `الحد ${ORDERS_PER_PROJECT} تعليمة لكل مشروع — احذف واحدة أولًا`) };
   const order: StandingOrder = { num: assignNum(data, project), owner, on: on as OrderEvent, ...(from ? { from } : {}), text, ...(mark ? { mark } : {}), at: new Date().toISOString() };
   data.orders = [...(data.orders || []), order];
@@ -109,7 +111,8 @@ export function handleOrderTag(data: DevLogData, project: string, tag: string, c
       : { ok: false, text: L("`-(order:remove)` matched no standing order of this project: write its number, `#N`.", "`-(order:remove)` لم يطابق تعليمة في هذا المشروع: اكتب رقمها `#N`.") };
   }
   const [, sender = "", text] = content.match(/^\s*(?:\[([^\]\n]{1,200})\]\s*)?([\s\S]*)$/) as RegExpMatchArray;
-  const r = addOrder(data, project, tag.slice("order:".length), sender.trim(), text);
+  // A tag ends at its paragraph: what follows is the reply's own prose.
+  const r = addOrder(data, project, tag.slice("order:".length), sender.trim(), text.split(/\r?\n[ \t]*\r?\n/)[0]);
   if (!r.ok) return { ok: false, text: L(`\`-(${tag})\` was NOT applied: ${r.error}.`, `\`-(${tag})\` لم يُطبَّق: ${r.error}.`) };
   return { ok: true, text: L(`✓ standing order saved: ${orderLine(data, r.order)}. It applies to what arrives from now on; the user can pause or delete it in ⚙ → Messages.`,
     `✓ حُفظت تعليمة مخصصة: ${orderLine(data, r.order)}. تسري على ما يصل من الآن، ويقدر المستخدم يوقفها أو يحذفها من ⚙ ← الرسائل.`) };

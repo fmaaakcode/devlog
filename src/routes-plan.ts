@@ -11,6 +11,7 @@ import { registerPlan } from "./plan-sync";
 import { resolveProjectFor } from "./project-resolve";
 import { exportStatusMd } from "./export";
 import { pathsEqual } from "./path-utils";
+import { releaseVersion } from "./release-html";
 import { obj, str } from "./validators";
 import { currentLang } from "./i18n";
 
@@ -27,6 +28,11 @@ export function makePlanRoutes(): Record<string, unknown> {
           const filePath = str(body.file_path);
           const content = str(body.content);
           const cwd = str(body.cwd);
+          // Registering REPLACES the stored steps, so a body that carries no plan is an
+          // error, not an empty plan: it wiped the steps with their numbers and progress.
+          if (!filePath.trim() || !content.trim()) {
+            return Response.json({ error: L("file_path and content are required, as non-empty text", "file_path وcontent مطلوبان كنص غير فارغ") }, { status: 400 });
+          }
           const parsed = parsePlanMarkdown(content);
 
           return await withData(async (data) => {
@@ -69,8 +75,16 @@ export function makePlanRoutes(): Record<string, unknown> {
     // and the dashboard shows the plan under the القادمة tab.
     "/api/plan/:id/upcoming": {
       async POST(req: ApiReq) {
-        let want = true;
-        try { want = obj(await req.json()).upcoming !== false; } catch { /* empty body → defer */ }
+        // An empty body means "defer". One that cannot be read says nothing: a request
+        // cut off in the middle used to defer the plan all the same.
+        let want: unknown = null;
+        try {
+          const text = await req.text(), body: unknown = text.trim() ? JSON.parse(text) : {};
+          if (body !== null && typeof body === "object" && !Array.isArray(body)) want = "upcoming" in body ? body.upcoming : true;
+        } catch { /* refused below */ }
+        if (typeof want !== "boolean") {
+          return Response.json({ error: L('expected { "upcoming": true | false }, or an empty body', 'المتوقع { "upcoming": true | false } أو طلب بلا محتوى') }, { status: 400 });
+        }
         return await withData(async (data) => {
           const plan = data.plans.find(p => p.id === req.params.id);
           if (!plan) return Response.json({ error: "Not found" }, { status: 404 });
@@ -121,7 +135,7 @@ export function makePlanRoutes(): Record<string, unknown> {
         const result = {
           project,
           since: lastRelease ? lastRelease.timestamp : null,
-          sinceVersion: lastRelease ? (lastRelease.content || "").match(/v?\d+\.\d+\.\d+/)?.[0] || null : null,
+          sinceVersion: lastRelease ? releaseVersion(lastRelease.content) : null,
           count: items.length,
           groups,
         };

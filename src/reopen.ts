@@ -16,13 +16,13 @@
 
 import type { DevLogData } from "./types";
 import { closedItems } from "./closed-items";
-import { normalizeTagContent } from "./open-items";
+import { BROKEN_NUM_END, normalizeTagContent } from "./open-items";
 
 export const PROBLEM_TAGS = new Set(["bug found", "security", "security:own", "security:dep"]);
 
 /** `⟲ #N`, `⟲#N`, `reopen #N`, `reopens #N`, `يعيد فتح #N` — the author's own
  *  pointer at the report that came back. First match wins. */
-export const REOPEN_MARK_RE = /(?:⟲|\breopens?\b|يعيد فتح|إعادة فتح)\s*#(\d+)/iu;
+export const REOPEN_MARK_RE = new RegExp(String.raw`(?:⟲|\breopens?\b|يعيد فتح|إعادة فتح)\s*#(\d+)(?!\d)(?!${BROKEN_NUM_END})`, "iu");
 
 export interface ReopenMatch {
   /** The closed report this new one reopens. */

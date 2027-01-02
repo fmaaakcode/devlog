@@ -30,6 +30,9 @@ export function setShowCompletedPlans(v) { showCompletedPlans = v; }
 // الحالية/القادمة tabs on the tasks + plans cards ('current' | 'upcoming').
 export let todosTab = "current";
 export function setTodosTab(v) { todosTab = v; }
+// Finished tasks are folded under the open ones until asked for (#1591).
+export let showDoneTodos = false;
+export function setShowDoneTodos(v) { showDoneTodos = v; }
 export let plansTab = "current";
 export function setPlansTab(v) { plansTab = v; }
 

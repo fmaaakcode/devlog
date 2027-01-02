@@ -190,3 +190,42 @@ describe("closedItems resolver (src/closed-items.ts)", () => {
     expect(closedItems(baseData(tags), PROJ)).toEqual([]);
   });
 });
+
+// External review, batch 58 #2: a later text closer with the same words took over an
+// item that had been closed by its own number.
+describe("a closure recorded by number is never re-told by a later text", () => {
+  const WORDS = "prepare quarterly invoice export";
+  const day = (d: number) => `2026-06-0${d}T00:00:00Z`;
+  const planOf = (step: Partial<PlanStep>): PlanEntry => ({
+    id: "p", project: PROJ, title: "pp", file_path: "x.md", timestamp: day(3), updatedAt: day(3),
+    steps: [{ text: WORDS, completed: false, num: 2, ...step }],
+  });
+  const how = (tags: TagEntry[], plans: PlanEntry[]) =>
+    closedItems({ tags, plans, projects: { [PROJ]: minimalProfile() } } as unknown as DevLogData, PROJ)
+      .map(c => [c.num, c.closedBy, c.closedAt]).sort((a, b) => Number(a[0]) - Number(b[0]));
+
+  for (const [name, closer] of [
+    ["recorded numbers", tag("done", WORDS, { closes: [1], timestamp: day(2) })],
+    ["an older row with #N in its text", tag("done", "#1 shipped", { timestamp: day(2) })],
+  ] as const) {
+    test(`${name}: the task keeps its verb and date when a plan step is dropped by text`, () => {
+      expect(how([tag("todo", WORDS, { num: 1 }), closer, tag("dropped", WORDS, { timestamp: day(4) })], [planOf({ dropped: true })]))
+        .toEqual([[1, "done", day(2)], [2, "dropped", day(4)]]);
+    });
+  }
+
+  test("a step ticked in its file is not called dropped because a task with its words was", () => {
+    expect(how([tag("todo", WORDS, { num: 1, timestamp: day(4) }), tag("dropped", WORDS, { timestamp: day(5) })], [planOf({ completed: true })]))
+      .toEqual([[1, "dropped", day(5)], [2, "plan-complete", undefined]]);
+  });
+
+  test("a number written before the item existed does not date its closure", () => {
+    expect(how([tag("bug fix", "#1 another thing", { timestamp: day(1) }), tag("bug found", WORDS, { num: 1, timestamp: day(2) }), tag("bug fix", WORDS, { timestamp: day(4) })], []))
+      .toEqual([[1, "bug fix", day(4)]]);
+  });
+
+  test("text closers still serve items nobody closed by number", () => {
+    expect(how([tag("todo", WORDS, { num: 1 }), tag("done", WORDS, { timestamp: day(4) })], [planOf({ completed: true })]))
+      .toEqual([[1, "done", day(4)], [2, "done", day(4)]]);
+  });
+});

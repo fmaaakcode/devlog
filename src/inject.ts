@@ -292,20 +292,32 @@ function outdatedSection(profile: ProjectProfile, config: InjectionConfig): stri
  * evict it, `since` fell to 0, and security/recall/closure reminders stayed
  * silent for the rest of the session. The cap itself stays hard — only the
  * eviction ORDER changed — so watermarks of long-gone sessions still age out.
+ *
+ * Mail wakes go last of all: the hourly cap counts them and a project's newest one
+ * marks what its silent sessions were already told. Evicted by another project's
+ * sessions, the cap started over and an old message woke the user again.
  */
+export const WAKE_TYPE = "MailWake";
+export const WAKE_WINDOW_MS = 3_600_000;
 export function trimInjectionsLog(log: InjectionEntry[], cap: number): InjectionEntry[] {
   if (log.length <= cap) return log;
-  const keep = new Set<string>();
+  const keep = new Set<string>(), wakes = new Set<string>();
   const seen = new Set<string>();
+  const recent = Date.now() - WAKE_WINDOW_MS;
   for (let i = log.length - 1; i >= 0; i--) {
     const inj = log[i];
+    if (inj.type === WAKE_TYPE) {
+      if (!seen.has(`wake ${inj.project}`) || Date.parse(inj.timestamp) > recent) { wakes.add(inj.id); keep.add(inj.id); }
+      seen.add(`wake ${inj.project}`);
+    }
     if (inj.type === "PreToolUse") continue;
     const k = `${inj.project} ${inj.session_id ?? ""}`;
     if (seen.has(k)) continue;
     seen.add(k); keep.add(inj.id);
   }
   const gone = new Set(log.filter(i => !keep.has(i.id)).slice(0, log.length - cap).map(i => i.id));
-  const out = log.filter(i => !gone.has(i.id));
+  let over = log.length - gone.size - cap;
+  const out = log.filter(i => !gone.has(i.id) && (wakes.has(i.id) || over-- <= 0));
   return out.length > cap ? out.slice(-cap) : out;
 }
 

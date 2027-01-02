@@ -25,7 +25,7 @@ describe("dashboard events card unified (#229)", () => {
   });
 
   test("every eventsCard write routes through the shared builder", () => {
-    const writes = SRC.match(/eventsCard'?\)?(?:\.innerHTML\s*=|',)\s*[^;]*/g) || [];
+    const writes = SRC.match(/eventsCard'?\)?(?:\.innerHTML\s*=|'\)?,)\s*[^;]*/g) || [];
     expect(writes.length).toBeGreaterThanOrEqual(2); // surgical + full render
     for (const w of writes) expect(w).toContain("buildEventsHtml");
   });

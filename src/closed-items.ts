@@ -86,7 +86,10 @@ function buildCloserIndex(tags: TagEntry[]): Map<string, CloserIndex> {
 }
 
 /**
- * The closer for `opener` within `group`, matched by text OR `#num`. A closer is
+ * The closer for `opener` within `group`: the one that named its `#num`, else one
+ * matched by text. The number wins even over a LATER text closer: that one closed
+ * some other item with the same words, and used to rewrite how and when this one
+ * was closed. `verb` narrows the text match to what really happened. A closer is
  * stored with its item's TEXT, so two items sharing a text (a reopen under a new
  * number) share one text key: each takes the first closer at or after its own
  * opening that an earlier item hasn't claimed (`used`, filled as openers are
@@ -95,17 +98,17 @@ function buildCloserIndex(tags: TagEntry[]): Map<string, CloserIndex> {
  */
 function findCloser(
   idx: Map<string, CloserIndex>, group: string | undefined,
-  opener: { content: string; num?: number; timestamp?: string }, used: Set<string>,
+  opener: { content: string; num?: number; timestamp?: string }, used: Set<string>, verb?: string,
 ): TagEntry | undefined {
   const e = group ? idx.get(group) : undefined;
   if (!e) return undefined;
+  const byN = typeof opener.num === "number" ? e.byNum.get(opener.num) : undefined;
+  if (byN && tsOf(byN) >= tsOf(opener)) return byN;
   const list = e.byText.get(normalizeTagContent(opener.content)) ?? [];
   const from = tsOf(opener);
-  const after = list.filter(c => tsOf(c) >= from);
+  const after = list.filter(c => tsOf(c) >= from && (!verb || c.tag === verb));
   const byT = after.find(c => !used.has(c.id)) ?? after[0];   // never one from before the item was opened
   if (byT) used.add(byT.id);
-  const byN = typeof opener.num === "number" ? e.byNum.get(opener.num) : undefined;
-  if (byT && byN) return tsOf(byT) >= tsOf(byN) ? byT : byN;
   return byT ?? byN;
 }
 
@@ -170,7 +173,8 @@ export function closedItems(data: DevLogData, project: string): ClosedItem[] {
       if (typeof s.num !== "number") continue;
       if (openStepNums.has(s.num)) continue;                       // still open
       if (!isStepClosed(s) && !closedByDone.has(s.num)) continue;  // neither closed nor #N-closed
-      const closer = findCloser(closerIdx, planGroup, { content: s.text, num: s.num, timestamp: plan.timestamp }, used);
+      const closer = findCloser(closerIdx, planGroup, { content: s.text, num: s.num, timestamp: plan.timestamp }, used,
+        s.dropped ? "dropped" : s.completed ? "done" : undefined);   // a ticked box was never «dropped»
       out.push({
         num: s.num, kind: "plan-step", text: s.text, planTitle: plan.title, openedAt: plan.timestamp,
         closedBy: closer?.tag ?? "plan-complete", closedAt: closer?.timestamp, closerText: closer?.content,

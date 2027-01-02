@@ -1,7 +1,7 @@
         import { data, activeProject, setActiveProject, headerBuilt, setHeaderBuilt, setCachedTree, setFullRenderNeeded } from "./dashboard-state.js";
         import { API, esc,  destructiveHeaders, uiAlert, uiConfirm, uiPrompt, activeSessionsByProject, httpErrorText } from "./dashboard-core.js";
         import { patchCleanupItem } from "./dashboard-cleanup.js";
-        import { summaryTagCounts, summaryVulnClass, summaryLastActivity, ACTIVE_WINDOW_MS, fetchProjectView, refreshActiveView, hideScanCard } from "./dashboard-data.js";
+        import { summaryTagCounts, summaryVulnClass, summaryLastActivity, summaryFailed, ACTIVE_WINDOW_MS, fetchProjectView, refreshActiveView, hideScanCard } from "./dashboard-data.js";
         import { patchSessions } from "./dashboard-panels.js";
         import { kindBadge, newMail, patchInboxButton } from "./dashboard-inbox.js";
         import { menuClass } from "./dashboard-project-menu.js";
@@ -28,7 +28,7 @@
             const itemTitle = [mail ? tr("inbox.newMail", { n: mail }) : '', title || (livePids.length ? tr("side.liveShort", { pids: livePids.join(', ') }) : '')].filter(Boolean).join(' · ');
             return `<div class="project-item ${activeProject === name ? 'active' : ''} ${vulnCls} ${mail ? 'has-mail' : ''} ${menuClass(name)}" data-action="select-project" data-project="${esc(name)}" ${itemTitle ? `title="${esc(itemTitle)}"` : ''}>
                 ${kindBadge(p)}
-                <span class="project-item-name">${esc(name)}</span>
+                <button type="button" class="project-item-name" ${activeProject === name ? 'aria-current="true"' : ''}>${esc(name)}</button>
                 <button type="button" class="project-more" data-action="project-menu" data-project="${esc(name)}" title="${tr("pm.more")}" aria-label="${tr("pm.more")}" aria-haspopup="menu">⋯</button>
                 <span class="project-item-count">${tagCount}</span>
                 ${liveDot}
@@ -43,7 +43,31 @@
         function setListHtml(el, key, html) {
             if (sidebarHashes[key] === html) return;
             sidebarHashes[key] = html;
+            // Opening a project redraws the list: the keyboard stays on the same row.
+            const held = el.contains(document.activeElement) ? document.activeElement : null;
+            const name = held?.closest(".project-item")?.dataset.project;
+            const cls = held?.classList[0];
             el.innerHTML = html;
+            if (name && cls) [...el.querySelectorAll(".project-item")].find(i => i.dataset.project === name)?.querySelector(`.${cls}`)?.focus({ preventScroll: true });
+        }
+
+        // Finding one project among many (#1589): a name typed above the list, and a
+        // button that leaves only the projects whose libraries have vulnerabilities.
+        let vulnOnly = false;
+        const isVuln = (name) => summaryVulnClass[name] === 'vuln-danger';
+        export function toggleVulnOnly() { vulnOnly = !vulnOnly; renderSidebar(); }
+        document.addEventListener("input", (e) => { if (e.target.id === "sideSearch") renderSidebar(); });
+
+        function filterNames(names) {
+            const vulnerable = names.filter(isVuln).length;
+            if (!vulnerable) vulnOnly = false;   // the last one was fixed: no empty list behind a hidden button
+            const btn = document.getElementById("sideVuln");
+            btn.style.display = vulnerable ? "" : "none";
+            btn.textContent = `🛡️ ${vulnerable}`;
+            btn.setAttribute("aria-pressed", String(vulnOnly));
+            btn.setAttribute("aria-label", `${tr("side.vulnOnly")} (${vulnerable})`);
+            const typed = document.getElementById("sideSearch").value.trim().toLowerCase();
+            return { filtering: vulnOnly || typed !== "", shown: names.filter(n => (!vulnOnly || isVuln(n)) && n.toLowerCase().includes(typed)) };
         }
 
         export function renderSidebar() {
@@ -51,6 +75,11 @@
             const elOther = document.getElementById("projectListOther");
             const names = Object.keys(data.projects);
             patchInboxButton();
+            if (summaryFailed) {
+                setListHtml(elActive, "active", `<div class="sidebar-empty" role="alert">${tr("side.loadFail")}<br><button type="button" class="confirm-btn" data-action="retry-summary">${tr("err.retry")}</button></div>`);
+                setListHtml(elOther, "other", '');
+                return;
+            }
             if (names.length === 0) {
                 setListHtml(elActive, "active", `<div class="sidebar-empty">${tr("side.empty")}</div>`);
                 setListHtml(elOther, "other", '');
@@ -65,8 +94,9 @@
                 return (now - (lastActivity[name] || 0)) <= ACTIVE_WINDOW_MS;
             };
             names.sort((a, b) => (lastActivity[b] || 0) - (lastActivity[a] || 0) || a.localeCompare(b));
-            const active = names.filter(isActive);
-            const other = names.filter(n => !isActive(n));
+            const { filtering, shown } = filterNames(names);
+            const active = shown.filter(isActive);
+            const other = shown.filter(n => !isActive(n));
 
             const renderCard = (title, list, emptyMsg) => {
                 const items = list.length
@@ -78,8 +108,8 @@
                 </div>${items}`;
             };
 
-            setListHtml(elActive, "active", renderCard(tr("side.active"), active, tr("side.activeEmpty")));
-            setListHtml(elOther, "other", renderCard(tr("side.other"), other, tr("side.otherEmpty")));
+            setListHtml(elActive, "active", renderCard(tr("side.active"), active, tr(filtering ? "side.noMatch" : "side.activeEmpty")));
+            setListHtml(elOther, "other", renderCard(tr("side.other"), other, tr(filtering ? "side.noMatch" : "side.otherEmpty")));
             patchCleanupItem();
         }
 

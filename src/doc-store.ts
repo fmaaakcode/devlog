@@ -3,13 +3,14 @@
 //   <projectPath>/.devlog/docs/<slug>.{md,html}
 // alongside a small index.json tracking metadata.
 
-import { fencedLines } from "./md-lines";
+import { fencedLines, hiddenLines } from "./md-lines";
 import { mkdir, readFile, readdir, stat, access, unlink } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { atomicWriteText } from "./atomic-write";
 import { withFileLock } from "./file-lock";
 import { join } from "node:path";
 import { renderDocHtml, docSlug, DOC_TYPES, MAX_DOC_BYTES, type DocType } from "./doc-templates";
+import { normalizeTagContent } from "./open-items";
 import type { PlanStep } from "./types";
 
 interface DocIndexEntry {
@@ -119,13 +120,37 @@ async function writeIndex(dir: string, entries: DocIndexEntry[]): Promise<void> 
 // end, so a note still there is an unfinished save: the next writer completes it.
 const UNFINISHED = ".unfinished.json";
 
+/** The save failed midway AND what it had written could not be taken back. */
+export class HalfSavedError extends Error {}
+
 async function saveDoc(dir: string, index: DocIndexEntry[], meta: DocIndexEntry, project: string, body: string): Promise<{ mdPath: string; htmlPath: string }> {
   const mdPath = join(dir, `${meta.slug}.md`), htmlPath = join(dir, `${meta.slug}.html`);
   const note = join(dir, UNFINISHED);
   await atomicWriteText(note, JSON.stringify({ meta, project }));
-  await atomicWriteText(mdPath, body);
-  await atomicWriteText(htmlPath, renderDocHtml({ ...meta, project }, body));
-  await writeIndex(dir, index);
+  // A failure after the first file answered «not written» over a text that was there, and
+  // sending it again added it twice. So what was written is taken back before answering.
+  const steps: Array<[string, () => Promise<void>]> = [
+    [mdPath, () => atomicWriteText(mdPath, body)],
+    [htmlPath, () => atomicWriteText(htmlPath, renderDocHtml({ ...meta, project }, body))],
+    [join(dir, "index.json"), () => writeIndex(dir, index)],
+  ];
+  const before: Array<[string, Uint8Array | null]> = [];
+  for (const [path, write] of steps) {
+    try {
+      // Only a file that is not there may be removed again; an unreadable one is a failure.
+      const was = await readFile(path).catch(e => { if ((e as { code?: string })?.code === "ENOENT") return null; throw e; });
+      await write();
+      before.unshift([path, was]);
+    } catch (e) {
+      const why = (e as Error)?.message || String(e);
+      for (const [p, old] of before) {
+        try { await (old ? atomicWriteText(p, old) : unlink(p)); }
+        catch { throw new HalfSavedError(why); }   // the note stays: the next save completes this one
+      }
+      await unlink(note).catch(() => { /* with the old text in place it only repeats it */ });
+      throw e;
+    }
+  }
   await unlink(note).catch(() => { /* a leftover note only repeats a finished save */ });
   return { mdPath, htmlPath };
 }
@@ -158,15 +183,23 @@ export function findDocByName(index: DocIndexEntry[], name: string): DocIndexEnt
   return index.find(e => (e.name || "").trim() === want);
 }
 
+/** The document an update names: its name, its file name, or its name in another case.
+ *  Never «a name that folds to the same file name»: «Review.» went into «Review!». */
+function findDocToUpdate(index: DocIndexEntry[], name: string): DocIndexEntry | undefined {
+  const fold = (s: string) => (s || "").trim().replace(/\s+/g, " ").toLowerCase();
+  const alike = index.filter(e => fold(e.name) === fold(name));
+  return findDocByName(index, name) ?? index.find(e => e.slug === name.trim()) ?? (alike.length === 1 ? alike[0] : undefined);
+}
+
 /** `base`, or the first `base-2`, `base-3`, … that neither the index nor the
  *  DISK holds. The disk is asked too (sweep after #1129, same pattern): the list
- *  does not know every .md in the folder (the user's own files, a rebuilt list),
- *  and a brand-new doc must never land on top of one. */
-async function freeSlug(index: DocIndexEntry[], base: string, dir: string): Promise<string> {
+ *  does not know every file in the folder (the user's own, a rebuilt list), and a
+ *  brand-new doc writes BOTH names, so a page alone holds the slug like an .md does. */
+function freeSlug(index: DocIndexEntry[], base: string, dir: string): string {
   const taken = new Set(index.map(e => e.slug));
-  const held = async (slug: string) => taken.has(slug) || await Bun.file(join(dir, `${slug}.md`)).exists();
-  if (!(await held(base))) return base;
-  for (let n = 2; ; n++) if (!(await held(`${base}-${n}`))) return `${base}-${n}`;
+  const held = (slug: string) => taken.has(slug) || existsSync(join(dir, `${slug}.md`)) || existsSync(join(dir, `${slug}.html`));
+  if (!held(base)) return base;
+  for (let n = 2; ; n++) if (!held(`${base}-${n}`)) return `${base}-${n}`;
 }
 
 // Split the doc payload: first non-empty line is the doc name (slug source),
@@ -201,12 +234,12 @@ interface CheckboxLine { line: number; text: string; completed: boolean; phase?:
 
 function checkboxLines(md: string): CheckboxLine[] {
   const out: CheckboxLine[] = [];
-  // A heading inside an example names the example's own phase: it used to rename
-  // the phase of every real step after the block.
-  const phases: { real?: string; sample?: string } = {};
-  const all = md.split("\n"), fenced = fencedLines(all);
+  // A heading inside an example, or a comment, names the phase there only: it used to
+  // rename the phase of every real step after the block.
+  const phases: { real?: string; fenced?: string; comment?: string } = {};
+  const all = md.split("\n"), fenced = fencedLines(all), hidden = hiddenLines(all);
   all.forEach((raw, line) => {
-    const at = fenced.has(line) ? "sample" : "real";
+    const at = fenced.has(line) ? "fenced" : hidden.has(line) ? "comment" : "real";
     const h = raw.match(HEADING_RE);
     if (h) {
       // Any heading at the section level (### or shallower) resets the
@@ -218,14 +251,14 @@ function checkboxLines(md: string): CheckboxLine[] {
     }
     const c = raw.match(CHECKBOX_LINE_RE);
     const currentPhase = phases[at];
-    if (c) out.push({ line, text: c[2].trim(), completed: c[1].toLowerCase() === "x", ...(currentPhase ? { phase: currentPhase } : {}), ...(fenced.has(line) ? { sample: true as const } : {}) });
+    if (c) out.push({ line, text: c[2].trim(), completed: c[1].toLowerCase() === "x", ...(currentPhase ? { phase: currentPhase } : {}), ...(at === "real" ? {} : { sample: true as const }) });
   });
-  // A plan written wholly inside one block is a plan, not an example.
-  if (out.every(b => b.sample)) for (const b of out) delete b.sample;
+  // A plan written wholly inside one block is a plan, not an example. A comment never is.
+  if (out.every(b => b.sample)) for (const b of out) if (fenced.has(b.line)) delete b.sample;
   return out;
 }
 
-/** Every checkbox. One that only illustrates the format, inside a code block,
+/** Every checkbox. One that only illustrates the format, in a code block or a comment,
  *  carries `sample`: registerPlan keeps it out of new plans. */
 export function extractCheckboxes(md: string): Array<PlanStep & { sample?: true }> {
   return checkboxLines(md).map(({ line: _line, ...step }) => step);
@@ -236,9 +269,10 @@ export function extractCheckboxes(md: string): Array<PlanStep & { sample?: true 
  *  means the first line with that text. */
 export interface StepRef { text: string; phase?: string; nth?: number; of?: number }
 
-// The tag parser blanks inline `…` spans, so a text closer reaches us without
-// them: the fallback match drops the span on both sides.
-const normalizeStepText = (s: string) =>
+/** A step's text without its code spans, for a text that arrives without them (an older
+ *  tag parser blanked them). Never compare two texts that both HAVE code this way:
+ *  «Run `alpha`» and «Run `beta`» come out the same. */
+export const normalizeStepText = (s: string): string =>
   s.replace(/`[^`\n]*`/g, " ").replace(/`/g, "").replace(/\s+/g, " ").trim().toLowerCase();
 
 // The ONE line `ref` names, or null. Never "every line with this text": two
@@ -248,11 +282,14 @@ const normalizeStepText = (s: string) =>
 function findCheckbox(body: string, ref: StepRef | string): CheckboxLine | null {
   const { text, phase, nth = 0, of = 1 }: StepRef = typeof ref === "string" ? { text: ref } : ref;
   const boxes = checkboxLines(body);
-  const target = normalizeStepText(text);
+  const target = normalizeStepText(text), whole = normalizeTagContent(text);
   let same = boxes.filter(b => b.text === text.trim());
-  if (!same.length && target) same = boxes.filter(b => normalizeStepText(b.text) === target);
+  if (!same.length && whole) same = boxes.filter(b => normalizeTagContent(b.text) === whole);
+  if (!same.length && target && !text.includes("`")) same = boxes.filter(b => normalizeStepText(b.text) === target);
   const inPhase = same.filter(b => b.phase === phase);
-  const found = inPhase.length ? inPhase : phase === undefined || same.length === 1 ? same : [];
+  // The only line left with this text is the step's own when nothing says otherwise. A line
+  // standing in ANOTHER phase is that phase's step: this one's was removed by hand.
+  const found = inPhase.length ? inPhase : phase === undefined || (same.length === 1 && same[0].phase === undefined) ? same : [];
   // Examples count only when the plan tracks them (registered before they were told apart).
   const real = found.filter(b => !b.sample);
   const pool = real.length >= of ? real : found;
@@ -325,7 +362,7 @@ async function writeDocNow(
   // the doc tag records only the new name. Replace is for re-emitting the SAME
   // name; a different name whose slug is taken gets the next free `-N` slug.
   const existing = findDocByName(index, name);
-  const slug = existing ? existing.slug : await freeSlug(index, docSlug(name), dir);
+  const slug = existing ? existing.slug : freeSlug(index, docSlug(name), dir);
   const meta = existing
     ? { ...existing, name, type, updatedAt: now }
     : { slug, name, type, createdAt: now, updatedAt: now };
@@ -359,10 +396,11 @@ async function appendDocNow(
   try { await access(dir); } catch { throw new Error(`no docs directory for ${projectName}`); }
 
   const { index, recovered } = await openIndex(dir);
-  // Exact name first (a `-N` slug from #1031 is reachable only by its name),
-  // then the slug — the pre-#1031 lookup, kept so old call sites still resolve.
-  const meta = findDocByName(index, name) ?? index.find(e => e.slug === docSlug(name));
-  if (!meta) throw new Error(`doc not found for update: ${docSlug(name)}`);
+  const meta = findDocToUpdate(index, name);
+  if (!meta) {
+    const near = index.filter(e => e.slug.includes(docSlug(name)) || docSlug(name).includes(e.slug)).slice(-5).map(e => `«${e.name}»`).join(", ");
+    throw new Error(`no document is named «${name}»${near ? ` — close names: ${near}` : ""}`);
+  }
   const slug = meta.slug;
 
   const oldBody = await readFile(join(dir, `${slug}.md`), "utf-8");
@@ -375,6 +413,14 @@ async function appendDocNow(
   const { mdPath, htmlPath } = await saveDoc(dir, index, meta, projectName, newBody);
 
   return { slug, type: meta.type, mdPath, htmlPath, steps: extractCheckboxes(newBody), ...(recovered === undefined ? {} : { recovered }) };
+}
+
+/** What the plan file holds for a step: its box, or no line of its own any more
+ *  (reworded or removed by hand). null = no such file, so nothing to keep in step. */
+export async function taskLine(mdPath: string, step: StepRef | string): Promise<"done" | "open" | "missing" | null> {
+  if (!existsSync(mdPath)) return null;
+  const box = findCheckbox(await readFile(mdPath, "utf-8"), step);
+  return !box ? "missing" : box.completed ? "done" : "open";
 }
 
 // Apply a single step completion to an existing doc:plan file. Looks up the

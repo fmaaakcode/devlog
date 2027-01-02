@@ -1,5 +1,5 @@
         import { data, setData, activeProject, setActiveProject, setHeaderBuilt, setCachedTree, logFilter, fullRenderNeeded, setFullRenderNeeded, lastDataHash, setLastDataHash } from "./dashboard-state.js";
-        import { API, esc, timeStr, tagClass, tagLabel, tagSummary, filterGroups, filterLabel, resolveTagDisplay, refreshActiveSessions, uiAlert, httpErrorText } from "./dashboard-core.js";
+        import { API, esc, timeStr, localStamp, dayRows, tagClass, tagLabel, tagSummary, filterGroups, filterLabel, resolveTagDisplay, refreshActiveSessions, uiAlert, httpErrorText } from "./dashboard-core.js";
         import { t as tr } from "./dashboard-i18n.js";
         import { addVerdict } from "./lib-verdict.js";
         import { renderSidebar, getProjectTags, patchHeader, patchLibraries, vulnCache } from "./dashboard-project.js";
@@ -26,6 +26,22 @@
         export let summaryMail = {};             // { project → { n, at } of mail nobody dealt with }
         export let summaryVulnClass = {};        // { project → '' | vuln-safe | vuln-warn | vuln-danger }
         export let summaryTombstones = 0;        // projects gone from disk 30+ days (#380)
+
+        // The list never loaded: an empty sidebar would read as «no projects» (#1588).
+        export let summaryFailed = false;
+        let summaryLoaded = false;
+        async function readSummary(res) {
+            if (!res.ok) throw new Error(`summary ${res.status}`);
+            const projects = applySummary(await res.json());
+            summaryLoaded = true;
+            summaryFailed = false;
+            return projects;
+        }
+        function summaryDown() {
+            if (summaryLoaded) return;   // keep the last rendered sidebar
+            summaryFailed = true;
+            renderSidebar();
+        }
 
         function applySummary(j) {
             summaryLastActivity = {};
@@ -57,7 +73,7 @@
                     fetch(`${API}/api/projects-summary`),
                     refreshActiveSessions(),
                 ]);
-                const projects = applySummary(await res.json());
+                const projects = await readSummary(res);
                 // Order guard (#397, extended for R3 #4): a project may have been
                 // OPENED (lazy view) while this landing-mode fetch was in flight.
                 // Overwriting `data` with these empty arrays would blank the open
@@ -68,7 +84,7 @@
                 }
                 renderSidebar();
             } catch {
-                // Server unreachable: keep the last rendered sidebar.
+                summaryDown();
             }
         }
 
@@ -119,6 +135,7 @@
             const lastTag = newData.tags?.length ? newData.tags[newData.tags.length - 1] : null;
             const projectPlans = (newData.plans || []).filter(p => p.project === activeProject);
             return JSON.stringify({
+                day: localStamp(Date.now()).slice(0, 10),   // «today» headings go stale at midnight
                 tags: newData.tags?.length, lastTagId: lastTag?.id,
                 events: newData.events?.length, lastEventId: lastEv?.id,
                 projects: Object.keys(newData.projects || {}).length,
@@ -266,7 +283,7 @@
                     refreshActiveSessions(),
                 ]);
                 if (seq !== sidebarRefreshSeq) return; // a newer refresh won
-                const projects = applySummary(await sumRes.json());
+                const projects = await readSummary(sumRes);
                 // applySummary yields summary-level entries (libraries: []); keep
                 // the active project's FULL profile so its cards don't downgrade
                 // to the lightweight shape (#397).
@@ -276,7 +293,7 @@
                 setData({ ...data, projects });
                 renderSidebar();
             } catch {
-                // Transient failure: keep the current sidebar; next pulse resyncs.
+                if (seq === sidebarRefreshSeq) summaryDown();
             }
         }
 
@@ -298,6 +315,18 @@
             }
         }
 
+        // Rewrites a card without losing the keyboard's place (#1597): the focused button
+        // is destroyed with the old markup, so its twin — same data-* — takes the focus.
+        export function redrawCard(el, html) {
+            const held = el.contains(document.activeElement) ? document.activeElement : null;
+            const owner = held?.closest("[data-action]");   // a plan's title sits inside the row that acts
+            el.innerHTML = html;
+            if (!owner) return;
+            const id = (e) => JSON.stringify(e.dataset);
+            const twin = [...el.querySelectorAll("[data-action]")].find(e => id(e) === id(owner));
+            (held === owner ? twin : twin?.querySelector('[role="button"]'))?.focus();
+        }
+
         // Track previous content hash per card — only flash on actual change.
         // `flash:false` is for USER-driven re-renders (tab switches): the same
         // card changing under the user's own click must not glow like a live
@@ -312,7 +341,7 @@
             const prev = cardHashes[id];
             cardHashes[id] = html;
             if (prev === html) return false; // no change — skip
-            el.innerHTML = html;
+            redrawCard(el, html);
             if (flash && prev !== undefined) flashCard(id); // don't flash on first render
             return true;
         }
@@ -338,7 +367,9 @@
                 h += `<button class="log-filter${logFilter === key ? ' active' : ''}" data-action="set-log-filter" data-key="${esc(key)}">${esc(filterLabel(key))} <span class="tab-badge tab-badge-default">${count}</span></button>`;
             }
             h += '</div><div style="overflow-y:auto;flex:1;min-height:0">';
+            const dayRow = dayRows();
             for (const t of filtered) {
+                h += dayRow(t.timestamp);
                 const tc = tagClass(t.tag);
                 const display = resolveTagDisplay(t, tags, projectPlans);
                 // Dependency vulnerabilities open the per-library modal whether
@@ -356,7 +387,7 @@
                     <div class="log-bar bar-${tc}"></div>
                     <span class="log-tag tag-${tc}">${esc(tagLabel(t.tag))}</span>
                     <span class="log-content" dir="auto"${sec} title="${esc(ttl)}">${esc(tagSummary(display))}</span>
-                    ${who}<span class="log-time">${timeStr(t.timestamp)}</span>
+                    ${who}<span class="log-time" title="${esc(localStamp(t.timestamp))}">${timeStr(t.timestamp)}</span>
                 </div>`;
             }
             // History window (R8 perf): older rows exist server-side only —

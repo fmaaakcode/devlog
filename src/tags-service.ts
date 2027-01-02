@@ -11,7 +11,7 @@ import { SINGLE_LINE_TAGS } from "./tag-parser";
 import type { DevLogData, TagEntry } from "./types";
 import {
   openTodos, openBugs, openSecurity, openPlanSteps,
-  CLOSER_KINDS, OPENER_TO_CLOSER, NUMBERED_OPENABLE, singleHashNum, leadingNums, isStepClosed, inflightClosures,
+  CLOSER_KINDS, OPENER_TO_CLOSER, NUMBERED_OPENABLE, closerRefs, leadingNums, isStepClosed, inflightClosures,
   withData,
 } from "./data";
 import { followChain, noteTold, releaseProblems } from "./release-wake";
@@ -86,9 +86,7 @@ export function enforceAtomicContent(tag: string, content: string): string {
  * batch-closure behavior rather than letting one number speak for the run.
  */
 function singleClosureNum(content: string): number | null {
-  const bare = singleHashNum(content);
-  if (bare !== null) return bare;
-  const nums = leadingNums(content);
+  const nums = closerRefs(content);
   return nums.length === 1 ? nums[0] : null;
 }
 

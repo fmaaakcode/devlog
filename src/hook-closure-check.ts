@@ -27,6 +27,26 @@ export interface ClosureCheckCtx {
   budget?: (wantMs: number) => number;
 }
 
+/** How far back a closure still counts as part of the work being reported. */
+const JUST_CLOSED_MS = 60 * 60 * 1000;
+
+/** Items closed within the last hour, read back from the record: a continuation re-reads
+ *  the turn's `built` lines after the closers were already sent, so this reply's own
+ *  answer cannot be the source. Unreadable = none, and the check judges as before. */
+async function justClosed(ctx: ClosureCheckCtx): Promise<Array<{ num?: number; text: string; closedAt?: string }>> {
+  try {
+    const res = await fetch(`${ctx.server}/api/closed-items?cwd=${encodeURIComponent(ctx.cwd)}&limit=100`, {
+      signal: AbortSignal.timeout(ctx.budget?.(3000) ?? 3000),
+    });
+    const { items } = await res.json() as { items?: Array<{ num?: number; text?: string; closedAt?: string }> };
+    return (items ?? []).filter((it): it is { num?: number; text: string; closedAt: string } =>
+      typeof it.text === "string" && Date.now() - Date.parse(it.closedAt || "") < JUST_CLOSED_MS);
+  } catch (e) {
+    await ctx.log(`closure-check: closed list unavailable (${(e as Error).message})`);
+    return [];
+  }
+}
+
 export async function runClosureCheck(ctx: ClosureCheckCtx): Promise<void> {
   if (!ctx.cwd || process.env.DEVLOG_CLOSURE_CHECK === "0") return;
   // A note that does not block is also said once per turn (#1306): the same words
@@ -56,7 +76,9 @@ export async function runClosureCheck(ctx: ClosureCheckCtx): Promise<void> {
     const mod = await import("./closure-check");
     // «قادمة» items never trigger the built-without-closure block — they
     // can still be closed explicitly by #N whenever the work happens.
-    const result = mod.checkClosures(ctx.entries, items.filter(it => !it.upcoming) as never);
+    const open = items.filter(it => !it.upcoming) as never;
+    let result = mod.checkClosures(ctx.entries, open);
+    if (result.unclosed.length || result.warnings.length) result = mod.checkClosures(ctx.entries, open, await justClosed(ctx));
     await ctx.log(`closure-check: unclosed=${result.unclosed.length} warnings=${result.warnings.length}`);
     if (!result.unclosed.length && !result.warnings.length) return;
     const msg = mod.formatClosureMessage(result);

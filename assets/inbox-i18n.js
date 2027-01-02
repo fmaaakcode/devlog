@@ -36,6 +36,7 @@ export const INBOX_DICT = {
   "inbox.st.rejected": { en: "Rejected", ar: "مرفوض" },
   "inbox.st.fixed": { en: "Done, not released yet", ar: "انحل، ولم يصدر بعد" },
   "inbox.st.fixedIn": { en: "Done, shipped in {v}", ar: "انحل، وصدر في {v}" },
+  "inbox.st.undone": { en: "Accepted, then undone", ar: "قُبل ثم تراجعوا عنه" },
   "inbox.st.withdrawn": { en: "Accepted, then dropped", ar: "قُبل ثم أُسقط" },
   "pm.more": { en: "Project options", ar: "خيارات المشروع" },
   "pm.project": { en: "Ordinary project", ar: "مشروع عادي" },

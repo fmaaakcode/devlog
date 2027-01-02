@@ -54,6 +54,12 @@ export function isRealVersion(content: string): boolean {
   return /^v?\d+(\.\d+)+([-+][\w.\-+]*)?$/i.test(v);
 }
 
+/** The version a stored release tag names, pre-release and build parts included:
+ *  `v1.2.3-rc.4+build.5` is not v1.2.3, and its page has the whole name. */
+export function releaseVersion(content: string): string | null {
+  return (content || "").match(/v?\d+(?:\.\d+){2,}(?:-[\w.-]+)?(?:\+[\w.-]+)?/)?.[0] ?? null;
+}
+
 /** Loose version equality — `v1.2.0` and `1.2.0` name the same release. */
 export function sameVersion(a: string, b: string): boolean {
   return a.replace(/^v/i, "") === b.replace(/^v/i, "");

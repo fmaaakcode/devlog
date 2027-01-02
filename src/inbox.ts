@@ -151,21 +151,32 @@ export function handleInboxTag(input: InboxTagInput): { events: InboxEvent[]; op
   const fromId = idOf(me), toId = idOf(receiver);
   data.messages ||= [];
 
+  // What was cut or blanked still counts: two reports alike up to the limit are two.
+  const mark = text === body ? undefined : new Bun.CryptoHasher("sha256").update(body).digest("hex").slice(0, 8);
+
   // The same words again: an echo of a waiting message, or a rejected claim the
   // sender forgot. Only a report whose item was since CLOSED is news (it came back).
   const twin = data.messages.findLast(m =>
-    m.from.id === fromId && m.to.id === toId && m.kind === kind && normalizeTagContent(m.text) === normalizeTagContent(text));
+    m.from.id === fromId && m.to.id === toId && m.kind === kind
+    && (m.doc ?? "") === (doc ?? "") && m.mark === mark && normalizeTagContent(m.text) === normalizeTagContent(text));
   if (twin?.status === "rejected") {
     return refuse("inbox-rejected-before",
       `\`-(${tag})\` was NOT sent again: ${verdict.name} already rejected this exact report — ${twin.reason}. New evidence? Say it in the text.`,
       `\`-(${tag})\` لم يُرسل ثانية: ${verdict.name} رفض هذا البلاغ نفسه — ${twin.reason}. عندك دليل جديد؟ اذكره في النص.`);
   }
-  if (twin && (kind === "fyi" || twin.status === "pending" || !outcomeOf(data, twin).settled)) return { events: [], opened: [] };
+  if (twin && (kind === "fyi" || twin.status === "pending" || !outcomeOf(data, twin).settled)) {
+    // The same session's own echo needs no word. Another one believes it has just sent this.
+    if (twin.session_id === input.sessionId) return { events: [], opened: [] };
+    const day = twin.timestamp.slice(0, 10);
+    return refuse("inbox-already-sent",
+      `\`-(${tag})\` was NOT sent again: ${verdict.name} already has this exact message from ${day}. Something new since? Say it in the text.`,
+      `\`-(${tag})\` لم يُرسل ثانية: هذه الرسالة نفسها وصلت ${verdict.name} بتاريخ ${day}. فيه جديد بعدها؟ اذكره في النص.`);
+  }
 
   const msg: InboxMessage = {
     id: crypto.randomUUID(), kind,
     from: { id: fromId, name: project, path: me.path }, to: { id: toId, name: verdict.name },
-    text, ...(doc ? { doc } : {}),
+    text, ...(doc ? { doc } : {}), ...(mark ? { mark } : {}),
     ...(kind === "report" ? { num: assignNum(data, verdict.name) } : {}),
     status: "pending", timestamp: new Date().toISOString(),
     ...(input.sessionId ? { session_id: input.sessionId } : {}),
@@ -260,7 +271,7 @@ export function trimMessages(data: DevLogData): void {
 
 // ── What became of it (the sender's side) ────────────────────────────────────
 
-export interface Outcome { state: "pending" | "accepted" | "rejected" | "fixed" | "withdrawn" | "gone"; settled: boolean; detail?: string; version?: string;
+export interface Outcome { state: "pending" | "accepted" | "rejected" | "fixed" | "withdrawn" | "undone" | "gone"; settled: boolean; detail?: string; version?: string;
   /** When it reached this state. */
   at?: string }
 
@@ -274,7 +285,9 @@ export function outcomeOf(data: DevLogData, m: InboxMessage): Outcome {
   const tags = data.tags.filter(t => t.project === receiver);
   if ([...openTodos(tags), ...openBugs(tags), ...openSecurity(tags)].some(t => t.num === m.num)) return { state: "accepted", settled: false, at: m.resolvedAt };
   const closed = closedItems(data, receiver).find(c => c.num === m.num);
-  if (!closed) return { state: "accepted", settled: false, at: m.resolvedAt };
+  // Neither open nor closed: the receiver took its acceptance back (`-(undo)`), so nobody
+  // is working on it. Shown as «accepted» it also blocked sending the report again.
+  if (!closed) return { state: "undone", settled: true };
   if (closed.closedBy === "dropped") return { state: "withdrawn", settled: true, detail: closed.cause, at: closed.closedAt };
   // The first release after the fix by time, whatever order the log holds them in.
   const release = tags.filter(t => t.tag === "release" && !!closed.closedAt && Date.parse(t.timestamp) >= Date.parse(closed.closedAt))
@@ -300,7 +313,7 @@ export function outcomeReader(data: DevLogData): OutcomeReader {
 /** What the sender of a report has not been told yet: accepted, rejected, fixed,
  *  released — each is news once, at the time IT happened (#1524). */
 function unheard(m: InboxMessage, read: OutcomeReader): Outcome | null {
-  if (m.kind !== "report" || m.status === "pending" || /^(?:rejected|withdrawn|fixed@)/.test(m.outcomeSeen || "")) return null;   // told the last step
+  if (m.kind !== "report" || m.status === "pending" || /^(?:rejected|withdrawn|undone|fixed@)/.test(m.outcomeSeen || "")) return null;   // told the last step
   const o = read(m);
   return outcomeKey(o) === m.outcomeSeen ? null : o;
 }
@@ -388,7 +401,7 @@ export function mailLog(data: DevLogData, project: string): MailRow[] {
 
 /** Mail that reached a project after `since` and nobody dealt with yet. */
 export interface Arrival {
-  id: string; kind: "report" | "fyi" | "accepted" | "rejected" | "fixed" | "withdrawn";
+  id: string; kind: "report" | "fyi" | "accepted" | "rejected" | "fixed" | "withdrawn" | "undone";
   from: string; num?: number; text: string; at: string;
   /** fixed: the release that carries it, when it is out. */
   version?: string;

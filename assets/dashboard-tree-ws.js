@@ -1,7 +1,8 @@
         import { data, activeProject, cachedTree, setCachedTree, setLogFilterValue, fullRenderNeeded, setFullRenderNeeded, ctxTargetPath, ctxTargetFile, setCtxTarget } from "./dashboard-state.js";
-        import { API, esc, timeStr, openedTitle, SEC_OPEN_TAGS, TOOL_FG_COLORS, uiAlert, httpErrorText } from "./dashboard-core.js";
+        import { API, esc, timeStr, localStamp, dayRows, openedTitle, SEC_OPEN_TAGS, TOOL_FG_COLORS, uiAlert, httpErrorText } from "./dashboard-core.js";
+        import { connectionLost, connectionBack } from "./dashboard-offline.js";
         import { mountCards } from "./dashboard-cards.js";
-        import { fetchSummary, refreshActiveView, currentVerdicts, buildTagsHtml } from "./dashboard-data.js";
+        import { fetchSummary, refreshActiveView, currentVerdicts, buildTagsHtml, redrawCard } from "./dashboard-data.js";
         import { getProjectTags, projectFromHash, selectProject, registryUrl } from "./dashboard-project.js";
         import { extIcons, renderActivePlanCard, renderChangesCard, buildTodosHtml } from "./dashboard-panels.js";
         import { buildDocsHtml, refreshDocsCard } from "./dashboard-docs-card.js";
@@ -15,7 +16,7 @@
                     const count = countFiles(node);
                     const fullPath = `${basePath}/${node.name}`;
                     html += `<div class="tree-node">
-                        <div class="tree-dir" data-path="${esc(fullPath)}">
+                        <div class="tree-dir" role="button" tabindex="0" data-path="${esc(fullPath)}">
                             <span class="arrow">&#9660;</span>
                             <span>${esc(node.name)}</span>
                             <span class="tree-count">${count}</span>
@@ -25,7 +26,7 @@
                 } else {
                     const color = extIcons[node.ext] || "var(--text2)";
                     const dot = `<span style="width:6px;height:6px;border-radius:50%;background:${color};flex-shrink:0;display:inline-block"></span>`;
-                    html += `<div class="tree-file" data-dir="${esc(basePath)}" data-name="${esc(node.name)}">${dot}<span class="tree-fname">${esc(node.name)}</span></div>`;
+                    html += `<div class="tree-file" tabindex="-1" data-dir="${esc(basePath)}" data-name="${esc(node.name)}">${dot}<span class="tree-fname">${esc(node.name)}</span></div>`;
                 }
             }
             return html;
@@ -154,6 +155,30 @@
             // user can scroll it. Entering the popup cancels this (see binding below).
             scheduleHideFilePopup();
         });
+        // The same preview from the keyboard (#1596). Arrows walk the rows, folders and
+        // files alike; Tab stops on folders only, or it would take 300 presses to pass the tree.
+        document.addEventListener('keydown', (e) => {
+            const row = e.target.closest?.('.tree-dir, .tree-file');
+            if (!row) return;
+            if (e.key === 'Escape') { hideFilePopup(); return; }
+            const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+            if (!step) return;
+            e.preventDefault();
+            const rows = [...row.closest('.tree').querySelectorAll('.tree-dir, .tree-file')].filter(r => r.getClientRects().length);
+            rows[rows.indexOf(row) + step]?.focus();
+        });
+        document.addEventListener('focusin', (e) => {
+            const file = e.target.closest?.('.tree-file');
+            if (!file?.matches(':focus-visible')) return;   // a mouse click is served by the hover above
+            const box = file.getBoundingClientRect();
+            lastMouse = { x: box.right, y: box.top };
+            clearTimeout(filePopupHideTimer);
+            clearTimeout(filePopupTimer);
+            filePopupTimer = setTimeout(() => showFilePopup(file), 280);
+        });
+        document.addEventListener('focusout', (e) => {
+            if (e.target.closest?.('.tree-file')) { clearTimeout(filePopupTimer); scheduleHideFilePopup(); }
+        });
         function scheduleHideFilePopup() {
             clearTimeout(filePopupHideTimer);
             filePopupHideTimer = setTimeout(hideFilePopup, 250);
@@ -236,9 +261,9 @@
 
             // Fill the data-driven cards (independent of the file tree) so they
             // always render even when the tree request is in flight or fails.
-            document.getElementById('cardSecurity').innerHTML = secHtml;
-            document.getElementById('cardTodos').innerHTML = todosCardHtml;
-            document.getElementById('cardTags').innerHTML = buildTagsHtml(tags);
+            redrawCard(document.getElementById('cardSecurity'), secHtml);
+            redrawCard(document.getElementById('cardTodos'), todosCardHtml);
+            redrawCard(document.getElementById('cardTags'), buildTagsHtml(tags));
             renderChangesCard(activeProject);
             renderActivePlanCard(activeProject);
             // `project` here is the project OBJECT (renderFiles(p, …)); buildEventsHtml
@@ -246,8 +271,8 @@
             // nothing and the events card rendered empty on every full render —
             // events only appeared via the surgical WS path (which passes the name)
             // and vanished on project switch. Use activeProject (the name string).
-            document.getElementById('eventsCard').innerHTML = buildEventsHtml(data.events, activeProject);
-            document.getElementById('cardDocs').innerHTML = buildDocsHtml(project);
+            redrawCard(document.getElementById('eventsCard'), buildEventsHtml(data.events, activeProject));
+            redrawCard(document.getElementById('cardDocs'), buildDocsHtml(project));
             refreshDocsCard(activeProject); // async: live /api/docs list lands when it arrives
 
             // Fetch + render the file tree on its own. A tree error now only
@@ -294,14 +319,16 @@
         export function buildEventsHtml(allEvents, project) {
             const projEvents = (allEvents || []).filter(e => e.project === project).slice(-50).reverse();
             let inner = '';
+            const dayRow = dayRows();
             for (const e of projEvents) {
+                inner += dayRow(e.timestamp);
                 const color = TOOL_FG_COLORS[e.tool] || 'var(--text2)';
                 const fname = e.file_path ? e.file_path.replace(/\\/g,'/').split('/').pop() : '';
                 const desc = fname || e.command?.slice(0,30) || e.description?.slice(0,30) || e.event;
                 inner += `<div class="item-new" style="display:flex;align-items:center;gap:5px;padding:2px 0;font-size:0.7em">
                     <span style="color:${color};font-weight:600;min-width:28px">${esc(e.tool || e.event)}</span>
                     <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text2);font-family:'Cascadia Code',Consolas,monospace">${esc(desc)}</span>
-                    <span style="color:var(--border);flex-shrink:0">${timeStr(e.timestamp)}</span>
+                    <span title="${esc(localStamp(e.timestamp))}" style="color:var(--text2);flex-shrink:0">${timeStr(e.timestamp)}</span>
                 </div>`;
             }
             return `<div style="font-size:0.6em;color:var(--text2);margin-bottom:4px;text-transform:uppercase;letter-spacing:0.5px;direction:${uiDir()}">${tr("card.events")}</div><div style="overflow-y:auto;flex:1;min-height:0">${inner || `<div style="color:var(--text2);font-size:0.7em;direction:${uiDir()}">${tr("card.noEvents")}</div>`}</div>`;
@@ -611,7 +638,7 @@
                         <div class="inj-toggle-label">${esc(m.label)}</div>
                         <span class="inj-toggle-sub">${esc(m.sub)}</span>
                     </div>
-                    <div class="inj-switch ${c[k] ? 'on' : ''}" data-action="toggle-injection" data-key="${esc(k)}" data-value="${c[k] ? 'false' : 'true'}"></div>
+                    <div class="inj-switch ${c[k] ? 'on' : ''}" role="switch" tabindex="0" aria-checked="${!!c[k]}" aria-label="${esc(m.label)}" data-action="toggle-injection" data-key="${esc(k)}" data-value="${c[k] ? 'false' : 'true'}"></div>
                 </div>`;
             }).join("");
 
@@ -628,7 +655,7 @@
                             <div class="inj-toggle-label">${esc(em.label)}</div>
                             <span class="inj-toggle-sub">${esc(em.sub)}</span>
                         </div>
-                        <div class="inj-switch ${enforceOn ? 'on' : ''}" data-action="toggle-injection" data-key="standardsEnforce" data-value="${enforceOn ? 'false' : 'true'}"></div>
+                        <div class="inj-switch ${enforceOn ? 'on' : ''}" role="switch" tabindex="0" aria-checked="${enforceOn}" aria-label="${esc(em.label)}" data-action="toggle-injection" data-key="standardsEnforce" data-value="${enforceOn ? 'false' : 'true'}"></div>
                     </div>
                 </div>`
                 : `<div class="inj-group">
@@ -874,10 +901,14 @@
         let pingInterval = null;
         let refreshQueued = false;
 
+        let wsTimer = null;
         function wsConnect() {
+            clearTimeout(wsTimer);
+            if (ws && ws.readyState < WebSocket.CLOSING) return;   // «try now» during an attempt
             ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}/ws`);
             ws.onopen = () => {
                 wsRetry = 1000;
+                connectionBack();
                 pingInterval = setInterval(() => {
                     if (ws.readyState === WebSocket.OPEN) ws.send("ping");
                 }, 15000);
@@ -911,7 +942,8 @@
             };
             ws.onclose = () => {
                 clearInterval(pingInterval);
-                setTimeout(wsConnect, wsRetry);
+                connectionLost(wsConnect);
+                wsTimer = setTimeout(wsConnect, wsRetry);
                 wsRetry = Math.min(wsRetry * 1.5, 15000);
             };
             ws.onerror = () => {

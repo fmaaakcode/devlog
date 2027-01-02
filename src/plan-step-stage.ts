@@ -27,6 +27,7 @@ export const PLAN_STEP_STAGE: EntryStage = {
       return;
     }
     const expansion = await syncPlanSteps(tag, ctx.content, data, project);
+    if (expansion === "refused") return "stop";
     if (!expansion) return;
     if (!expansion.steps.length) {
       // Bare phase with nothing open: storing the literal would be

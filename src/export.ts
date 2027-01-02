@@ -28,7 +28,7 @@ import { closerNums } from "./open-items";
 import { changelogLine, changelogHeader } from "./changelog-rebuild";
 import { releaseBase, suggestBumpSince } from "./tags-service";
 import { computeNextVersion } from "./version-writer";
-import { parseVersionMarker } from "./release-html";
+import { parseVersionMarker, releaseVersion } from "./release-html";
 import { currentLang } from "./i18n";
 export { generateStackMd, stackFileIsGenerated } from "./export-stack";
 
@@ -301,7 +301,7 @@ export async function exportGithubMd(projectPath: string, data: DevLogData, proj
   const releases = tags.filter(t => t.tag === "release");
   const lastRelease = releases[releases.length - 1];           // chronologically last
   const lastReleaseTime = lastRelease ? new Date(lastRelease.timestamp).getTime() : 0;
-  const lastVersion = lastRelease?.content.match(/v?\d+\.\d+\.\d+/)?.[0] || "v0.0.0";
+  const lastVersion = releaseVersion(lastRelease?.content ?? "") ?? "v0.0.0";
 
   const since = tags.filter(t => new Date(t.timestamp).getTime() > lastReleaseTime);
 

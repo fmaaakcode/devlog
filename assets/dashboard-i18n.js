@@ -183,6 +183,10 @@ export const DICT = {
   // ===== errors =====
   "err.fetchProject": { en: "Couldn't fetch project \"{name}\" from the server", ar: "تعذّر جلب بيانات المشروع \"{name}\" من الخادم" },
   "err.retry": { en: "Retry", ar: "أعد المحاولة" },
+  "offline.lost": { en: "Lost the connection to DevLog. What you see is from {time}. Retrying…", ar: "انقطع الاتصال بـDevLog. المعروض من {time}، ونعيد المحاولة…" },
+  "offline.never": { en: "No live connection to DevLog. Retrying…", ar: "لا يوجد اتصال مباشر بـDevLog، ونعيد المحاولة…" },
+  "offline.retry": { en: "Try now", ar: "حاول الآن" },
+  "side.loadFail": { en: "Couldn't load the projects", ar: "تعذّر تحميل المشاريع" },
   "err.unknown": { en: "unknown", ar: "غير معروف" },
   "err.failedMsg": { en: "Failed: {msg}", ar: "فشل: {msg}" },
   "err.connServer": { en: "Server connection failed: {msg}", ar: "فشل الاتصال بالخادم: {msg}" },
@@ -240,6 +244,9 @@ export const DICT = {
     en: "No upcoming items — create one with <code style=\"color:var(--gold)\">-(upcoming)</code> or defer a task with <code style=\"color:var(--gold)\">-(upcoming) #N</code>",
     ar: "لا توجد عناصر قادمة — أنشئ واحدًا بـ<code style=\"color:var(--gold)\">-(upcoming)</code> أو حوّل مهمة بـ<code style=\"color:var(--gold)\">-(upcoming) #N</code>",
   },
+  "todos.noneOpen": { en: "No open tasks", ar: "لا توجد مهام مفتوحة" },
+  "todos.showDone": { en: "▾ Show finished tasks ({n})", ar: "▾ إظهار المهام المنجزة ({n})" },
+  "todos.hideDone": { en: "◂ Hide finished tasks ({n})", ar: "◂ إخفاء المهام المنجزة ({n})" },
   "todos.empty": { en: "No tasks", ar: "لا توجد مهام" },
   // × on an open row — a withdrawal (`-(dropped) #N`), never a delete.
   "todos.dropTitle": {
@@ -365,6 +372,9 @@ export const DICT = {
     en: "No projects yet<br>Start working in any project and it appears here automatically",
     ar: "لا توجد مشاريع بعد<br>ابدأ العمل في أي مشروع وسيظهر هنا تلقائياً",
   },
+  "side.search": { en: "Find a project", ar: "ابحث عن مشروع" },
+  "side.vulnOnly": { en: "Only projects with vulnerable libraries", ar: "المشاريع التي في مكتباتها ثغرات فقط" },
+  "side.noMatch": { en: "No match", ar: "لا يوجد مطابق" },
   "side.active": { en: "Active (last 7 days)", ar: "نشطة (آخر 7 أيام)" },
   "side.activeEmpty": { en: "No active projects", ar: "لا توجد مشاريع نشطة" },
   "side.other": { en: "Other projects", ar: "باقي المشاريع" },

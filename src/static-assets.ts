@@ -44,6 +44,8 @@ import techLineJs from "../assets/tech-line.js" with { type: "text" };
 import libVerdictJs from "../assets/lib-verdict.js" with { type: "text" };
 import dashboardMailAlertJs from "../assets/dashboard-mail-alert.js" with { type: "text" };
 import dashboardCardsJs from "../assets/dashboard-cards.js" with { type: "text" };
+import dashboardModalJs from "../assets/dashboard-modal.js" with { type: "text" };
+import dashboardOfflineJs from "../assets/dashboard-offline.js" with { type: "text" };
 import dashboardCleanupJs from "../assets/dashboard-cleanup.js" with { type: "text" };
 import dashboardProjectMenuJs from "../assets/dashboard-project-menu.js" with { type: "text" };
 import dashboardInboxJs from "../assets/dashboard-inbox.js" with { type: "text" };
@@ -86,6 +88,8 @@ export const STATIC_ASSETS: Record<string, Asset> = {
   "dashboard-topbar.js": { text: dashboardTopbarJs, mime: "application/javascript; charset=utf-8" },
   "tech-line.js": { text: techLineJs, mime: "application/javascript; charset=utf-8" },
   "lib-verdict.js": { text: libVerdictJs, mime: "application/javascript; charset=utf-8" },
+  "dashboard-modal.js": { text: dashboardModalJs, mime: "application/javascript; charset=utf-8" },
+  "dashboard-offline.js": { text: dashboardOfflineJs, mime: "application/javascript; charset=utf-8" },
   "dashboard-cleanup.js": { text: dashboardCleanupJs, mime: "application/javascript; charset=utf-8" },
   "dashboard-mail-alert.js": { text: dashboardMailAlertJs, mime: "application/javascript; charset=utf-8" },
   "dashboard-cards.js": { text: dashboardCardsJs, mime: "application/javascript; charset=utf-8" },

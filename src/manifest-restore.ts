@@ -40,9 +40,19 @@ function undoText(kind: string, raw: string, r: BumpRecord): string | null {
   return v?.from === r.to ? `${raw.slice(0, v.start)}${r.from}${raw.slice(v.start + v.from.length)}` : null;
 }
 
+export interface RestoreResult {
+  restored: string[];
+  /** The same files by name, with the version each went back to. */
+  versions: Array<{ file: string; to: string }>;
+  /** Moved on since the release: not ours to touch. */
+  kept: string[];
+  /** Should have been put back and could not be: gone, locked, unreadable. */
+  failed: Array<{ file: string; missing: boolean; error: string }>;
+}
+
 /** Best-effort per file: one unreadable manifest never stops the others. */
-export async function restoreRecorded(projectPath: string, records: BumpRecord[]): Promise<{ restored: string[]; kept: string[] }> {
-  const restored: string[] = [], kept: string[] = [];
+export async function restoreRecorded(projectPath: string, records: BumpRecord[]): Promise<RestoreResult> {
+  const restored: string[] = [], kept: string[] = [], versions: RestoreResult["versions"] = [], failed: RestoreResult["failed"] = [];
   for (const r of Array.isArray(records) ? records : []) {
     if (!isOurs(r)) { kept.push(String(r?.file)); continue; }
     const file = join(projectPath, r.file);
@@ -56,10 +66,11 @@ export async function restoreRecorded(projectPath: string, records: BumpRecord[]
       if (next === null) { kept.push(file); continue; }
       await atomicWriteText(file, next);
       restored.push(file);
+      versions.push({ file: r.file, to: r.from });
     } catch (e) {
       console.error("[rollback] manifest restore:", (e as Error)?.message);
-      kept.push(file);
+      failed.push({ file: r.file, missing: (e as { code?: string })?.code === "ENOENT", error: (e as Error)?.message || String(e) });
     }
   }
-  return { restored, kept };
+  return { restored, versions, kept, failed };
 }

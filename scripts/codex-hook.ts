@@ -61,9 +61,12 @@ async function ensureServer(): Promise<boolean> {
 }
 
 async function sessionNote(cwd: string): Promise<string> {
-  const r = await fetch(`${SERVER}/api/open-items?cwd=${encodeURIComponent(cwd)}`, { signal: AbortSignal.timeout(3000) });
-  const { items } = await r.json() as { items?: Parameters<typeof codexSessionNote>[0] };
-  return codexSessionNote(items || [], join(ROOT, "skills", "devlog-protocol", "SKILL.md"), AR);
+  // An error reply, one without the list and «this folder is not the project's» all mean
+  // «not known»: read as an empty list they told Codex that nothing is open.
+  const list = await fetch(`${SERVER}/api/open-items?cwd=${encodeURIComponent(cwd)}`, { signal: AbortSignal.timeout(3000) })
+    .then(async r => (r.ok ? await r.json() as { items?: Parameters<typeof codexSessionNote>[0]; reason?: string } : null))
+    .catch(() => null);
+  return codexSessionNote(list && !list.reason && Array.isArray(list.items) ? list.items : null, join(ROOT, "skills", "devlog-protocol", "SKILL.md"), AR);
 }
 
 async function inject(payload: Record<string, unknown>): Promise<string> {

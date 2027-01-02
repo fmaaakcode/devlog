@@ -1,7 +1,7 @@
         import { patchSessionsChip } from "./dashboard-topbar.js";
         import { refreshTrend } from "./dashboard-trends.js";
-        import { data, activeProject, headerBuilt, showCompletedPlans, plansTab, todosTab } from "./dashboard-state.js";
-        import { API, esc, timeStr, localStamp, destructiveHeaders, uiAlert, uiConfirm, httpErrorText, SEC_OPEN_TAGS } from "./dashboard-core.js";
+        import { data, activeProject, headerBuilt, showCompletedPlans, plansTab, todosTab, showDoneTodos } from "./dashboard-state.js";
+        import { API, esc, timeStr, localStamp, dayRows, destructiveHeaders, uiAlert, uiConfirm, httpErrorText, SEC_OPEN_TAGS } from "./dashboard-core.js";
         import { t as tr, locale, uiDir } from "./dashboard-i18n.js";
         import { currentVerdicts, updateCard } from "./dashboard-data.js";
         import { getProjectTags, patchHeader, buildHeaderOnce } from "./dashboard-project.js";
@@ -75,7 +75,6 @@
             const numBadge = (n) => n != null
                 ? `<span style="font-size:0.85em;color:var(--text2);font-family:'Cascadia Code',Consolas,monospace;flex-shrink:0">#${n}</span>`
                 : '';
-            const notes = tags.filter(t => t.tag === "note").slice(0, 5);
             // × on every OPEN row (current + upcoming): records `-(dropped) #N`
             // through POST /api/tag/:id/drop — a withdrawal that keeps the number
             // and text in the history, unlike the security card's permanent delete.
@@ -105,19 +104,18 @@
                         ${dropBtn(t)}
                     </div>`;
                 }
-                for (const t of closedTodos) {
+                // Said only on the server's word: with no verdicts, «none» would be a guess (#394).
+                if (v && !openTodos.length) inner += `<div class="todos-none">✓ ${tr("todos.noneOpen")}</div>`;
+                if (closedTodos.length) {
+                    inner += `<div class="todos-done" role="button" tabindex="0" aria-expanded="${showDoneTodos}" data-action="toggle-done-todos">${tr(showDoneTodos ? "todos.hideDone" : "todos.showDone", { n: closedTodos.length })}</div>`;
+                }
+                closedTodos.reverse();   // newest first, like every other list
+                if (showDoneTodos) for (const t of closedTodos) {
                     inner += `<div style="display:flex;align-items:center;gap:5px;padding:2px 0;font-size:0.7em;opacity:0.5" title="${esc(addedTitle(t.ts))}">
                         <span style="width:10px;height:10px;background:var(--emerald);border-radius:2px;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:0.6em;color:var(--bg)">&#10003;</span>
                         ${numBadge(t.num)}
                         <span dir="auto" style="flex:1;text-decoration:line-through;color:var(--text2)">${esc(t.text)}</span>
                     </div>`;
-                }
-                if (notes.length) {
-                    inner += '<div style="margin-top:6px;border-top:1px solid var(--border);padding-top:4px">';
-                    for (const n of notes) {
-                        inner += `<div style="font-size:0.7em;color:var(--text2);padding:2px 0" dir="auto">📝 ${esc(n.content)}</div>`;
-                    }
-                    inner += '</div>';
                 }
                 if (!inner) inner = `<div style="font-size:0.7em;color:var(--text2)">${tr("todos.empty")}</div>`;
             }
@@ -416,7 +414,7 @@
                 <div data-plan-id="${esc(plan.id)}" style="margin-bottom:8px;border:1px solid var(--border);border-radius:6px;overflow:hidden">
                     <div data-action="toggle-plan" data-plan-id="${esc(plan.id)}" style="display:flex;align-items:center;gap:6px;padding:6px 8px;cursor:pointer;background:var(--bg2);user-select:none">
                         <span style="font-size:0.7em;color:var(--text2);width:10px">${arrow}</span>
-                        <span style="flex:1;font-size:0.78em;color:var(--text);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" dir="auto" title="${esc(plan.title)}">${esc(plan.title)}</span>
+                        <span role="button" tabindex="0" style="flex:1;font-size:0.78em;color:var(--text);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" dir="auto" title="${esc(plan.title)}">${esc(plan.title)}</span>
                         <span style="color:var(--text2);font-weight:400;font-size:0.7em;flex-shrink:0">${done}/${total}</span>
                         ${deferBtn}
                         <button data-action="hide-plan" data-plan-id="${esc(plan.id)}" data-plan-title="${esc(plan.title)}" title="${tr("plans.hideTitle")}" style="background:none;border:none;color:var(--text2);cursor:pointer;font-size:0.85em;padding:0 4px;flex-shrink:0">👁️</button>
@@ -427,7 +425,7 @@
             }).join("");
 
             const completedToggle = plansTab === 'current' && completedPlans.length > 0
-                ? `<div data-action="toggle-completed-plans" style="margin-top:6px;padding:5px 8px;font-size:0.7em;color:var(--text2);cursor:pointer;border-top:1px solid var(--border);user-select:none;text-align:center">
+                ? `<div role="button" tabindex="0" data-action="toggle-completed-plans" style="margin-top:6px;padding:5px 8px;font-size:0.7em;color:var(--text2);cursor:pointer;border-top:1px solid var(--border);user-select:none;text-align:center">
                      ${showCompletedPlans ? tr("plans.hideCompleted", { n: completedPlans.length }) : tr("plans.showCompleted", { n: completedPlans.length })}
                    </div>`
                 : '';
@@ -517,6 +515,7 @@
                 if (!items.length) {
                     listHtml = `<div style="color:var(--text2);font-size:0.95em;text-align:center;padding-top:12px">${tr("changes.empty")}</div>`;
                 } else {
+                    const dayRow = dayRows();
                     listHtml = items.map(it => {
                     const fname = (it.file_path || '').replace(/\\/g, '/').split('/').pop() || '?';
                     const dir = (it.file_path || '').replace(/\\/g, '/').split('/').slice(-3, -1).join('/');
@@ -525,10 +524,10 @@
                     const dels = it.lines_removed > 0 ? `<span style="color:var(--pink)">−${it.lines_removed}</span>` : '';
                     const stale = it.has_full_content ? '' : `<span title="${tr("changes.archivedTitle")}" style="color:var(--text2);font-size:0.85em">·archived</span>`;
                     const action = it.action === 'create' ? 'create' : 'edit';
-                    return `<div class="ch-row" data-id="${esc(it.id)}" style="padding:6px 8px;border-bottom:1px solid var(--border);cursor:pointer;display:flex;gap:8px;align-items:center;justify-content:space-between">
+                    return `${dayRow(it.timestamp)}<div class="ch-row" data-id="${esc(it.id)}" style="padding:6px 8px;border-bottom:1px solid var(--border);cursor:pointer;display:flex;gap:8px;align-items:center;justify-content:space-between">
                         <div style="min-width:0;flex:1;display:flex;flex-direction:column;gap:2px">
                             <div style="display:flex;gap:6px;align-items:baseline">
-                                <span style="font-family:'Cascadia Code',Consolas,monospace;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(fname)}</span>
+                                <span role="button" tabindex="0" style="font-family:'Cascadia Code',Consolas,monospace;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(fname)}</span>
                                 <span style="color:var(--text2);font-size:0.85em">${esc(action)}</span>
                                 ${stale}
                             </div>
@@ -563,17 +562,36 @@
 
         // ذاكرة الموضع (#486): قصة ملف واحد — التاقات التي لمسته + تعديلاته
         // (deep=1 يسحب أيضًا أحداث الأرشيف البارد عند الطلب).
+        // The window comes first and says it is loading, so the click is seen to work; the
+        // answer is dropped if the user closed it or moved to another project (#1593).
+        function loadingOverlay(id, title) {
+            const project = activeProject;
+            const overlay = document.createElement('div');
+            overlay.id = id;
+            overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:9999;display:flex;align-items:center;justify-content:center;padding:30px';
+            overlay.innerHTML = `<div class="inj-modal" style="width:min(420px,92vw)"><div class="inj-header"><span class="inj-title" dir="auto">${esc(title)}</span><button type="button" class="inj-close" title="${tr("core.close")}">✕</button></div><div style="padding:24px;text-align:center;color:var(--text2)" role="status">${tr("misc.loading")}</div></div>`;
+            overlay.addEventListener('click', ev => { if (ev.target === overlay || ev.target.closest('.inj-close, #fsClose, #diffClose')) overlay.remove(); });
+            document.body.appendChild(overlay);
+            const wanted = () => {
+                if (activeProject !== project) overlay.remove();
+                return overlay.isConnected;
+            };
+            return { overlay, wanted };
+        }
+
         async function openFileStoryModal(project, filePath) {
+            const { overlay, wanted } = loadingOverlay('fileStoryOverlay', filePath.replace(/\\/g, '/').split('/').pop());
             try {
                 const r = await fetch(`${API}/api/file-story?project=${encodeURIComponent(project)}&path=${encodeURIComponent(filePath)}&deep=1`);
                 if (!r.ok) throw new Error(await httpErrorText(r));   // 404 for an archived/deleted event was a silent no-op (#1150)
                 const s = await r.json();
+                if (!wanted()) return;
                 const fname = (s.file || '').split('/').pop();
                 const tagRows = (s.tags || []).map(t => `
                     <div style="padding:7px 10px;border-bottom:1px solid var(--border)">
                         <div style="display:flex;gap:8px;align-items:baseline">
                             <span style="color:var(--gold);font-size:0.85em">${esc(t.tag)}${typeof t.num === 'number' ? ` #${t.num}` : ''}</span>
-                            <span style="color:var(--text2);font-size:0.75em">${esc(timeStr(t.timestamp))}</span>
+                            <span style="color:var(--text2);font-size:0.75em">${esc(localStamp(t.timestamp))}</span>
                         </div>
                         <div style="color:var(--text);font-size:0.9em;margin-top:2px">${esc(t.content)}</div>
                         ${t.prompt ? `<div style="color:var(--text2);font-size:0.8em;margin-top:3px">» «${esc(t.prompt)}»</div>` : ''}
@@ -581,19 +599,16 @@
                 const evs = [...(s.events || []), ...(s.archived || [])];
                 const evRows = evs.map(e => `
                     <div class="fs-ev" data-id="${esc(e.id)}" data-full="${e.has_full_content ? '1' : ''}" style="display:flex;gap:10px;align-items:center;padding:5px 10px;border-bottom:1px solid var(--border);${e.has_full_content ? 'cursor:pointer' : ''}">
-                        <span style="color:var(--text2);font-size:0.8em">${esc(timeStr(e.timestamp))}</span>
+                        <span style="color:var(--text2);font-size:0.8em">${esc(localStamp(e.timestamp))}</span>
                         <span style="color:var(--text2);font-size:0.85em">${esc(e.action || '')}</span>
                         ${e.lines_added > 0 ? `<span style="color:var(--emerald);font-size:0.85em">+${e.lines_added}</span>` : ''}
                         ${e.lines_removed > 0 ? `<span style="color:var(--pink);font-size:0.85em">−${e.lines_removed}</span>` : ''}
                         ${e.has_full_content ? '' : `<span style="color:var(--text2);font-size:0.75em">·archived</span>`}
                     </div>`).join('') || `<div style="color:var(--text2);padding:10px;font-size:0.9em">${tr("story.noEvents")}</div>`;
-                const overlay = document.createElement('div');
-                overlay.id = 'fileStoryOverlay';
-                overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:9999;display:flex;align-items:center;justify-content:center;padding:30px';
                 overlay.innerHTML = `<div style="background:var(--bg2);border:1px solid var(--border);border-radius:10px;width:100%;max-width:700px;max-height:100%;display:flex;flex-direction:column">
                     <div style="padding:14px 18px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:12px">
                         <span>📍</span>
-                        <span style="font-family:'Cascadia Code',Consolas,monospace;color:var(--gold);font-size:0.9em;direction:ltr">${esc(fname)}</span>
+                        <span data-dialog-title style="font-family:'Cascadia Code',Consolas,monospace;color:var(--gold);font-size:0.9em;direction:ltr">${esc(fname)}</span>
                         <span style="color:var(--text2);font-size:0.72em;direction:ltr;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.file || '')}</span>
                         <button id="fsClose" style="margin-inline-start:auto;background:transparent;border:1px solid var(--border);color:var(--text);border-radius:6px;padding:4px 12px;cursor:pointer;font-family:inherit;flex-shrink:0">${tr("core.close")}</button>
                     </div>
@@ -604,47 +619,40 @@
                         ${evRows}
                     </div>
                 </div>`;
-                document.body.appendChild(overlay);
-                const close = () => overlay.remove();
-                overlay.addEventListener('click', ev => { if (ev.target === overlay) close(); });
-                overlay.querySelector('#fsClose').addEventListener('click', close);
-                document.addEventListener('keydown', function once(ev) { if (ev.key === 'Escape') { close(); document.removeEventListener('keydown', once); } });
                 overlay.querySelectorAll('.fs-ev[data-full="1"]').forEach(rw => {
                     rw.addEventListener('click', () => openDiffModal(rw.dataset.id));
                 });
             } catch (e) {
+                if (!wanted()) return;
+                overlay.remove();
                 uiAlert(tr("story.loadFail", { msg: e.message }));
             }
         }
 
         async function openDiffModal(id) {
+            const { overlay, wanted } = loadingOverlay('diffOverlay', tr("card.changes"));
             try {
                 const r = await fetch(`${API}/api/changes/by-id/${encodeURIComponent(id)}`);
                 if (!r.ok) throw new Error(await httpErrorText(r));   // archived/deleted event: say so, don't swallow (#1150)
                 const e = await r.json();
+                if (!wanted()) return;
                 const oldS = e.old_string || '';
                 const newS = e.new_string || e.content || '';
                 const isCreate = !e.old_string && (e.content || e.new_string);
                 const diffHtml = isCreate ? renderUnifiedDiff('', newS) : renderUnifiedDiff(oldS, newS);
                 const fname = (e.file_path || '').replace(/\\/g, '/').split('/').pop();
-                const overlay = document.createElement('div');
-                overlay.id = 'diffOverlay';
-                overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:9999;display:flex;align-items:center;justify-content:center;padding:30px';
                 overlay.innerHTML = `<div style="background:var(--bg2);border:1px solid var(--border);border-radius:10px;width:100%;max-width:1100px;height:100%;display:flex;flex-direction:column;direction:ltr">
                     <div style="padding:14px 18px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:12px;direction:${uiDir()}">
-                        <span style="font-family:'Cascadia Code',Consolas,monospace;color:var(--gold);font-size:0.9em">${esc(fname)}</span>
+                        <span data-dialog-title style="font-family:'Cascadia Code',Consolas,monospace;color:var(--gold);font-size:0.9em">${esc(fname)}</span>
                         <span style="color:var(--text2);font-size:0.75em">${esc(e.file_path || '')}</span>
-                        <span style="margin-inline-start:auto;color:var(--text2);font-size:0.75em">${esc(timeStr(e.timestamp))}</span>
+                        <span style="margin-inline-start:auto;color:var(--text2);font-size:0.75em">${esc(localStamp(e.timestamp))}</span>
                         <button id="diffClose" style="background:transparent;border:1px solid var(--border);color:var(--text);border-radius:6px;padding:4px 12px;cursor:pointer;font-family:inherit">${tr("core.close")}</button>
                     </div>
                     <div style="overflow:auto;flex:1;padding:0;font-family:'Cascadia Code',Consolas,monospace;font-size:0.78em;line-height:1.55;direction:ltr">${diffHtml}</div>
                 </div>`;
-                document.body.appendChild(overlay);
-                const close = () => overlay.remove();
-                overlay.addEventListener('click', ev => { if (ev.target === overlay) close(); });
-                overlay.querySelector('#diffClose').addEventListener('click', close);
-                document.addEventListener('keydown', function once(ev) { if (ev.key === 'Escape') { close(); document.removeEventListener('keydown', once); } });
             } catch (e) {
+                if (!wanted()) return;
+                overlay.remove();
                 uiAlert(tr("changes.loadFail", { msg: String(e?.message || e) }));
             }
         }

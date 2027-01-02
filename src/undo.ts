@@ -23,7 +23,7 @@
 
 import type { DevLogData } from "./types";
 import { singleHashNum } from "./data";
-import { applyTaskDrop } from "./doc-store";
+import { applyTaskDrop, taskLine } from "./doc-store";
 import { stepRef } from "./plan-sync";
 import { archiveUndone } from "./event-archive";
 import { pushRejection } from "./tags-service";
@@ -111,7 +111,11 @@ export async function applyUndo(content: string, data: DevLogData, project: stri
       plan.steps.splice(stepIdx, 1);
       const projectPath = data.projects[project]?.path;
       if (projectPath && plan.file_path && !step.dropped) {   // a dropped step has no line left
-        try { await applyTaskDrop(projectPath, project, plan.file_path, ref); }
+        try {
+          if (!(await applyTaskDrop(projectPath, project, plan.file_path, ref)) && await taskLine(plan.file_path, ref) === "missing") {
+            throw new Error(L("no line with that text was found", "لم يُوجد سطر بهذا النص"));
+          }
+        }
         catch (e) {
           console.error("[/api/tags undo plan-step] error:", (e as Error)?.message);
           pushRejection(data, project, "undo-doc-failed", L(

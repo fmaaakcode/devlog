@@ -17,7 +17,7 @@ import type { Subprocess } from "bun";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { asJson, startServer, stopServer, waitForServer, runHook as runHookRaw, HOOK_STATE_DIR } from "./_helpers";
+import { asJson, startServer, stopServer, waitForServer, runHook as runHookRaw, blockReason, HOOK_STATE_DIR } from "./_helpers";
 
 const TEST_PORT = 17823;
 const BASE = `http://127.0.0.1:${TEST_PORT}`;
@@ -131,7 +131,7 @@ describe("continuation trap E2E (linked P1/P2 fix)", () => {
     const tx = writeTranscript(projDir, "U3", ["checking\n\n-(ask:open)"]);
 
     const first = await runHook(projDir, sid, tx, false);
-    expect(JSON.parse(first.out.trim()).reason).toContain("[devlog open]");
+    expect(blockReason(first)).toContain("[devlog open]");
 
     // Same turnId (U3) → already served → suppressed, so no second block/loop.
     const second = await runHook(projDir, sid, tx, true);
@@ -142,12 +142,12 @@ describe("continuation trap E2E (linked P1/P2 fix)", () => {
     await post(projDir, sid, [{ tag: "todo", content: "still-open task" }]);
     const txA = writeTranscript(projDir, "U4", ["first look\n\n-(ask:open)"]);
     const first = await runHook(projDir, sid, txA, false);
-    expect(JSON.parse(first.out.trim()).reason).toContain("[devlog open]");
+    expect(blockReason(first)).toContain("[devlog open]");
 
     // Different user boundary (U5) → fresh served set → serves again.
     const txB = writeTranscript(projDir, "U5", ["second look\n\n-(ask:open)"]);
     const second = await runHook(projDir, sid, txB, false);
-    expect(JSON.parse(second.out.trim()).reason).toContain("[devlog open]");
+    expect(blockReason(second)).toContain("[devlog open]");
   });
 
   // ── #760: rule:add across a block→continue re-read must not duplicate ───────

@@ -22,6 +22,7 @@
 //     pattern): a crash between the two can only lose the nudge, never repeat
 //     it.
 
+import { leadingNums } from "./open-items";
 import { resolve } from "node:path";
 import { nearMissTags, backtickedCommandLines, parseTags } from "./tag-parser";
 import { saveLedger, type TurnLedger } from "./turn-ledger";
@@ -424,7 +425,7 @@ export async function rootCauseGuard(ctx: GuardCtx): Promise<void> {
   // re-FIRING, not to stop counting.
   for (const t of tags) {
     if (t.tag !== "bug fix") continue;
-    const n = Number(t.content.match(/^[ \t]*#(\d+)/)?.[1]);   // a number, like the block below: #007 is #7
+    const n = leadingNums(t.content)[0];   // a number, like the block below: #007 is #7
     if (!n) continue;
     const caused = hasInsight || causeLength(t.content) >= MIN_CAUSE_CHARS;
     // shouldServeAsk is true when the key was never served — i.e. this number
@@ -447,8 +448,8 @@ export async function rootCauseGuard(ctx: GuardCtx): Promise<void> {
     // (#998) and shown by `-(ask:closed) #N`. Before #998 this comment made the
     // same promise while resolveClosureNumber was discarding the tail (#482).
     if (causeLength(t.content) >= MIN_CAUSE_CHARS) continue;   // a cause was given
-    const nums = t.content.match(/^[ \t]*#(\d+)/);
-    if (nums) bare.push(Number(nums[1]));
+    const [num] = leadingNums(t.content);   // a broken number closes nothing: the server says so
+    if (num) bare.push(num);
   }
   const fresh: number[] = [];
   for (const n of new Set(bare)) if (await ctx.shouldServeAsk(`rootcause:${n}`)) fresh.push(n);

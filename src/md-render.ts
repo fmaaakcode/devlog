@@ -13,6 +13,7 @@
 // RENDERED HTML, never by deleting source text (#1027).
 
 import { esc } from "./html-escape";
+import { fencedLines, hiddenLines } from "./md-lines";
 
 const ALLOWED_PROTO = /^(https?:|mailto:|#|\/|\.\/|\.\.\/)/i;
 
@@ -54,6 +55,10 @@ interface ParseState {
   out: string[];
   i: number;
   lines: string[];
+  /** Read by the same reader as the plan steps (md-lines.ts), so a checkbox the page
+   *  shows as code is exactly one the plan does not track. */
+  fenced: Set<number>;
+  hidden: Set<number>;
 }
 
 // Header must contain at least one pipe; separator must be |---|---|
@@ -93,6 +98,32 @@ function parseTable(st: ParseState): boolean {
 // rest of the document — prose became code and code became prose.
 const FENCE_OPEN_RE = /^```[ \t]*([\w+#.-]*)(?:[ \t].*)?$/;
 const FENCE_CLOSE_RE = /^```[ \t]*$/;
+
+// A closed block: ``` or more, or ~~~, indented or not. One never closed falls through
+// to parseCodeBlock.
+function parseFencedBlock(st: ParseState): boolean {
+  if (!st.fenced.has(st.i)) return false;
+  const [, mark, info] = st.lines[st.i].match(/^\s*(`{3,}|~{3,})(.*)$/) as RegExpMatchArray;
+  const lang = info.match(/^[ \t]*([\w+#.-]*)/)?.[1] ?? "";
+  const buf: string[] = [];
+  const closes = (l: string) => { const m = l.match(/^\s*(`{3,}|~{3,})\s*$/); return !!m && m[1][0] === mark[0] && m[1].length >= mark.length; };
+  for (st.i++; !closes(st.lines[st.i]); st.i++) buf.push(st.lines[st.i]);
+  st.i++;
+  st.out.push(`<pre class="dl-code"${lang ? ` data-lang="${escapeHtml(lang)}"` : ""}><code>${escapeHtml(buf.join("\n"))}</code></pre>`);
+  return true;
+}
+
+/** A comment over several lines is shown as written: as Markdown, its boxes and headings
+ *  looked like the document's own. */
+function parseComment(st: ParseState): boolean {
+  if (!st.hidden.has(st.i) || st.fenced.has(st.i)) return false;
+  const buf = [st.lines[st.i]];
+  while (!st.lines[st.i].includes("-->")) buf.push(st.lines[++st.i]);
+  if (buf.length === 1) return false;
+  st.i++;
+  st.out.push(`<pre class="dl-code"><code>${escapeHtml(buf.join("\n"))}</code></pre>`);
+  return true;
+}
 
 function parseCodeBlock(st: ParseState): boolean {
   const fence = st.lines[st.i].match(FENCE_OPEN_RE);
@@ -206,7 +237,7 @@ function parseParagraph(st: ParseState): void {
     const line = st.lines[st.i];
     if (line.trim() === "") break;
     if (/^#{1,6}\s/.test(line)) break;
-    if (/^```/.test(line)) break;
+    if (/^```/.test(line) || st.fenced.has(st.i) || (buf.length && st.hidden.has(st.i))) break;
     if (/^>\s/.test(line)) break;
     if (/^---+\s*$/.test(line)) break;
     if (/^\s*([-*+]|\d+\.)\s/.test(line)) break;
@@ -234,10 +265,13 @@ function sanitizeHtml(html: string): string {
 }
 
 export function renderMarkdown(md: string): string {
-  const st: ParseState = { out: [], i: 0, lines: md.split(/\r?\n/) };
+  const lines = md.split(/\r?\n/);
+  const st: ParseState = { out: [], i: 0, lines, fenced: fencedLines(lines), hidden: hiddenLines(lines) };
   while (st.i < st.lines.length) {
     const before = st.i;
     if (parseBlank(st)) continue;
+    if (parseFencedBlock(st)) continue;
+    if (parseComment(st)) continue;
     if (parseCodeBlock(st)) continue;
     if (parseHeading(st)) continue;
     if (parseHr(st)) continue;

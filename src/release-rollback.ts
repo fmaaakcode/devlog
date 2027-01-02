@@ -12,7 +12,8 @@ import { join } from "node:path";
 import type { DevLogData, TagEntry } from "./types";
 import { parseVersion, safeVerSlug, releasesDirFor, writeReleaseIndex } from "./release-html";
 import { restoreManifestVersion } from "./version-writer";
-import { restoreRecorded, VERSION_TEXT_RE } from "./manifest-restore";
+import { restoreRecorded, VERSION_TEXT_RE, type RestoreResult } from "./manifest-restore";
+import { rollbackText, type RollbackFiles } from "./rollback-text";
 
 export interface RollbackResult {
   version: string;
@@ -22,12 +23,15 @@ export interface RollbackResult {
   /** Written by this release but changed since (a newer release, a manual edit),
    *  so left exactly as they are. */
   manifestsKept: string[];
+  /** Could not be put back: the file is gone, locked or unreadable. */
+  manifestsFailed: RestoreResult["failed"];
+  versions: RestoreResult["versions"];
   /** The release did write a version, but every file changed since. */
   leftAsIs: boolean;
   indexRebuilt: boolean;
 }
 
-async function appendRollbackLine(projectPath: string, version: string, restoredTo: string | null, kept: boolean): Promise<void> {
+async function appendRollbackLine(projectPath: string, version: string, files: RollbackFiles): Promise<void> {
   const file = join(projectPath, ".devlog", "DEVLOG_CHANGELOG.md");
   const f = Bun.file(file);
   if (!(await f.exists())) return; // no changelog yet → nothing to annotate
@@ -35,10 +39,7 @@ async function appendRollbackLine(projectPath: string, version: string, restored
   // Follows DEVLOG_LANG like every other changelog line (F-6.21 — the rollback
   // line was the one Arabic-only writer left after #906).
   const L = (en: string, ar: string): string => (currentLang() === "ar" ? ar : en);
-  const to = restoredTo
-    ? L(`manifest restored to ${restoredTo}`, `استُرجِعت النسخة ${restoredTo}`)
-    : kept ? L("manifest left as is (its version changed after this release)", "المانيفست بقي كما هو (نسخته تغيّرت بعد هذا الإصدار)")
-    : L("manifest untouched (the release did not bump a version)", "المانيفست لم يُمسّ (الإصدار لم يرفع نسخة)");
+  const to = rollbackText(files, L);
   // Shaped like appendChangelog's dedup pattern so it's never duplicated.
   const line = L(`\n- ⏪ **rollback** of release ${version} — ${to} (${time})\n`,
     `\n- ⏪ **rollback** تراجُع عن الإصدار ${version} — ${to} (${time})\n`);
@@ -71,13 +72,15 @@ export async function rollbackRelease(releaseTag: TagEntry, data: DevLogData, pr
   let restoredTo: string | null = null;
   let leftAsIs = false;
   let manifestsKept: string[] = [];
+  let manifestsFailed: RestoreResult["failed"] = [];
+  let versions: RestoreResult["versions"] = [];
   let manifestsRestored: string[] = [];
   let htmlDeleted = false;
   let indexRebuilt = false;
 
   if (projectPath) {
     if (releaseTag.bumped) {
-      ({ restored: manifestsRestored, kept: manifestsKept } = await restoreRecorded(projectPath, releaseTag.bumped));
+      ({ restored: manifestsRestored, kept: manifestsKept, failed: manifestsFailed, versions } = await restoreRecorded(projectPath, releaseTag.bumped));
     } else if (releaseTag.prevVersion && VERSION_TEXT_RE.test(releaseTag.prevVersion)) {
       try {
         // Manifest version fields have no leading "v"; strip it before writing.
@@ -86,8 +89,10 @@ export async function rollbackRelease(releaseTag: TagEntry, data: DevLogData, pr
         manifestsRestored = ups.map(u => u.file);
       } catch (e) { console.error("[rollback] manifest restore:", (e as Error)?.message); }
     }
-    if (manifestsRestored.length) restoredTo = releaseTag.prevVersion ?? null;
-    leftAsIs = !restoredTo && !!releaseTag.prevVersion;
+    // The version a file really went back to: the first file of the release may be the one
+    // that stayed.
+    if (manifestsRestored.length) restoredTo = versions[0]?.to ?? releaseTag.prevVersion ?? null;
+    leftAsIs = !restoredTo && !!releaseTag.prevVersion && (!manifestsFailed.length || manifestsKept.length > 0);
     try {
       await unlink(join(releasesDirFor(projectPath), `${safeVerSlug(version)}.html`));
       htmlDeleted = true;
@@ -103,9 +108,9 @@ export async function rollbackRelease(releaseTag: TagEntry, data: DevLogData, pr
       indexRebuilt = true;
     } catch (e) { console.error("[rollback] index rebuild:", (e as Error)?.message); }
     try {
-      await appendRollbackLine(projectPath, version, restoredTo, leftAsIs);
+      await appendRollbackLine(projectPath, version, { restoredTo, manifestsRestored, versions, manifestsKept, manifestsFailed, leftAsIs });
     } catch (e) { console.error("[rollback] changelog line:", (e as Error)?.message); }
   }
 
-  return { version, restoredTo, htmlDeleted, manifestsRestored, manifestsKept, leftAsIs, indexRebuilt };
+  return { version, restoredTo, htmlDeleted, manifestsRestored, versions, manifestsKept, manifestsFailed, leftAsIs, indexRebuilt };
 }

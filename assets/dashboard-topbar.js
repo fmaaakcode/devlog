@@ -85,4 +85,10 @@ document.addEventListener("click", (e) => {
     const open = document.getElementById(btn.dataset.menu).classList.toggle("open");
     btn.setAttribute("aria-expanded", String(open));
 });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenus(); });
+document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    // From inside a menu the focus returns to its button, not to the top of the page (#1595).
+    const menu = document.activeElement?.closest(".tb-menu.open");
+    closeMenus();
+    if (menu) document.querySelector(`[data-menu="${menu.id}"]`)?.focus();
+});

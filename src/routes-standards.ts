@@ -208,7 +208,8 @@ export function makeStandardsRoutes(): Record<string, unknown> {
           const n = /^\d+$/.test(numParam) ? Number(numParam) : Number.NaN;   // the whole value: `1abc` is not #1
           items = Number.isNaN(n) ? [] : items.filter(it => it.num === n);
         } else {
-          items = items.slice(0, 10); // recent-closures preview
+          // Recent-closures preview: 10, or `limit` up to 100 (the hook's closure check).
+          items = items.slice(0, Math.min(100, Math.max(1, Number.parseInt(url.searchParams.get("limit") || "", 10) || 10)));
         }
         return Response.json({ project, items });
       },
